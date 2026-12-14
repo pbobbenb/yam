@@ -940,13 +940,13 @@ OVERLOAD(MUIM_ThreadFinished)
     {
       struct MailServerNode *msn = (struct MailServerNode *)GetTagData(TT_TestIMAPConnection_MailServer, (IPTR)NULL, tf->actionTags);
 
+      MUI_Request(_app(obj), _win(obj), MUIF_NONE, tr(MSG_CO_IMAP_CONNECTION_TITLE), tr(MSG_OkayReq),
+                  (tf->result == TRUE) ? tr(MSG_CO_IMAP_CONNECTION_SUCCESS) : tr(MSG_CO_IMAP_CONNECTION_FAILURE), msn->hostname);
+
       LockMailServer(msn);
       msn->useCount--;
       UnlockMailServer(msn);
-
       DoMethod(obj, METHOD(IMAPToGUI));
-      MUI_Request(_app(obj), _win(obj), MUIF_NONE, tr(MSG_CO_IMAP_CONNECTION_TITLE), tr(MSG_OkayReq),
-                  (tf->result == TRUE) ? tr(MSG_CO_IMAP_CONNECTION_SUCCESS) : tr(MSG_CO_IMAP_CONNECTION_FAILURE), msn->hostname);
     }
     break;
 
@@ -954,13 +954,13 @@ OVERLOAD(MUIM_ThreadFinished)
     {
       struct MailServerNode *msn = (struct MailServerNode *)GetTagData(TT_SyncIMAPMailboxes_MailServer, (IPTR)NULL, tf->actionTags);
 
+      MUI_Request(_app(obj), _win(obj), MUIF_NONE, tr(MSG_CO_IMAP_SYNC_TITLE), tr(MSG_OkayReq),
+                  (tf->result == TRUE) ? tr(MSG_CO_IMAP_SYNC_SUCCESS) : tr(MSG_CO_IMAP_SYNC_FAILURE), msn->hostname);
+
       LockMailServer(msn);
       msn->useCount--;
       UnlockMailServer(msn);
-
       DoMethod(obj, METHOD(IMAPToGUI));
-      MUI_Request(_app(obj), _win(obj), MUIF_NONE, tr(MSG_CO_IMAP_SYNC_TITLE), tr(MSG_OkayReq),
-                  (tf->result == TRUE) ? tr(MSG_CO_IMAP_SYNC_SUCCESS) : tr(MSG_CO_IMAP_SYNC_FAILURE), msn->hostname);
     }
     break;
 
@@ -1427,7 +1427,7 @@ DECLARE(GUIToIMAP)
     struct MailServerNode *msn = NULL;
 
     DoMethod(data->LV_IMAP, MUIM_NList_GetEntry, p, &msn);
-    if(msn != NULL)
+    if(msn != NULL && msn->useCount == 0)
     {
       unsigned int oldSSLFlags = msn->flags;
 

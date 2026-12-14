@@ -59,6 +59,7 @@
 #include "Config.h"
 #include "FileInfo.h"
 #include "Locale.h"
+#include "MailServers.h"
 #include "Requesters.h"
 
 #include "Debug.h"
@@ -88,6 +89,25 @@ struct Data
 #define MUIV_ConfigWindow_Close_Save   2
 
 /* Private functions */
+// The IMAP worker and its completion notification use the edited server node.
+static BOOL IMAPSettingsInUse(void)
+{
+  struct MailServerNode *msn;
+
+  if(CE != NULL)
+  {
+    IterateList(&CE->imapServerList, struct MailServerNode *, msn)
+    {
+      if(msn->useCount > 0)
+      {
+        ER_NewError(tr(MSG_CO_IMAP_SETTINGS_IN_USE));
+        return TRUE;
+      }
+    }
+  }
+  return FALSE;
+}
+
 /// NewPrefsFile
 // sets the name of the configuration file
 static void NewPrefsFile(struct IClass *cl, Object *obj, char *fname)
@@ -377,6 +397,9 @@ DECLARE(OpenConfig)
 
   ENTER();
 
+  if(IMAPSettingsInUse() == TRUE)
+    return 0;
+
   if((frc = ReqFile(ASL_CONFIG, obj, tr(MSG_CO_Open), REQF_NONE, G->MA_MailDir, "")) != NULL)
   {
     char cname[SIZE_PATHFILE];
@@ -406,6 +429,9 @@ DECLARE(SaveConfigAs) // ULONG savePrivateData
   struct FileReqCache *frc;
 
   ENTER();
+
+  if(IMAPSettingsInUse() == TRUE)
+    return 0;
 
   if((frc = ReqFile(ASL_CONFIG, obj, msg->savePrivateData ? tr(MSG_CO_SaveAs) : tr(MSG_CO_SAVE_WITHOUT_PRIVATE_DATA), REQF_SAVEMODE, G->MA_MailDir, "")) != NULL)
   {
@@ -442,6 +468,9 @@ DECLARE(ResetToDefault) // ULONG all
 
   ENTER();
 
+  if(IMAPSettingsInUse() == TRUE)
+    return 0;
+
   if(msg->all == TRUE)
   {
     SetDefaultConfig(CE, cp_AllPages);
@@ -467,6 +496,9 @@ DECLARE(LastSaved)
 
   ENTER();
 
+  if(IMAPSettingsInUse() == TRUE)
+    return 0;
+
   LoadConfig(CE, G->CO_PrefsFile);
 
   DoMethod(data->PG_PAGES[data->visiblePage], MUIM_ConfigPage_ConfigToGUI, CE);
@@ -486,6 +518,9 @@ DECLARE(Restore)
   GETDATA;
 
   ENTER();
+
+  if(IMAPSettingsInUse() == TRUE)
+    return 0;
 
   ClearConfig(CE);
   CopyConfig(CE, C);
@@ -509,6 +544,10 @@ DECLARE(Close) // ULONG how
   if(G->Terminating == FALSE)
   {
     BOOL gotSemaphore = FALSE;
+
+    if(IMAPSettingsInUse() == TRUE)
+      return 0;
+
     // If the configuration is to be used/save we must exclusively obtain the semaphore
     // to avoid destroying the mail server nodes which might be in use by active POP3 or
     // SMTP transfers. If the window is just to be closed we can go on without a lock.

@@ -10075,3 +10075,7 @@ msgstr "IMAP mailboxes on server '%s' were synchronized."
 msgctxt "MSG_CO_IMAP_SYNC_FAILURE (2591//)"
 msgid "Synchronizing IMAP mailboxes on server '%s' failed."
 msgstr "Synchronizing IMAP mailboxes on server '%s' failed."
+
+msgctxt "MSG_CO_IMAP_SETTINGS_IN_USE (2592//)"
+msgid "Please wait until the IMAP operation has finished before changing or closing the settings."
+msgstr "Please wait until the IMAP operation has finished before changing or closing the settings."
