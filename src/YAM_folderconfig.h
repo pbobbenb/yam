@@ -140,6 +140,7 @@ struct Folder
 
   enum FolderMode   Mode;
   enum FolderType   Type;
+  enum FolderType   imapIconType;          // visual role only; does not change folder behavior
   enum LoadedMode   LoadedMode;
 
   time_t            lastAccessTime;        // when the folder was last accessed/loaded

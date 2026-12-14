@@ -137,8 +137,7 @@ typedef int BOOL;
 #define FI_TYPE 0
 #define DOSFALSE 0
 #define stricmp strcasecmp
-#define FT_GROUP 1
-#define FT_CUSTOM 2
+enum FolderType { FT_CUSTOM, FT_GROUP, FT_INCOMING, FT_OUTGOING, FT_SENT, FT_TRASH, FT_SPAM, FT_DRAFTS };
 #define TNF_LIST 1
 #define TNF_OPEN 2
 #define MUIF_NONE 0
@@ -164,7 +163,8 @@ struct Folder;
 struct FolderNode { struct FolderNode *next; struct Folder *folder; };
 struct MUI_NListtree_TreeNode { struct FolderNode *user; };
 struct Folder {
-  int type, marker;
+  int type, marker, imageUpdates;
+  enum FolderType imapIconType;
   char Name[SIZE_NAME], Path[SIZE_PATHFILE], Fullpath[SIZE_PATHFILE], imapAccountKey[40], imapAccountDir[SIZE_FILE];
   struct FolderNode *self, *parent;
   struct MUI_NListtree_TreeNode *Treenode;
@@ -242,9 +242,15 @@ static BOOL FO_CreateFolder(int type, const char *path, const char *name) {
   f->Treenode = calloc(1, sizeof(*f->Treenode)); assert(f->Treenode);
   f->Treenode->user = n; return TRUE;
 }
-static BOOL FO_SaveConfig(struct Folder *f) { (void)f; return TRUE; }
+static int fail_save;
+static enum FolderType saved_icon_type;
+static BOOL FO_SaveConfig(struct Folder *f) {
+  if (fail_save) return FALSE;
+  saved_icon_type = f->imapIconType; return TRUE;
+}
 static BOOL FO_SaveTree(void) { return TRUE; }
 static BOOL MA_GetIndex(struct Folder *f) { (void)f; return TRUE; }
+static void FO_SetFolderImage(struct Folder *f) { f->imageUpdates++; }
 static void FO_UpdateTreeStatistics(struct Folder *f, BOOL b) { (void)f; (void)b; }
 '''
         main = r'''
@@ -275,6 +281,8 @@ int main(void) {
   inbox = (struct Folder *)EnsureIMAPFolder(&msg);
   assert(inbox && inbox->parent == account->self && !strcmp(inbox->Name, "Inkorg"));
   assert(!strcmp(inbox->Path, "Account/INBOX"));
+  assert(inbox->type == FT_CUSTOM && inbox->imapIconType == FT_INCOMING);
+  assert(saved_icon_type == FT_INCOMING && inbox->imageUpdates == 1);
   custom = EnsureIMAPGroup("custom", "Custom", account);
   inbox->parent = custom->self;
   assert((struct Folder *)EnsureIMAPFolder(&msg) == inbox && inbox->parent == custom->self);
@@ -297,6 +305,7 @@ int main(void) {
   msg.mailbox = "Drafts"; msg.kind = IMAP_MAILBOX_DRAFTS;
   assert((struct Folder *)EnsureIMAPFolder(&msg) == fau);
   assert(!strcmp(fau->Name, "Utkast") && fau->marker == 987);
+  assert(fau->type == FT_CUSTOM && fau->imapIconType == FT_DRAFTS && saved_icon_type == FT_DRAFTS);
   strlcpy(fau->Name, "My drafts", sizeof(fau->Name));
   assert((struct Folder *)EnsureIMAPFolder(&msg) == fau);
   assert(!strcmp(fau->Name, "My drafts"));
@@ -304,10 +313,12 @@ int main(void) {
   msg.mailbox = "Sent.Child"; msg.kind = IMAP_MAILBOX_OTHER;
   assert(EnsureIMAPFolder(&msg));
   msg.mailbox = "Sent"; msg.kind = IMAP_MAILBOX_SENT;
-  assert(EnsureIMAPFolder(&msg));
+  fau = (struct Folder *)EnsureIMAPFolder(&msg);
+  assert(fau && fau->imapIconType == FT_SENT);
   assert(!strcmp(FindIMAPGroup("key:Sent")->Name, "Skickat"));
   msg.mailbox = "Trash"; msg.kind = IMAP_MAILBOX_TRASH;
-  assert(EnsureIMAPFolder(&msg));
+  fau = (struct Folder *)EnsureIMAPFolder(&msg);
+  assert(fau && fau->imapIconType == FT_TRASH);
   msg.mailbox = "Trash.Child"; msg.kind = IMAP_MAILBOX_OTHER;
   assert(EnsureIMAPFolder(&msg));
   assert(!strcmp(FindIMAPGroup("key:Trash")->Name, "Papperskorg"));
@@ -319,7 +330,14 @@ int main(void) {
   assert(!strcmp(FindIMAPGroup("key:Trash")->Name, "My trash group"));
   msg.mailbox = "Bulk"; msg.kind = IMAP_MAILBOX_JUNK;
   fau = (struct Folder *)EnsureIMAPFolder(&msg);
-  assert(fau && !strcmp(fau->Name, "Skrapost") && !strcmp(fau->Path, "Account/Bulk"));
+  assert(fau && !strcmp(fau->Name, "Skrapost") && !strcmp(fau->Path, "Account/Bulk")
+         && fau->imapIconType == FT_SPAM);
+  /* A failed config save does not leave a non-persistent role in memory. */
+  msg.kind = IMAP_MAILBOX_OTHER; fail_save = 1;
+  assert(!EnsureIMAPFolder(&msg) && fau->imapIconType == FT_SPAM);
+  fail_save = 0;
+  assert((struct Folder *)EnsureIMAPFolder(&msg) == fau);
+  assert(fau->imapIconType == FT_CUSTOM && saved_icon_type == FT_CUSTOM);
   msg.mailbox = "Regular"; msg.kind = IMAP_MAILBOX_OTHER;
   fau = (struct Folder *)EnsureIMAPFolder(&msg);
   assert(fau && !strcmp(fau->Name, "Regular"));
@@ -327,6 +345,104 @@ int main(void) {
 }
 '''
         run_c(harness + KINDS + code + main)
+
+    def test_folder_icons_follow_unread_and_respect_custom_images(self):
+        source = (ROOT / "src/YAM_FO.c").read_text(encoding="latin-1")
+        code = section(source, "void FO_SetFolderImage(", "///\n/// FO_UpdateTreeStatistics")
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+#define ENTER()
+#define LEAVE()
+enum FolderType { FT_CUSTOM, FT_INCOMING, FT_OUTGOING, FT_SENT, FT_TRASH, FT_SPAM, FT_DRAFTS, FT_ARCHIVE };
+enum { FI_INCOMING, FI_INCOMING_NEW, FI_OUTGOING, FI_OUTGOING_NEW, FI_SENT,
+       FI_TRASH, FI_TRASH_NEW, FI_SPAM, FI_SPAM_NEW, FI_DRAFTS, FI_DRAFTS_NEW, FI_ARCHIVE };
+struct Folder { enum FolderType Type, imapIconType; int Unread, ImageIndex; void *imageObject; };
+#define isIncomingFolder(f) ((f)->Type == FT_INCOMING)
+#define isOutgoingFolder(f) ((f)->Type == FT_OUTGOING)
+#define isTrashFolder(f) ((f)->Type == FT_TRASH)
+#define isSentFolder(f) ((f)->Type == FT_SENT)
+#define isSpamFolder(f) ((f)->Type == FT_SPAM && spamEnabled)
+#define isDraftsFolder(f) ((f)->Type == FT_DRAFTS)
+#define isArchiveFolder(f) ((f)->Type == FT_ARCHIVE)
+static int spamEnabled;
+'''
+        main = r'''
+int main(void) {
+  const enum FolderType types[] = { FT_INCOMING, FT_DRAFTS, FT_SENT, FT_TRASH, FT_SPAM };
+  const int normal[] = { FI_INCOMING, FI_DRAFTS, FI_SENT, FI_TRASH, FI_SPAM };
+  const int unread[] = { FI_INCOMING_NEW, FI_DRAFTS_NEW, FI_SENT, FI_TRASH_NEW, FI_SPAM_NEW };
+  struct Folder f = { FT_CUSTOM, FT_CUSTOM, 0, -1, 0 };
+  unsigned int i;
+  for (i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+    f.imapIconType = types[i]; f.Unread = 0; FO_SetFolderImage(&f);
+    assert(f.ImageIndex == normal[i] && f.Type == FT_CUSTOM);
+    f.Unread = 1; FO_SetFolderImage(&f); assert(f.ImageIndex == unread[i]);
+  }
+  f.imageObject = &f; f.ImageIndex = 99; FO_SetFolderImage(&f);
+  assert(f.ImageIndex == 99);
+  f.imageObject = 0; f.imapIconType = FT_CUSTOM; FO_SetFolderImage(&f);
+  assert(f.ImageIndex == -1);
+  f.Type = FT_INCOMING; f.Unread = 1; FO_SetFolderImage(&f);
+  assert(f.ImageIndex == FI_INCOMING_NEW);
+  f.Type = FT_SPAM; f.Unread = 0; FO_SetFolderImage(&f);
+  assert(f.ImageIndex == -1);
+  spamEnabled = 1; FO_SetFolderImage(&f); assert(f.ImageIndex == FI_SPAM);
+  return 0;
+}
+'''
+        run_c(harness + code + main)
+
+    def test_icon_role_config_round_trip(self):
+        source = (ROOT / "src/YAM_FO.c").read_text(encoding="latin-1")
+        folder_header = (ROOT / "src/YAM_folderconfig.h").read_text(encoding="latin-1")
+        types = section(folder_header, "enum FolderType\n{", ";\n\nextern") + ";\n"
+        load = section(source, 'else if(stricmp(buf, "IMAPIconType")',
+                       '          else if(stricmp(buf, "XPKType")').replace("else if", "if", 1)
+        save = section(source, "    if(fo->imapIconType != FT_CUSTOM)",
+                       '    fprintf(fh, "Mode')
+        harness = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#define stricmp strcasecmp
+'''
+        helpers = r'''
+struct Folder { enum FolderType imapIconType; };
+static void save_role(FILE *fh, const struct Folder *fo) {
+''' + save + r'''
+}
+static void load_role(struct Folder *fo, const char *buf, const char *value) {
+''' + load + r'''
+}
+'''
+        main = r'''
+int main(void) {
+  const enum FolderType types[] = { FT_INCOMING, FT_DRAFTS, FT_SENT, FT_TRASH, FT_SPAM };
+  struct Folder original = { FT_CUSTOM }, loaded = { FT_CUSTOM };
+  char line[128], key[128], value[128];
+  unsigned int i;
+  FILE *fh = tmpfile(); assert(fh);
+  save_role(fh, &original); assert(ftell(fh) == 0);
+  for (i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+    original.imapIconType = types[i]; save_role(fh, &original);
+  }
+  rewind(fh);
+  for (i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+    assert(fgets(line, sizeof(line), fh));
+    assert(sscanf(line, "%127s = %127s", key, value) == 2);
+    load_role(&loaded, key, value); assert(loaded.imapIconType == types[i]);
+  }
+  loaded.imapIconType = FT_CUSTOM;
+  load_role(&loaded, "IMAPIconType", "999");
+  assert(loaded.imapIconType == FT_CUSTOM);
+  fclose(fh);
+  return 0;
+}
+'''
+        run_c(harness + types + helpers + main)
 
 
 if __name__ == "__main__":

@@ -438,6 +438,13 @@ BOOL FO_LoadConfig(struct Folder *fo)
           else if(stricmp(buf, "MaxAge") == 0)         fo->MaxAge = atoi(value);
           else if(stricmp(buf, "Password") == 0)       strlcpy(fo->Password, Decrypt(value), sizeof(fo->Password));
           else if(stricmp(buf, "Type") == 0)           fo->Type = atoi(value);
+          else if(stricmp(buf, "IMAPIconType") == 0)
+          {
+            int type = atoi(value);
+            if(type == FT_INCOMING || type == FT_DRAFTS || type == FT_SENT ||
+               type == FT_TRASH || type == FT_SPAM)
+              fo->imapIconType = type;
+          }
           else if(stricmp(buf, "XPKType") == 0)        fo->Mode = atoi(value); // valid < v2.4
           else if(stricmp(buf, "Mode") == 0)           fo->Mode = atoi(value);
           else if(stricmp(buf, "Sort1") == 0)          fo->Sort[0] = atoi(value);
@@ -527,6 +534,8 @@ BOOL FO_SaveConfig(const struct Folder *fo)
     fprintf(fh, "MaxAge         = %d\n", fo->MaxAge);
     fprintf(fh, "Password       = %s\n", Encrypt(fo->Password));
     fprintf(fh, "Type           = %d\n", fo->Type);
+    if(fo->imapIconType != FT_CUSTOM)
+      fprintf(fh, "IMAPIconType   = %d\n", fo->imapIconType);
     fprintf(fh, "Mode           = %d\n", fo->Mode);
     fprintf(fh, "Sort1          = %d\n", fo->Sort[0]);
     fprintf(fh, "Sort2          = %d\n", fo->Sort[1]);
@@ -1355,17 +1364,17 @@ void FO_SetFolderImage(struct Folder *folder)
   // check which image we put in front of it
   if(folder->imageObject == NULL)
   {
-    if(isIncomingFolder(folder))
+    if(isIncomingFolder(folder) || folder->imapIconType == FT_INCOMING)
       folder->ImageIndex = (folder->Unread != 0) ? FI_INCOMING_NEW : FI_INCOMING;
     else if(isOutgoingFolder(folder))
       folder->ImageIndex = (folder->Unread != 0) ? FI_OUTGOING_NEW : FI_OUTGOING;
-    else if(isTrashFolder(folder))
+    else if(isTrashFolder(folder) || folder->imapIconType == FT_TRASH)
       folder->ImageIndex = (folder->Unread != 0) ? FI_TRASH_NEW : FI_TRASH;
-    else if(isSentFolder(folder))
+    else if(isSentFolder(folder) || folder->imapIconType == FT_SENT)
       folder->ImageIndex = FI_SENT;
-    else if(isSpamFolder(folder))
+    else if(isSpamFolder(folder) || folder->imapIconType == FT_SPAM)
       folder->ImageIndex = (folder->Unread != 0) ? FI_SPAM_NEW : FI_SPAM;
-    else if(isDraftsFolder(folder))
+    else if(isDraftsFolder(folder) || folder->imapIconType == FT_DRAFTS)
       folder->ImageIndex = (folder->Unread != 0) ? FI_DRAFTS_NEW : FI_DRAFTS;
     else if(isArchiveFolder(folder))
       folder->ImageIndex = FI_ARCHIVE;

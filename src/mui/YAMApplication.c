@@ -968,6 +968,19 @@ static const char *IMAPDisplayName(ULONG kind, const char *leaf)
   }
 }
 
+static enum FolderType IMAPIconType(ULONG kind)
+{
+  switch(kind)
+  {
+    case IMAP_MAILBOX_INBOX:  return FT_INCOMING;
+    case IMAP_MAILBOX_DRAFTS: return FT_DRAFTS;
+    case IMAP_MAILBOX_SENT:   return FT_SENT;
+    case IMAP_MAILBOX_TRASH:  return FT_TRASH;
+    case IMAP_MAILBOX_JUNK:   return FT_SPAM;
+    default:                  return FT_CUSTOM;
+  }
+}
+
 // Move only mailboxes in the account's default layout, preserving custom groups.
 static BOOL PlaceIMAPFolder(struct Folder *folder, struct Folder *account, struct Folder *previous,
                             struct Folder *parent,
@@ -1198,6 +1211,20 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
     goto out;
 
   {
+    enum FolderType iconType = IMAPIconType(msg->kind);
+    if(folder->imapIconType != iconType)
+    {
+      enum FolderType oldIconType = folder->imapIconType;
+      folder->imapIconType = iconType;
+      if(FO_SaveConfig(folder) == FALSE)
+      {
+        folder->imapIconType = oldIconType;
+        goto out;
+      }
+    }
+  }
+
+  {
     struct Folder *previous = group;
     struct Folder *mailboxGroup = FindIMAPGroup(path);
     if(mailboxGroup != NULL)
@@ -1217,6 +1244,7 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
   if(FO_SaveTree() == FALSE || MA_GetIndex(folder) == FALSE)
     goto out;
 
+  FO_SetFolderImage(folder);
   FO_UpdateTreeStatistics(folder, TRUE);
   result = (IPTR)folder;
 
