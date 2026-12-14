@@ -15,6 +15,10 @@
 
 struct MailServerNode;
 
+#define IMAP_STATE_FILE ".imap-sync"
+#define IMAP_STATE_BACKUP ".imap-sync.bak"
+#define IMAP_STATE_TEMP ".imap-sync.tmp"
+
 BOOL TestIMAPConnection(struct MailServerNode *msn);
 BOOL SyncIMAPMailboxes(struct MailServerNode *msn);
 

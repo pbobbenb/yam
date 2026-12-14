@@ -39,8 +39,6 @@
 
 #define IMAP_RESPONSE_LINE_SIZE 8192
 #define IMAP_UID_BATCH_SIZE 100
-#define IMAP_STATE_FILE ".imap-sync"
-#define IMAP_STATE_BACKUP ".imap-sync.bak"
 
 struct IMAPMailbox
 {

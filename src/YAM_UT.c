@@ -102,6 +102,8 @@
 #include "mui/SearchMailWindow.h"
 #include "mui/YAMApplication.h"
 
+#include "tcp/imap.h"
+
 #include "AppIcon.h"
 #include "Busy.h"
 #include "Config.h"
@@ -1727,7 +1729,10 @@ BOOL DeleteMailDir(const char *dir, BOOL isroot)
         if(isValidMailFile(filename) == TRUE  ||
            stricmp(filename, ".fconfig") == 0 ||
            stricmp(filename, ".fimage") == 0  ||
-           stricmp(filename, ".index") == 0)
+           stricmp(filename, ".index") == 0 ||
+           stricmp(filename, IMAP_STATE_FILE) == 0 ||
+           stricmp(filename, IMAP_STATE_BACKUP) == 0 ||
+           stricmp(filename, IMAP_STATE_TEMP) == 0)
         {
           if(DeleteFile(fname) == 0)
           {
