@@ -23,6 +23,9 @@ struct MailServerNode;
 
 void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
                           char *path, size_t pathSize, char *name, size_t nameSize);
+void BuildIMAPAccountDirName(const struct MailServerNode *msn, char *dir, size_t dirSize);
+void BuildIMAPMailboxPath(const char *accountDir, const char *mailbox, char delimiter,
+                          char *path, size_t pathSize);
 BOOL TestIMAPConnection(struct MailServerNode *msn);
 BOOL SyncIMAPMailboxes(struct MailServerNode *msn);
 

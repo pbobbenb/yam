@@ -994,6 +994,101 @@ static BOOL PlaceIMAPFolder(struct Folder *folder, struct Folder *account, struc
   return TRUE;
 }
 
+// check whether a directory name below Folders is already claimed
+static BOOL IMAPDirInUse(const char *dir)
+{
+  struct FolderNode *fnode;
+  BOOL used = FALSE;
+  int i;
+
+  for(i = 0; i < FT_NUM; i++)
+  {
+    if(FolderName[i] != NULL && stricmp(dir, FolderName[i]) == 0)
+      return TRUE;
+  }
+
+  LockFolderListShared(G->folders);
+  ForEachFolderNode(G->folders, fnode)
+  {
+    if(stricmp(fnode->folder->imapAccountDir, dir) == 0 || stricmp(fnode->folder->Path, dir) == 0)
+    {
+      used = TRUE;
+      break;
+    }
+  }
+  UnlockFolderList(G->folders);
+
+  return used;
+}
+
+// give an account group a unique and persistent on-disk directory
+static BOOL EnsureIMAPAccountDir(const struct MailServerNode *msn, struct Folder *account)
+{
+  if(account->imapAccountDir[0] == '\0')
+  {
+    char base[SIZE_FILE];
+    char dir[SIZE_FILE];
+    int n;
+
+    BuildIMAPAccountDirName(msn, base, sizeof(base));
+    strlcpy(dir, base, sizeof(dir));
+    for(n = 2; IMAPDirInUse(dir) == TRUE; n++)
+    {
+      char suffix[16];
+
+      snprintf(suffix, sizeof(suffix), "-%d", n);
+      snprintf(dir, sizeof(dir), "%.*s%s", (int)(sizeof(dir) - 1 - strlen(suffix)), base, suffix);
+    }
+    strlcpy(account->imapAccountDir, dir, sizeof(account->imapAccountDir));
+  }
+
+  return TRUE;
+}
+
+// find the folder of a mailbox, moving a legacy IMAP<id>-<hash> folder to its new place
+static struct Folder *FindIMAPMailboxFolder(const struct MailServerNode *msn, struct Folder *account,
+                                            const char *mailbox, const char delimiter)
+{
+  char newPath[SIZE_PATHFILE];
+  char oldPath[SIZE_PATHFILE];
+  char name[SIZE_NAME];
+  struct Folder *folder;
+
+  BuildIMAPMailboxPath(account->imapAccountDir, mailbox, delimiter, newPath, sizeof(newPath));
+  if((folder = FO_GetFolderByPath(newPath, NULL)) != NULL)
+    return folder;
+
+  BuildIMAPFolderNames(msn, mailbox, oldPath, sizeof(oldPath), name, sizeof(name));
+  if((folder = FO_GetFolderByPath(oldPath, NULL)) != NULL)
+  {
+    char oldFullpath[SIZE_PATHFILE];
+    char accountFullpath[SIZE_PATHFILE];
+    char newFullpath[SIZE_PATHFILE];
+    enum FType type;
+
+    strlcpy(oldFullpath, folder->Fullpath, sizeof(oldFullpath));
+    BuildFolderPath(accountFullpath, account->imapAccountDir, sizeof(accountFullpath));
+    BuildFolderPath(newFullpath, newPath, sizeof(newFullpath));
+
+    if(CreateDirectory(accountFullpath) == FALSE ||
+       ObtainFileInfo(newFullpath, FI_TYPE, &type) == FALSE || type != FIT_NONEXIST ||
+       Rename(oldFullpath, newFullpath) == DOSFALSE)
+      return NULL;
+
+    strlcpy(folder->Path, newPath, sizeof(folder->Path));
+    strlcpy(folder->Fullpath, newFullpath, sizeof(folder->Fullpath));
+    if(FO_SaveConfig(folder) == FALSE)
+    {
+      Rename(newFullpath, oldFullpath);
+      strlcpy(folder->Path, oldPath, sizeof(folder->Path));
+      strlcpy(folder->Fullpath, oldFullpath, sizeof(folder->Fullpath));
+      return NULL;
+    }
+  }
+
+  return folder;
+}
+
 ///
 /// DECLARE(EnsureIMAPFolder)
 DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailbox, ULONG delimiter
@@ -1018,7 +1113,8 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
   BuildIMAPFolderNames(msg->msn, "", path, sizeof(path), name, sizeof(name));
   snprintf(groupName, sizeof(groupName), "%.*s (IMAP)", (int)sizeof(groupName) - 8,
            IsStrEmpty(msg->msn->description) ? msg->msn->hostname : msg->msn->description);
-  if((account = EnsureIMAPGroup(path, groupName, NULL)) == NULL)
+  if((account = EnsureIMAPGroup(path, groupName, NULL)) == NULL ||
+     EnsureIMAPAccountDir(msg->msn, account) == FALSE)
     goto out;
   group = account;
   leaf = prefix;
@@ -1035,7 +1131,7 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
     BuildIMAPFolderNames(msg->msn, prefix, path, sizeof(path), name, sizeof(name));
     if((group = EnsureIMAPGroup(path, component, group)) == NULL)
       goto out;
-    parentMailbox = FO_GetFolderByPath(path, NULL);
+    parentMailbox = FindIMAPMailboxFolder(msg->msn, account, prefix, delimiter);
     if(parentMailbox != NULL &&
        PlaceIMAPFolder(parentMailbox, account, previous, group, prefix, component, name) == FALSE)
       goto out;
@@ -1046,9 +1142,20 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
   if(*leaf == '\0')
     goto out;
   BuildIMAPFolderNames(msg->msn, msg->mailbox, path, sizeof(path), name, sizeof(name));
-  if((folder = FO_GetFolderByPath(path, NULL)) == NULL &&
-     FO_CreateFolder(FT_CUSTOM, path, leaf) == TRUE)
-    folder = FO_GetFolderByPath(path, NULL);
+  if((folder = FindIMAPMailboxFolder(msg->msn, account, msg->mailbox, delimiter)) == NULL)
+  {
+    char diskPath[SIZE_PATHFILE];
+    char accountFullpath[SIZE_PATHFILE];
+
+    // a legacy folder that failed to move must not be shadowed by a new empty one
+    if(FO_GetFolderByPath(path, NULL) != NULL)
+      goto out;
+
+    BuildFolderPath(accountFullpath, account->imapAccountDir, sizeof(accountFullpath));
+    BuildIMAPMailboxPath(account->imapAccountDir, msg->mailbox, delimiter, diskPath, sizeof(diskPath));
+    if(CreateDirectory(accountFullpath) == TRUE && FO_CreateFolder(FT_CUSTOM, diskPath, leaf) == TRUE)
+      folder = FO_GetFolderByPath(diskPath, NULL);
+  }
 
   if(folder == NULL)
     goto out;

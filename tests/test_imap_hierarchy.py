@@ -61,6 +61,44 @@ int main(void) {
 '''
         run_c(harness + code + main)
 
+    def test_disk_names_are_readable_and_safe(self):
+        source = (ROOT / "src/tcp/imap.c").read_text()
+        code = section(source, "// make a string safe for use as one directory name",
+                       "///\n// restore the previous checkpoint")
+        harness = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+#define SIZE_FILE 108
+#define IsStrEmpty(s) (*(s) == 0)
+struct MailServerNode { char description[30], hostname[30]; };
+'''
+        main = r'''
+int main(void) {
+  struct MailServerNode msn = { "Bobben-ami", "imap.example.org" };
+  char dir[SIZE_FILE], path[256], other[256];
+  BuildIMAPAccountDirName(&msn, dir, sizeof(dir));
+  assert(!strcmp(dir, "Bobben-ami"));
+  BuildIMAPMailboxPath(dir, "INBOX", '.', path, sizeof(path));
+  assert(!strcmp(path, "Bobben-ami/INBOX"));
+  BuildIMAPMailboxPath(dir, "Arkiv/FAU", '/', path, sizeof(path));
+  assert(!strcmp(path, "Bobben-ami/Arkiv.FAU"));
+  BuildIMAPMailboxPath(dir, "a:b", '.', path, sizeof(path));
+  BuildIMAPMailboxPath(dir, "a_b", '.', other, sizeof(other));
+  assert(strcmp(path, other) != 0 && !strchr(strchr(path, '/') + 1, ':'));
+  BuildIMAPMailboxPath(dir, "..", '.', path, sizeof(path));
+  assert(strncmp(strchr(path, '/') + 1, "..", 2) != 0);
+  memset(other, 'x', 200); other[200] = 0;
+  BuildIMAPMailboxPath(dir, other, '.', path, sizeof(path));
+  assert(strlen(strchr(path, '/') + 1) < SIZE_FILE);
+  return 0;
+}
+'''
+        run_c(harness + code + main)
+
     def test_existing_mailboxes_are_reused_and_nested(self):
         source = (ROOT / "src/mui/YAMApplication.c").read_text()
         code = section(source, "static struct Folder *FindIMAPGroup(",
@@ -71,12 +109,19 @@ int main(void) {
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 typedef long IPTR;
 typedef int BOOL;
 #define TRUE 1
 #define FALSE 0
 #define SIZE_NAME 30
 #define SIZE_PATHFILE 256
+#define SIZE_FILE 108
+#define FT_NUM 3
+#define FIT_NONEXIST 1
+#define FI_TYPE 0
+#define DOSFALSE 0
+#define stricmp strcasecmp
 #define FT_GROUP 1
 #define FT_CUSTOM 2
 #define TNF_LIST 1
@@ -98,11 +143,14 @@ struct FolderNode { struct FolderNode *next; struct Folder *folder; };
 struct MUI_NListtree_TreeNode { struct FolderNode *user; };
 struct Folder {
   int type, marker;
-  char Name[SIZE_NAME], Path[SIZE_PATHFILE], imapAccountKey[40];
+  char Name[SIZE_NAME], Path[SIZE_PATHFILE], Fullpath[SIZE_PATHFILE], imapAccountKey[40], imapAccountDir[SIZE_FILE];
   struct FolderNode *self, *parent;
   struct MUI_NListtree_TreeNode *Treenode;
 };
 struct MailServerNode { char description[30], hostname[30]; };
+enum FType { FT_X };
+static const char *const FolderName[FT_NUM] = { "incoming", "sent", NULL };
+static char renamed_from[SIZE_PATHFILE], renamed_to[SIZE_PATHFILE];
 struct Msg { const struct MailServerNode *msn; const char *mailbox; unsigned long delimiter; };
 struct Global { struct FolderNode *folders; struct { struct { void *LT_FOLDERS; } GUI; } *MA; };
 static struct Global global;
@@ -151,6 +199,12 @@ static void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *m
   snprintf(path, ps, "key:%s", mailbox);
   snprintf(name, ns, "%s - %s", msn->description, mailbox);
 }
+static void BuildIMAPAccountDirName(const struct MailServerNode *msn, char *dir, size_t n) { snprintf(dir, n, "%s", msn->description); }
+static void BuildIMAPMailboxPath(const char *a, const char *m, char d, char *p, size_t n) { (void)d; snprintf(p, n, "%s/%s", a, m); }
+static char *BuildFolderPath(char *full, const char *path, size_t n) { snprintf(full, n, "Folders/%s", path); return full; }
+static BOOL CreateDirectory(const char *d) { (void)d; return TRUE; }
+static BOOL ObtainFileInfo(const char *n, int w, void *v) { (void)n; (void)w; *(int *)v = FIT_NONEXIST; return TRUE; }
+static int Rename(const char *a, const char *b) { strcpy(renamed_from, a); strcpy(renamed_to, b); return 1; }
 static struct Folder *FO_GetFolderByPath(const char *path, int *pos) {
   struct FolderNode *n; (void)pos;
   ForEachFolderNode(G->folders, n)
@@ -161,6 +215,7 @@ static BOOL FO_CreateFolder(int type, const char *path, const char *name) {
   struct Folder *f = calloc(1, sizeof(*f)); struct FolderNode *n;
   assert(f); InitFolder(f, type); strlcpy(f->Path, path, sizeof(f->Path));
   strlcpy(f->Name, name, sizeof(f->Name));
+  BuildFolderPath(f->Fullpath, path, sizeof(f->Fullpath));
   n = AddNewFolderNode(G->folders, f); f->self = n;
   f->Treenode = calloc(1, sizeof(*f->Treenode)); assert(f->Treenode);
   f->Treenode->user = n; return TRUE;
@@ -190,7 +245,8 @@ int main(void) {
   assert(EnsureIMAPFolder(&msg));
   nested = FindIMAPGroup("key:Arkiv.FAU");
   assert(nested && nested->parent == group->self && fau->parent == nested->self);
-  assert(!strcmp(FO_GetFolderByPath("key:Arkiv.FAU.2020", NULL)->Name, "2020"));
+  assert(!strcmp(FO_GetFolderByPath("Account/Arkiv.FAU.2020", NULL)->Name, "2020"));
+  assert(!strcmp(arkiv->Path, "Account/Arkiv") && !strcmp(account->imapAccountDir, "Account"));
   msg.mailbox = "Arkiv";
   assert((struct Folder *)EnsureIMAPFolder(&msg) == arkiv && arkiv->parent == group->self);
   msg.mailbox = "INBOX"; msg.delimiter = 0;
@@ -201,10 +257,13 @@ int main(void) {
   assert((struct Folder *)EnsureIMAPFolder(&msg) == inbox && inbox->parent == custom->self);
   /* Migrate an existing flat mailbox without replacing it. */
   assert(FO_CreateFolder(FT_CUSTOM, "key:Arkiv.Old", "Arkiv.Old"));
+  assert(!strcmp(FO_GetFolderByPath("key:Arkiv.Old", NULL)->Fullpath, "Folders/key:Arkiv.Old"));
   msg.mailbox = "Arkiv.Old"; msg.delimiter = '.';
   fau = FO_GetFolderByPath("key:Arkiv.Old", NULL); fau->parent = account->self; fau->marker = 456;
   assert((struct Folder *)EnsureIMAPFolder(&msg) == fau);
   assert(fau->parent == group->self && fau->marker == 456 && !strcmp(fau->Name, "Old"));
+  assert(!strcmp(fau->Path, "Account/Arkiv.Old") && !strcmp(fau->Fullpath, "Folders/Account/Arkiv.Old"));
+  assert(!strcmp(renamed_from, "Folders/key:Arkiv.Old") && !strcmp(renamed_to, fau->Fullpath));
   /* A child may precede its selectable parent in the server's sorted LIST. */
   msg.mailbox = "Other.Child"; assert(EnsureIMAPFolder(&msg));
   msg.mailbox = "Other"; fau = (struct Folder *)EnsureIMAPFolder(&msg);

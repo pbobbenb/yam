@@ -576,6 +576,80 @@ void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
 }
 
 ///
+// make a string safe for use as one directory name
+static void SanitizeIMAPPathComponent(const char *src, const char delimiter, size_t maxLength,
+                                      char *dst, const size_t dstSize)
+{
+  unsigned long hash = 5381UL;
+  size_t length = 0;
+  BOOL lossy = FALSE;
+  const unsigned char *p;
+
+  if(maxLength + 10 > dstSize)
+    maxLength = dstSize - 10;
+
+  for(p = (const unsigned char *)src; *p != '\0'; p++)
+  {
+    unsigned char c = *p;
+
+    hash = (((hash << 5) + hash) ^ c) & 0xffffffffUL;
+
+    if(delimiter != '\0' && c == (unsigned char)delimiter)
+      c = '.';
+    else if(c < 0x20 || c == 0x7f || strchr("/:\\\"*?<>|#%", c) != NULL)
+    {
+      c = '_';
+      lossy = TRUE;
+    }
+
+    if(length < maxLength)
+      dst[length++] = (char)c;
+    else
+      lossy = TRUE;
+  }
+
+  while(length > 0 && dst[length - 1] == ' ')
+  {
+    length--;
+    lossy = TRUE;
+  }
+  if(length == 0)
+  {
+    dst[length++] = '_';
+    lossy = TRUE;
+  }
+  if(dst[0] == '.')
+  {
+    dst[0] = '_';
+    lossy = TRUE;
+  }
+  dst[length] = '\0';
+
+  // altered names get a hash so that different mailboxes can't share a directory
+  if(lossy == TRUE)
+    snprintf(dst + length, dstSize - length, "-%08lx", hash);
+}
+
+///
+// directory name for an IMAP account below the Folders directory
+void BuildIMAPAccountDirName(const struct MailServerNode *msn, char *dir, size_t dirSize)
+{
+  SanitizeIMAPPathComponent(IsStrEmpty(msn->description) ? msn->hostname : msn->description,
+                            '\0', 40, dir, dirSize);
+}
+
+///
+// relative folder path "<account>/<mailbox>" of an IMAP mailbox
+void BuildIMAPMailboxPath(const char *accountDir, const char *mailbox, const char delimiter,
+                          char *path, size_t pathSize)
+{
+  char leaf[SIZE_FILE];
+
+  SanitizeIMAPPathComponent(mailbox, delimiter, 60, leaf, sizeof(leaf));
+  snprintf(path, pathSize, "%s/%s", accountDir, leaf);
+}
+
+///
 // restore the previous checkpoint if a replacement was interrupted
 static BOOL RestoreIMAPSyncState(const struct Folder *folder)
 {

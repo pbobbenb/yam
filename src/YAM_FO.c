@@ -914,7 +914,11 @@ enum LoadTreeResult FO_LoadTree(void)
               if((fo->messages = CreateMailList()) != NULL)
               {
                 // set up the full path to the folder
-                BuildFolderPath(fo->Fullpath, FilePart(fo->Path), sizeof(fo->Fullpath));
+                // IMAP folders live in per-account subdirectories, so keep relative paths intact
+                if(version >= 2 && strchr(fo->Path, ':') == NULL && fo->Path[0] != '/')
+                  BuildFolderPath(fo->Fullpath, fo->Path, sizeof(fo->Fullpath));
+                else
+                  BuildFolderPath(fo->Fullpath, FilePart(fo->Path), sizeof(fo->Fullpath));
 
                 if(version == 1)
                 {
@@ -974,7 +978,7 @@ enum LoadTreeResult FO_LoadTree(void)
                   // comparing it to the default folder names we know.
                   if(FO_LoadConfig(fo) == FALSE)
                   {
-                    char *folderpath = (char *)FilePart(fo->Path);
+                    char *folderpath = fo->Path;
 
                     // check if this is a so-called "standard" folder (INCOMING/OUTGOING etc.)
                     if(stricmp(folderpath, FolderName[FT_INCOMING]) == 0)
@@ -1148,6 +1152,11 @@ enum LoadTreeResult FO_LoadTree(void)
             strlcpy(fnode_root->folder->imapAccountKey, Trim(&buffer[13]),
                     sizeof(fnode_root->folder->imapAccountKey));
           }
+          else if(strncmp(buffer, "@IMAPDIR ", 9) == 0 && fnode_root != NULL)
+          {
+            strlcpy(fnode_root->folder->imapAccountDir, Trim(&buffer[9]),
+                    sizeof(fnode_root->folder->imapAccountDir));
+          }
           else if(strcmp(buffer,"@ENDGROUP") == 0)
           {
             nested--;
@@ -1280,6 +1289,9 @@ static BOOL FO_SaveSubTree(FILE *fh, struct MUI_NListtree_TreeNode *subtree)
 
         if(fo->imapAccountKey[0] != '\0')
           fprintf(fh, "@IMAPACCOUNT %s\n", fo->imapAccountKey);
+
+        if(fo->imapAccountDir[0] != '\0')
+          fprintf(fh, "@IMAPDIR %s\n", fo->imapAccountDir);
 
         // Now we recursively save this subtree first
         success = FO_SaveSubTree(fh, tn);
