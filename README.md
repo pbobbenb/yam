@@ -31,7 +31,7 @@ the MUI-based user interface allowed to implement functionality which are common
 * Searchable address book supporting groups and distribution lists.
 * Full POP3 support allowing to check/download mails on startup, on demand or at regular time intervals.
 * Configure an unlimited amount of POP3 accounts.
-* IMAP account configuration, connection testing, and on-demand one-way mailbox synchronization into account-grouped local folders. Existing custom folder groups are preserved.
+* IMAP account configuration, connection testing, and on-demand one-way mailbox synchronization into account-grouped local folders. New folders are initially ordered with common mailboxes first and archives last; existing arrangements are preserved.
 * Message download pre-selection: browse message headers and select only those mails you want to download.
 * Write or Reply to your mails off-line and send them to the mail server using the built in SMTP support
 * Extract sender information from message headers and create an address book entry with just a simple mouse click.

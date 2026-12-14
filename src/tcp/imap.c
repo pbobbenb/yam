@@ -46,6 +46,7 @@ struct IMAPMailbox
 {
   struct IMAPMailbox *next;
   char *name;
+  int sortOrder;
 };
 
 struct IMAPSyncState
@@ -312,6 +313,86 @@ static char *ParseIMAPString(const char **cursor)
 }
 
 ///
+// Match complete LIST attributes, not substrings of other attributes.
+static BOOL HasIMAPMailboxFlag(const char *flags, const char *wanted)
+{
+  size_t wantedLength = strlen(wanted);
+  const char *p = flags;
+
+  while(*p != '\0')
+  {
+    const char *start;
+    size_t length;
+
+    while(*p != '\0' && (*p == '(' || *p == ')' || isspace((unsigned char)*p)))
+      p++;
+    start = p;
+    while(*p != '\0' && *p != '(' && *p != ')' && !isspace((unsigned char)*p))
+      p++;
+    length = (size_t)(p - start);
+    if(length == wantedLength && strnicmp(start, wanted, length) == 0)
+      return TRUE;
+  }
+
+  return FALSE;
+}
+
+///
+// Prefer server special-use attributes; fall back to common mailbox names.
+static int IMAPMailboxSortOrder(const char *name, const char *delimiter, const char *flags)
+{
+  const char *leaf = name;
+  const char *p;
+  char separator = delimiter[0] != '\0' && delimiter[1] == '\0' ? delimiter[0] : '\0';
+  BOOL archiveParent = FALSE;
+
+  if(separator != '\0')
+  {
+    for(p = name; *p != '\0'; p++)
+    {
+      if(*p == separator)
+      {
+        size_t length = (size_t)(p - leaf);
+        if((length == 7 && strnicmp(leaf, "Archive", length) == 0) ||
+           (length == 8 && strnicmp(leaf, "Archives", length) == 0))
+          archiveParent = TRUE;
+        leaf = p + 1;
+      }
+    }
+  }
+
+  if(stricmp(name, "INBOX") == 0)
+    return 0;
+  if(HasIMAPMailboxFlag(flags, "\\Drafts"))
+    return 1;
+  if(HasIMAPMailboxFlag(flags, "\\Sent"))
+    return 2;
+  if(HasIMAPMailboxFlag(flags, "\\Trash"))
+    return 3;
+  if(HasIMAPMailboxFlag(flags, "\\Junk"))
+    return 4;
+  if(HasIMAPMailboxFlag(flags, "\\Archive"))
+    return 6;
+
+  if(archiveParent == TRUE || stricmp(leaf, "Archive") == 0 || stricmp(leaf, "Archives") == 0)
+    return 6;
+  if(stricmp(leaf, "Drafts") == 0 || stricmp(leaf, "Draft") == 0)
+    return 1;
+  if(stricmp(leaf, "Sent") == 0 || stricmp(leaf, "Sent Mail") == 0 ||
+     stricmp(leaf, "Sent Items") == 0 || stricmp(leaf, "Sent Messages") == 0)
+    return 2;
+  if(stricmp(leaf, "Trash") == 0 || stricmp(leaf, "Deleted") == 0 ||
+     stricmp(leaf, "Deleted Items") == 0 || stricmp(leaf, "Deleted Messages") == 0)
+    return 3;
+  if(stricmp(leaf, "Junk") == 0 || stricmp(leaf, "Spam") == 0 ||
+     stricmp(leaf, "Junk Mail") == 0 || stricmp(leaf, "Junk E-mail") == 0 ||
+     stricmp(leaf, "Junk Email") == 0)
+    return 4;
+
+  return 5;
+}
+
+///
 // collect mailboxes from LIST responses
 static BOOL CollectMailbox(const char *line, void *data)
 {
@@ -322,9 +403,7 @@ static BOOL CollectMailbox(const char *line, void *data)
   char *delimiter;
   char *name;
   struct IMAPMailbox *entry;
-  struct IMAPMailbox *tail;
-  const char *flag;
-  BOOL noSelect = FALSE;
+  struct IMAPMailbox **position;
 
   if(strnicmp(line, "* LIST ", 7) != 0)
     return TRUE;
@@ -360,16 +439,7 @@ static BOOL CollectMailbox(const char *line, void *data)
     return FALSE;
   }
 
-  for(flag = flags; flag != NULL && *flag != '\0'; flag++)
-  {
-    if(strnicmp(flag, "\\Noselect", 9) == 0)
-    {
-      noSelect = TRUE;
-      break;
-    }
-  }
-
-  if(noSelect == TRUE || name[0] == '\0')
+  if(HasIMAPMailboxFlag(flags, "\\Noselect") == TRUE || name[0] == '\0')
   {
     free(flags);
     free(delimiter);
@@ -396,15 +466,18 @@ static BOOL CollectMailbox(const char *line, void *data)
     return FALSE;
   }
   entry->name = name;
+  entry->sortOrder = IMAPMailboxSortOrder(name, delimiter, flags);
 
-  if(*mailboxes == NULL)
-    *mailboxes = entry;
-  else
+  for(position = mailboxes; *position != NULL; position = &(*position)->next)
   {
-    for(tail = *mailboxes; tail->next != NULL; tail = tail->next)
-      ;
-    tail->next = entry;
+    int comparison = stricmp((*position)->name, name);
+    if((*position)->sortOrder > entry->sortOrder ||
+       ((*position)->sortOrder == entry->sortOrder &&
+        (comparison > 0 || (comparison == 0 && strcmp((*position)->name, name) > 0))))
+      break;
   }
+  entry->next = *position;
+  *position = entry;
 
   free(flags);
   free(delimiter);
