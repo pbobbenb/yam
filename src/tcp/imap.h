@@ -1,6 +1,8 @@
 #ifndef IMAP_H
 #define IMAP_H
 
+#include <stddef.h>
+
 /***************************************************************************
 
  YAM - Yet Another Mailer
@@ -19,6 +21,8 @@ struct MailServerNode;
 #define IMAP_STATE_BACKUP ".imap-sync.bak"
 #define IMAP_STATE_TEMP ".imap-sync.tmp"
 
+void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
+                          char *path, size_t pathSize, char *name, size_t nameSize);
 BOOL TestIMAPConnection(struct MailServerNode *msn);
 BOOL SyncIMAPMailboxes(struct MailServerNode *msn);
 

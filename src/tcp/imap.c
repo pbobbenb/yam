@@ -44,6 +44,7 @@ struct IMAPMailbox
 {
   struct IMAPMailbox *next;
   char *name;
+  char delimiter;
   int sortOrder;
 };
 
@@ -464,6 +465,7 @@ static BOOL CollectMailbox(const char *line, void *data)
     return FALSE;
   }
   entry->name = name;
+  entry->delimiter = delimiter[0] != '\0' && delimiter[1] == '\0' ? delimiter[0] : '\0';
   entry->sortOrder = IMAPMailboxSortOrder(name, delimiter, flags);
 
   for(position = mailboxes; *position != NULL; position = &(*position)->next)
@@ -535,8 +537,8 @@ static BOOL CollectSearchResults(const char *line, void *data)
 
 ///
 // generate a stable local folder path for an account/mailbox pair
-static void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
-                                 char *path, size_t pathSize, char *name, size_t nameSize)
+void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
+                          char *path, size_t pathSize, char *name, size_t nameSize)
 {
   unsigned long hash1 = 2166136261UL;
   unsigned long hash2 = 5381UL;
@@ -707,20 +709,11 @@ static BOOL SaveIMAPSyncState(const struct IMAPSyncState *state, const struct Fo
 
 ///
 // create or find the local folder for one IMAP mailbox
-static struct Folder *EnsureIMAPLocalFolder(const struct MailServerNode *msn, const char *mailbox)
+static struct Folder *EnsureIMAPLocalFolder(const struct MailServerNode *msn, const char *mailbox,
+                                            char delimiter)
 {
-  char path[SIZE_PATHFILE];
-  char name[SIZE_NAME];
-  char groupKey[40];
-  char groupName[SIZE_NAME];
-  char unused[SIZE_NAME];
-
-  BuildIMAPFolderNames(msn, mailbox, path, sizeof(path), name, sizeof(name));
-  BuildIMAPFolderNames(msn, "", groupKey, sizeof(groupKey), unused, sizeof(unused));
-  snprintf(groupName, sizeof(groupName), "%.*s (IMAP)", (int)sizeof(groupName) - 8,
-           IsStrEmpty(msn->description) ? msn->hostname : msn->description);
-  return (struct Folder *)PushMethodOnStackWait(G->App, 6,
-      MUIM_YAMApplication_EnsureIMAPFolder, path, mailbox, name, groupKey, groupName);
+  return (struct Folder *)PushMethodOnStackWait(G->App, 4,
+      MUIM_YAMApplication_EnsureIMAPFolder, msn, mailbox, delimiter);
 }
 
 struct IMAPFetchData
@@ -909,7 +902,7 @@ cleanup:
 ///
 // select one remote mailbox and download messages with new UIDs
 static BOOL SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode *msn,
-                                   const char *mailbox, int *commandNumber)
+                                   const char *mailbox, char delimiter, int *commandNumber)
 {
   char command[SIZE_PATHFILE + 32];
   char *cursor;
@@ -922,7 +915,7 @@ static BOOL SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNod
   int length;
 
   if(strlen(mailbox) >= sizeof(state.mailbox) ||
-     (folder = EnsureIMAPLocalFolder(msn, mailbox)) == NULL)
+     (folder = EnsureIMAPLocalFolder(msn, mailbox, delimiter)) == NULL)
     return FALSE;
 
   length = snprintf(command, sizeof(command), "SELECT ");
@@ -1006,7 +999,7 @@ BOOL SyncIMAPMailboxes(struct MailServerNode *msn)
     success = TRUE;
     for(mailbox = mailboxes; mailbox != NULL; mailbox = mailbox->next)
     {
-      if(SynchronizeIMAPMailbox(conn, msn, mailbox->name, &commandNumber) == FALSE)
+      if(SynchronizeIMAPMailbox(conn, msn, mailbox->name, mailbox->delimiter, &commandNumber) == FALSE)
       {
         success = FALSE;
         break;

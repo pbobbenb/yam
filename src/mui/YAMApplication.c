@@ -77,6 +77,7 @@
 #include "Requesters.h"
 #include "Rexx.h"
 #include "Threads.h"
+#include "tcp/imap.h"
 
 #include "gitrev.h"
 
@@ -886,8 +887,7 @@ DECLARE(AppendToLogfile) // const int mode, const int id, char *logMessage
 }
 
 ///
-// find or create the persistent group for an IMAP account
-static struct Folder *EnsureIMAPAccountGroup(const char *key, const char *name)
+static struct Folder *FindIMAPGroup(const char *key)
 {
   struct FolderNode *fnode;
   struct Folder *group = NULL;
@@ -902,6 +902,14 @@ static struct Folder *EnsureIMAPAccountGroup(const char *key, const char *name)
     }
   }
   UnlockFolderList(G->folders);
+  return group;
+}
+
+// find or create a persistent IMAP account or mailbox group
+static struct Folder *EnsureIMAPGroup(const char *key, const char *name, struct Folder *parent)
+{
+  struct FolderNode *fnode;
+  struct Folder *group = FindIMAPGroup(key);
 
   if(group == NULL && (group = calloc(1, sizeof(*group))) != NULL)
   {
@@ -933,56 +941,124 @@ static struct Folder *EnsureIMAPAccountGroup(const char *key, const char *name)
       FreeFolder(group);
       group = NULL;
     }
+    else if(parent != NULL)
+    {
+      DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_NListtree_Move,
+          MUIV_NListtree_Move_OldListNode_Root, group->Treenode, parent->Treenode,
+          MUIV_NListtree_Move_NewTreeNode_Tail, MUIF_NONE);
+      if(group->parent != parent->self)
+        group = NULL;
+    }
   }
 
   return group;
 }
 
+// Move only mailboxes in the account's default layout, preserving custom groups.
+static BOOL PlaceIMAPFolder(struct Folder *folder, struct Folder *account, struct Folder *previous,
+                            struct Folder *parent,
+                            const char *mailbox, const char *leaf, const char *legacyName)
+{
+  char oldFullName[SIZE_NAME];
+  char displayName[SIZE_NAME];
+
+  if(folder->parent != NULL && folder->parent != account->self &&
+     folder->parent != previous->self && folder->parent != parent->self)
+    return TRUE;
+
+  strlcpy(oldFullName, mailbox, sizeof(oldFullName));
+  strlcpy(displayName, leaf, sizeof(displayName));
+  if(strcmp(folder->Name, displayName) != 0 &&
+     (strcmp(folder->Name, oldFullName) == 0 || strcmp(folder->Name, legacyName) == 0))
+  {
+    char oldName[SIZE_NAME];
+
+    strlcpy(oldName, folder->Name, sizeof(oldName));
+    strlcpy(folder->Name, displayName, sizeof(folder->Name));
+    if(FO_SaveConfig(folder) == FALSE)
+    {
+      strlcpy(folder->Name, oldName, sizeof(folder->Name));
+      return FALSE;
+    }
+    DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_NListtree_Rename, folder->Treenode, folder->Name, MUIF_NONE);
+  }
+
+  if(folder->parent != parent->self)
+  {
+    DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_NListtree_Move,
+        folder->parent != NULL ? folder->parent->folder->Treenode : MUIV_NListtree_Move_OldListNode_Root,
+        folder->Treenode, parent->Treenode, MUIV_NListtree_Move_NewTreeNode_Tail, MUIF_NONE);
+    if(folder->parent != parent->self)
+      return FALSE;
+  }
+  return TRUE;
+}
+
 ///
 /// DECLARE(EnsureIMAPFolder)
-DECLARE(EnsureIMAPFolder) // const char *path, const char *name, const char *legacyName, const char *groupKey, const char *groupName
+DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailbox, ULONG delimiter
 {
   struct Folder *folder;
+  struct Folder *account;
   struct Folder *group;
-  BOOL created = FALSE;
+  char path[SIZE_PATHFILE];
+  char name[SIZE_NAME];
+  char groupName[SIZE_NAME];
+  char prefix[SIZE_PATHFILE];
+  char *cursor;
+  char *leaf;
+  char delimiter = (char)msg->delimiter;
   IPTR result = 0;
 
   ENTER();
 
-  if((group = EnsureIMAPAccountGroup(msg->groupKey, msg->groupName)) == NULL)
+  if(strlcpy(prefix, msg->mailbox, sizeof(prefix)) >= sizeof(prefix))
     goto out;
 
-  if((folder = FO_GetFolderByPath(msg->path, NULL)) == NULL &&
-     FO_CreateFolder(FT_CUSTOM, msg->path, msg->name) == TRUE)
+  BuildIMAPFolderNames(msg->msn, "", path, sizeof(path), name, sizeof(name));
+  snprintf(groupName, sizeof(groupName), "%.*s (IMAP)", (int)sizeof(groupName) - 8,
+           IsStrEmpty(msg->msn->description) ? msg->msn->hostname : msg->msn->description);
+  if((account = EnsureIMAPGroup(path, groupName, NULL)) == NULL)
+    goto out;
+  group = account;
+  leaf = prefix;
+
+  while(delimiter != '\0' && (cursor = strchr(leaf, delimiter)) != NULL)
   {
-    folder = FO_GetFolderByPath(msg->path, NULL);
-    created = TRUE;
+    struct Folder *parentMailbox;
+    struct Folder *previous = group;
+    char *component = leaf;
+
+    *cursor = '\0';
+    if(*component == '\0')
+      goto out;
+    BuildIMAPFolderNames(msg->msn, prefix, path, sizeof(path), name, sizeof(name));
+    if((group = EnsureIMAPGroup(path, component, group)) == NULL)
+      goto out;
+    parentMailbox = FO_GetFolderByPath(path, NULL);
+    if(parentMailbox != NULL &&
+       PlaceIMAPFolder(parentMailbox, account, previous, group, prefix, component, name) == FALSE)
+      goto out;
+    *cursor = delimiter;
+    leaf = cursor + 1;
   }
+
+  if(*leaf == '\0')
+    goto out;
+  BuildIMAPFolderNames(msg->msn, msg->mailbox, path, sizeof(path), name, sizeof(name));
+  if((folder = FO_GetFolderByPath(path, NULL)) == NULL &&
+     FO_CreateFolder(FT_CUSTOM, path, leaf) == TRUE)
+    folder = FO_GetFolderByPath(path, NULL);
 
   if(folder == NULL)
     goto out;
 
-  // Keep existing custom group arrangements; only move root-level mailboxes.
-  if(folder->parent == NULL)
   {
-    if(created == FALSE && strcmp(folder->Name, msg->legacyName) == 0)
-    {
-      char oldName[SIZE_NAME];
-
-      strlcpy(oldName, folder->Name, sizeof(oldName));
-      strlcpy(folder->Name, msg->name, sizeof(folder->Name));
-      if(FO_SaveConfig(folder) == FALSE)
-      {
-        strlcpy(folder->Name, oldName, sizeof(folder->Name));
-        goto out;
-      }
-      DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_NListtree_Rename, folder->Treenode, folder->Name, MUIF_NONE);
-    }
-
-    DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_NListtree_Move,
-        MUIV_NListtree_Move_OldListNode_Root, folder->Treenode, group->Treenode,
-        MUIV_NListtree_Move_NewTreeNode_Tail, MUIF_NONE);
-    if(folder->parent != group->self)
+    struct Folder *previous = group;
+    struct Folder *mailboxGroup = FindIMAPGroup(path);
+    if(mailboxGroup != NULL)
+      group = mailboxGroup;
+    if(PlaceIMAPFolder(folder, account, previous, group, msg->mailbox, leaf, name) == FALSE)
       goto out;
   }
 
