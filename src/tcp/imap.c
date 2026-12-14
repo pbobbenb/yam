@@ -11,6 +11,7 @@
 ***************************************************************************/
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +27,7 @@
 
 #include "mui/YAMApplication.h"
 
+#include "FileInfo.h"
 #include "MailList.h"
 #include "MailServers.h"
 #include "MethodStack.h"
@@ -38,6 +40,7 @@
 #define IMAP_RESPONSE_LINE_SIZE 8192
 #define IMAP_UID_BATCH_SIZE 100
 #define IMAP_STATE_FILE ".imap-sync"
+#define IMAP_STATE_BACKUP ".imap-sync.bak"
 
 struct IMAPMailbox
 {
@@ -500,6 +503,22 @@ static void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *m
 }
 
 ///
+// restore the previous checkpoint if a replacement was interrupted
+static BOOL RestoreIMAPSyncState(const struct Folder *folder)
+{
+  char filename[SIZE_PATHFILE];
+  char backup[SIZE_PATHFILE];
+
+  AddPath(filename, folder->Fullpath, IMAP_STATE_FILE, sizeof(filename));
+  AddPath(backup, folder->Fullpath, IMAP_STATE_BACKUP, sizeof(backup));
+
+  if(FileExists(filename) == FALSE && FileExists(backup) == TRUE)
+    return Rename(backup, filename) != DOSFALSE;
+
+  return TRUE;
+}
+
+///
 // load the saved UID checkpoint for a mailbox
 static BOOL LoadIMAPSyncState(const struct MailServerNode *msn, const char *mailbox,
                               const struct Folder *folder, struct IMAPSyncState *state)
@@ -507,15 +526,19 @@ static BOOL LoadIMAPSyncState(const struct MailServerNode *msn, const char *mail
   char filename[SIZE_PATHFILE];
   char line[SIZE_PATHFILE];
   FILE *fh;
+  BOOL success;
 
   memset(state, 0, sizeof(*state));
   strlcpy(state->mailbox, mailbox, sizeof(state->mailbox));
   strlcpy(state->hostname, msn->hostname, sizeof(state->hostname));
   strlcpy(state->username, msn->username, sizeof(state->username));
 
+  if(RestoreIMAPSyncState(folder) == FALSE)
+    return FALSE;
+
   AddPath(filename, folder->Fullpath, IMAP_STATE_FILE, sizeof(filename));
   if((fh = fopen(filename, "r")) == NULL)
-    return TRUE;
+    return errno == ENOENT;
 
   if(fgets(line, sizeof(line), fh) == NULL)
   {
@@ -549,7 +572,11 @@ static BOOL LoadIMAPSyncState(const struct MailServerNode *msn, const char *mail
       state->lastUID = strtoul(value, NULL, 10);
   }
 
-  fclose(fh);
+  success = ferror(fh) == 0;
+  if(fclose(fh) != 0)
+    success = FALSE;
+  if(success == FALSE)
+    return FALSE;
 
   return strcmp(state->mailbox, mailbox) == 0 &&
          strcmp(state->hostname, msn->hostname) == 0 &&
@@ -562,10 +589,15 @@ static BOOL SaveIMAPSyncState(const struct IMAPSyncState *state, const struct Fo
 {
   char filename[SIZE_PATHFILE];
   char temporary[SIZE_PATHFILE];
+  char backup[SIZE_PATHFILE];
   FILE *fh;
   BOOL success;
 
+  if(RestoreIMAPSyncState(folder) == FALSE)
+    return FALSE;
+
   AddPath(filename, folder->Fullpath, IMAP_STATE_FILE, sizeof(filename));
+  AddPath(backup, folder->Fullpath, IMAP_STATE_BACKUP, sizeof(backup));
   if(snprintf(temporary, sizeof(temporary), "%s.tmp", filename) >= (int)sizeof(temporary))
     return FALSE;
 
@@ -578,10 +610,25 @@ static BOOL SaveIMAPSyncState(const struct IMAPSyncState *state, const struct Fo
   fprintf(fh, "User=%s\n", state->username);
   fprintf(fh, "UIDVALIDITY=%lu\n", state->uidValidity);
   fprintf(fh, "LastUID=%lu\n", state->lastUID);
-  success = fclose(fh) == 0;
+  success = ferror(fh) == 0;
+  if(fclose(fh) != 0)
+    success = FALSE;
 
-  if(success == TRUE && rename(temporary, filename) == 0)
-    return TRUE;
+  if(success == TRUE)
+  {
+    if(FileExists(filename) == TRUE)
+    {
+      if((FileExists(backup) == TRUE && DeleteFile(backup) == DOSFALSE) ||
+         Rename(filename, backup) == DOSFALSE)
+        success = FALSE;
+    }
+
+    if(success == TRUE && Rename(temporary, filename) != DOSFALSE)
+      return TRUE;
+
+    // Keep the old checkpoint available if installing the new one failed.
+    RestoreIMAPSyncState(folder);
+  }
 
   remove(temporary);
   return FALSE;
