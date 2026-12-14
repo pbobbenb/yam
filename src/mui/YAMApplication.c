@@ -954,22 +954,34 @@ static struct Folder *EnsureIMAPGroup(const char *key, const char *name, struct 
   return group;
 }
 
+// Use the same translations as YAM's local standard folders.
+static const char *IMAPDisplayName(ULONG kind, const char *leaf)
+{
+  switch(kind)
+  {
+    case IMAP_MAILBOX_INBOX:  return tr(MSG_MA_Incoming);
+    case IMAP_MAILBOX_DRAFTS: return tr(MSG_MA_DRAFTS);
+    case IMAP_MAILBOX_SENT:   return tr(MSG_MA_Sent);
+    case IMAP_MAILBOX_TRASH:  return tr(MSG_MA_TRASH);
+    case IMAP_MAILBOX_JUNK:   return tr(MSG_MA_SPAM);
+    default:                  return leaf;
+  }
+}
+
 // Move only mailboxes in the account's default layout, preserving custom groups.
 static BOOL PlaceIMAPFolder(struct Folder *folder, struct Folder *account, struct Folder *previous,
                             struct Folder *parent,
-                            const char *mailbox, const char *leaf, const char *legacyName)
+                            const char *mailbox, const char *leaf, const char *legacyName,
+                            const char *translatedName)
 {
   char oldFullName[SIZE_NAME];
   char displayName[SIZE_NAME];
 
-  if(folder->parent != NULL && folder->parent != account->self &&
-     folder->parent != previous->self && folder->parent != parent->self)
-    return TRUE;
-
   strlcpy(oldFullName, mailbox, sizeof(oldFullName));
-  strlcpy(displayName, leaf, sizeof(displayName));
+  strlcpy(displayName, translatedName, sizeof(displayName));
   if(strcmp(folder->Name, displayName) != 0 &&
-     (strcmp(folder->Name, oldFullName) == 0 || strcmp(folder->Name, legacyName) == 0))
+     (strcmp(folder->Name, leaf) == 0 || strcmp(folder->Name, oldFullName) == 0 ||
+      strcmp(folder->Name, legacyName) == 0))
   {
     char oldName[SIZE_NAME];
 
@@ -982,6 +994,10 @@ static BOOL PlaceIMAPFolder(struct Folder *folder, struct Folder *account, struc
     }
     DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_NListtree_Rename, folder->Treenode, folder->Name, MUIF_NONE);
   }
+
+  if(folder->parent != NULL && folder->parent != account->self &&
+     folder->parent != previous->self && folder->parent != parent->self)
+    return TRUE;
 
   if(folder->parent != parent->self)
   {
@@ -1091,7 +1107,7 @@ static struct Folder *FindIMAPMailboxFolder(const struct MailServerNode *msn, st
 
 ///
 /// DECLARE(EnsureIMAPFolder)
-DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailbox, ULONG delimiter
+DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailbox, ULONG delimiter, ULONG kind
 {
   struct Folder *folder;
   struct Folder *account;
@@ -1102,6 +1118,7 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
   char prefix[SIZE_PATHFILE];
   char *cursor;
   char *leaf;
+  const char *displayName;
   char delimiter = (char)msg->delimiter;
   IPTR result = 0;
 
@@ -1129,11 +1146,30 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
     if(*component == '\0')
       goto out;
     BuildIMAPFolderNames(msg->msn, prefix, path, sizeof(path), name, sizeof(name));
-    if((group = EnsureIMAPGroup(path, component, group)) == NULL)
-      goto out;
     parentMailbox = FindIMAPMailboxFolder(msg->msn, account, prefix, delimiter);
+    displayName = component;
+    if(parentMailbox != NULL)
+    {
+      ULONG kind;
+      for(kind = IMAP_MAILBOX_INBOX; kind <= IMAP_MAILBOX_JUNK; kind++)
+      {
+        const char *translated = IMAPDisplayName(kind, component);
+        if(strcmp(parentMailbox->Name, translated) == 0)
+        {
+          displayName = translated;
+          break;
+        }
+      }
+    }
+    if((group = EnsureIMAPGroup(path, displayName, group)) == NULL)
+      goto out;
+    displayName = parentMailbox != NULL ? parentMailbox->Name : component;
+    if(parentMailbox != NULL && strcmp(parentMailbox->Name, component) != 0 &&
+       (strcmp(parentMailbox->Name, prefix) == 0 || strcmp(parentMailbox->Name, name) == 0))
+      displayName = component;
     if(parentMailbox != NULL &&
-       PlaceIMAPFolder(parentMailbox, account, previous, group, prefix, component, name) == FALSE)
+       PlaceIMAPFolder(parentMailbox, account, previous, group, prefix, component, name,
+                       displayName) == FALSE)
       goto out;
     *cursor = delimiter;
     leaf = cursor + 1;
@@ -1141,6 +1177,7 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
 
   if(*leaf == '\0')
     goto out;
+  displayName = IMAPDisplayName(msg->kind, leaf);
   BuildIMAPFolderNames(msg->msn, msg->mailbox, path, sizeof(path), name, sizeof(name));
   if((folder = FindIMAPMailboxFolder(msg->msn, account, msg->mailbox, delimiter)) == NULL)
   {
@@ -1153,7 +1190,7 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
 
     BuildFolderPath(accountFullpath, account->imapAccountDir, sizeof(accountFullpath));
     BuildIMAPMailboxPath(account->imapAccountDir, msg->mailbox, delimiter, diskPath, sizeof(diskPath));
-    if(CreateDirectory(accountFullpath) == TRUE && FO_CreateFolder(FT_CUSTOM, diskPath, leaf) == TRUE)
+    if(CreateDirectory(accountFullpath) == TRUE && FO_CreateFolder(FT_CUSTOM, diskPath, displayName) == TRUE)
       folder = FO_GetFolderByPath(diskPath, NULL);
   }
 
@@ -1164,8 +1201,16 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
     struct Folder *previous = group;
     struct Folder *mailboxGroup = FindIMAPGroup(path);
     if(mailboxGroup != NULL)
+    {
+      if(strcmp(mailboxGroup->Name, leaf) == 0 && strcmp(mailboxGroup->Name, displayName) != 0)
+      {
+        strlcpy(mailboxGroup->Name, displayName, sizeof(mailboxGroup->Name));
+        DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_NListtree_Rename, mailboxGroup->Treenode,
+                 mailboxGroup->Name, MUIF_NONE);
+      }
       group = mailboxGroup;
-    if(PlaceIMAPFolder(folder, account, previous, group, msg->mailbox, leaf, name) == FALSE)
+    }
+    if(PlaceIMAPFolder(folder, account, previous, group, msg->mailbox, leaf, name, displayName) == FALSE)
       goto out;
   }
 

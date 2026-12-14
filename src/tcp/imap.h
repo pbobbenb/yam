@@ -17,6 +17,17 @@
 
 struct MailServerNode;
 
+enum IMAPMailboxKind
+{
+  IMAP_MAILBOX_INBOX,
+  IMAP_MAILBOX_DRAFTS,
+  IMAP_MAILBOX_SENT,
+  IMAP_MAILBOX_TRASH,
+  IMAP_MAILBOX_JUNK,
+  IMAP_MAILBOX_OTHER,
+  IMAP_MAILBOX_ARCHIVE
+};
+
 #define IMAP_STATE_FILE ".imap-sync"
 #define IMAP_STATE_BACKUP ".imap-sync.bak"
 #define IMAP_STATE_TEMP ".imap-sync.tmp"

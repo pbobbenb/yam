@@ -7,6 +7,8 @@ import unittest
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+KINDS = (ROOT / "src/tcp/imap.h").read_text().split("enum IMAPMailboxKind", 1)[1].split(";", 1)[0]
+KINDS = "enum IMAPMailboxKind" + KINDS + ";\n"
 
 
 def section(source, start, end):
@@ -48,18 +50,30 @@ int main(void) {
   assert(CollectMailbox("* LIST () NIL \"Plain.Name\"", &list));
   assert(CollectMailbox("* LIST () \"/\" \"Parent/Child\"", &list));
   assert(CollectMailbox("* LIST (\\Noselect) \".\" \"Arkiv\"", &list));
+  assert(CollectMailbox("* LIST (\\Sent) \"/\" \"INBOX/Skickade\"", &list));
+  assert(CollectMailbox("* LIST (\\Trash) \"/\" \"Bin\"", &list));
+  assert(CollectMailbox("* LIST (\\Archive) \"/\" \"Sent\"", &list));
+  assert(CollectMailbox("* LIST () \"/\" \"INBOX\"", &list));
+  assert(CollectMailbox("* LIST () \"/\" \"Drafts\"", &list));
+  assert(CollectMailbox("* LIST () \"/\" \"Archive/Sent\"", &list));
   for (m = list; m; m = next) {
     next = m->next;
     if (!strcmp(m->name, "Arkiv.FAU")) assert(m->delimiter == '.');
     else if (!strcmp(m->name, "Plain.Name")) assert(m->delimiter == 0);
     else if (!strcmp(m->name, "Parent/Child")) assert(m->delimiter == '/');
+    else if (!strcmp(m->name, "INBOX/Skickade")) assert(m->sortOrder == IMAP_MAILBOX_SENT);
+    else if (!strcmp(m->name, "Bin")) assert(m->sortOrder == IMAP_MAILBOX_TRASH);
+    else if (!strcmp(m->name, "Sent")) assert(m->sortOrder == IMAP_MAILBOX_ARCHIVE);
+    else if (!strcmp(m->name, "INBOX")) assert(m->sortOrder == IMAP_MAILBOX_INBOX);
+    else if (!strcmp(m->name, "Drafts")) assert(m->sortOrder == IMAP_MAILBOX_DRAFTS);
+    else if (!strcmp(m->name, "Archive/Sent")) assert(m->sortOrder == IMAP_MAILBOX_ARCHIVE);
     else assert(0);
     free(m->name); free(m);
   }
   return 0;
 }
 '''
-        run_c(harness + code + main)
+        run_c(harness + KINDS + code + main)
 
     def test_disk_names_are_readable_and_safe(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
@@ -111,6 +125,7 @@ int main(void) {
 #include <string.h>
 #include <strings.h>
 typedef long IPTR;
+typedef unsigned long ULONG;
 typedef int BOOL;
 #define TRUE 1
 #define FALSE 0
@@ -138,6 +153,13 @@ typedef int BOOL;
 #define RETURN(x) ((void)0)
 #define IsStrEmpty(s) (*(s) == 0)
 #define DECLARE(name) static IPTR name(struct Msg *msg)
+#define MSG_MA_Incoming 0
+#define MSG_MA_DRAFTS 1
+#define MSG_MA_Sent 2
+#define MSG_MA_TRASH 3
+#define MSG_MA_SPAM 4
+static const char *translations[] = { "Inkorg", "Utkast", "Skickat", "Papperskorg", "Skrapost" };
+#define tr(id) translations[id]
 struct Folder;
 struct FolderNode { struct FolderNode *next; struct Folder *folder; };
 struct MUI_NListtree_TreeNode { struct FolderNode *user; };
@@ -151,7 +173,7 @@ struct MailServerNode { char description[30], hostname[30]; };
 enum FType { FT_X };
 static const char *const FolderName[FT_NUM] = { "incoming", "sent", NULL };
 static char renamed_from[SIZE_PATHFILE], renamed_to[SIZE_PATHFILE];
-struct Msg { const struct MailServerNode *msn; const char *mailbox; unsigned long delimiter; };
+struct Msg { const struct MailServerNode *msn; const char *mailbox; unsigned long delimiter, kind; };
 struct Global { struct FolderNode *folders; struct { struct { void *LT_FOLDERS; } GUI; } *MA; };
 static struct Global global;
 static struct Global *G = &global;
@@ -228,7 +250,7 @@ static void FO_UpdateTreeStatistics(struct Folder *f, BOOL b) { (void)f; (void)b
         main = r'''
 int main(void) {
   struct MailServerNode server = { "Account", "host" };
-  struct Msg msg = { &server, "Arkiv", '.' };
+  struct Msg msg = { &server, "Arkiv", '.', IMAP_MAILBOX_OTHER };
   struct Folder *account, *arkiv, *fau, *group, *nested, *custom, *inbox;
   static struct { struct { void *LT_FOLDERS; } GUI; } main_window;
   G->MA = (void *)&main_window;
@@ -249,16 +271,17 @@ int main(void) {
   assert(!strcmp(arkiv->Path, "Account/Arkiv") && !strcmp(account->imapAccountDir, "Account"));
   msg.mailbox = "Arkiv";
   assert((struct Folder *)EnsureIMAPFolder(&msg) == arkiv && arkiv->parent == group->self);
-  msg.mailbox = "INBOX"; msg.delimiter = 0;
+  msg.mailbox = "INBOX"; msg.delimiter = 0; msg.kind = IMAP_MAILBOX_INBOX;
   inbox = (struct Folder *)EnsureIMAPFolder(&msg);
-  assert(inbox && inbox->parent == account->self && !strcmp(inbox->Name, "INBOX"));
+  assert(inbox && inbox->parent == account->self && !strcmp(inbox->Name, "Inkorg"));
+  assert(!strcmp(inbox->Path, "Account/INBOX"));
   custom = EnsureIMAPGroup("custom", "Custom", account);
   inbox->parent = custom->self;
   assert((struct Folder *)EnsureIMAPFolder(&msg) == inbox && inbox->parent == custom->self);
   /* Migrate an existing flat mailbox without replacing it. */
   assert(FO_CreateFolder(FT_CUSTOM, "key:Arkiv.Old", "Arkiv.Old"));
   assert(!strcmp(FO_GetFolderByPath("key:Arkiv.Old", NULL)->Fullpath, "Folders/key:Arkiv.Old"));
-  msg.mailbox = "Arkiv.Old"; msg.delimiter = '.';
+  msg.mailbox = "Arkiv.Old"; msg.delimiter = '.'; msg.kind = IMAP_MAILBOX_OTHER;
   fau = FO_GetFolderByPath("key:Arkiv.Old", NULL); fau->parent = account->self; fau->marker = 456;
   assert((struct Folder *)EnsureIMAPFolder(&msg) == fau);
   assert(fau->parent == group->self && fau->marker == 456 && !strcmp(fau->Name, "Old"));
@@ -268,10 +291,42 @@ int main(void) {
   msg.mailbox = "Other.Child"; assert(EnsureIMAPFolder(&msg));
   msg.mailbox = "Other"; fau = (struct Folder *)EnsureIMAPFolder(&msg);
   assert(fau && fau->parent == FindIMAPGroup("key:Other")->self);
+  /* Existing standard folders are localized without replacing their data. */
+  assert(FO_CreateFolder(FT_CUSTOM, "Account/Drafts", "Drafts"));
+  fau = FO_GetFolderByPath("Account/Drafts", NULL); fau->marker = 987;
+  msg.mailbox = "Drafts"; msg.kind = IMAP_MAILBOX_DRAFTS;
+  assert((struct Folder *)EnsureIMAPFolder(&msg) == fau);
+  assert(!strcmp(fau->Name, "Utkast") && fau->marker == 987);
+  strlcpy(fau->Name, "My drafts", sizeof(fau->Name));
+  assert((struct Folder *)EnsureIMAPFolder(&msg) == fau);
+  assert(!strcmp(fau->Name, "My drafts"));
+  /* Groups are translated regardless of whether the child or parent arrives first. */
+  msg.mailbox = "Sent.Child"; msg.kind = IMAP_MAILBOX_OTHER;
+  assert(EnsureIMAPFolder(&msg));
+  msg.mailbox = "Sent"; msg.kind = IMAP_MAILBOX_SENT;
+  assert(EnsureIMAPFolder(&msg));
+  assert(!strcmp(FindIMAPGroup("key:Sent")->Name, "Skickat"));
+  msg.mailbox = "Trash"; msg.kind = IMAP_MAILBOX_TRASH;
+  assert(EnsureIMAPFolder(&msg));
+  msg.mailbox = "Trash.Child"; msg.kind = IMAP_MAILBOX_OTHER;
+  assert(EnsureIMAPFolder(&msg));
+  assert(!strcmp(FindIMAPGroup("key:Trash")->Name, "Papperskorg"));
+  msg.mailbox = "Trash"; msg.kind = IMAP_MAILBOX_TRASH;
+  assert(EnsureIMAPFolder(&msg));
+  assert(!strcmp(FindIMAPGroup("key:Trash")->Name, "Papperskorg"));
+  strlcpy(FindIMAPGroup("key:Trash")->Name, "My trash group", SIZE_NAME);
+  assert(EnsureIMAPFolder(&msg));
+  assert(!strcmp(FindIMAPGroup("key:Trash")->Name, "My trash group"));
+  msg.mailbox = "Bulk"; msg.kind = IMAP_MAILBOX_JUNK;
+  fau = (struct Folder *)EnsureIMAPFolder(&msg);
+  assert(fau && !strcmp(fau->Name, "Skrapost") && !strcmp(fau->Path, "Account/Bulk"));
+  msg.mailbox = "Regular"; msg.kind = IMAP_MAILBOX_OTHER;
+  fau = (struct Folder *)EnsureIMAPFolder(&msg);
+  assert(fau && !strcmp(fau->Name, "Regular"));
   return 0;
 }
 '''
-        run_c(harness + code + main)
+        run_c(harness + KINDS + code + main)
 
 
 if __name__ == "__main__":

@@ -361,34 +361,34 @@ static int IMAPMailboxSortOrder(const char *name, const char *delimiter, const c
   }
 
   if(stricmp(name, "INBOX") == 0)
-    return 0;
+    return IMAP_MAILBOX_INBOX;
   if(HasIMAPMailboxFlag(flags, "\\Drafts"))
-    return 1;
+    return IMAP_MAILBOX_DRAFTS;
   if(HasIMAPMailboxFlag(flags, "\\Sent"))
-    return 2;
+    return IMAP_MAILBOX_SENT;
   if(HasIMAPMailboxFlag(flags, "\\Trash"))
-    return 3;
+    return IMAP_MAILBOX_TRASH;
   if(HasIMAPMailboxFlag(flags, "\\Junk"))
-    return 4;
+    return IMAP_MAILBOX_JUNK;
   if(HasIMAPMailboxFlag(flags, "\\Archive"))
-    return 6;
+    return IMAP_MAILBOX_ARCHIVE;
 
   if(archiveParent == TRUE || stricmp(leaf, "Archive") == 0 || stricmp(leaf, "Archives") == 0)
-    return 6;
+    return IMAP_MAILBOX_ARCHIVE;
   if(stricmp(leaf, "Drafts") == 0 || stricmp(leaf, "Draft") == 0)
-    return 1;
+    return IMAP_MAILBOX_DRAFTS;
   if(stricmp(leaf, "Sent") == 0 || stricmp(leaf, "Sent Mail") == 0 ||
      stricmp(leaf, "Sent Items") == 0 || stricmp(leaf, "Sent Messages") == 0)
-    return 2;
+    return IMAP_MAILBOX_SENT;
   if(stricmp(leaf, "Trash") == 0 || stricmp(leaf, "Deleted") == 0 ||
      stricmp(leaf, "Deleted Items") == 0 || stricmp(leaf, "Deleted Messages") == 0)
-    return 3;
+    return IMAP_MAILBOX_TRASH;
   if(stricmp(leaf, "Junk") == 0 || stricmp(leaf, "Spam") == 0 ||
      stricmp(leaf, "Junk Mail") == 0 || stricmp(leaf, "Junk E-mail") == 0 ||
      stricmp(leaf, "Junk Email") == 0)
-    return 4;
+    return IMAP_MAILBOX_JUNK;
 
-  return 5;
+  return IMAP_MAILBOX_OTHER;
 }
 
 ///
@@ -784,10 +784,10 @@ static BOOL SaveIMAPSyncState(const struct IMAPSyncState *state, const struct Fo
 ///
 // create or find the local folder for one IMAP mailbox
 static struct Folder *EnsureIMAPLocalFolder(const struct MailServerNode *msn, const char *mailbox,
-                                            char delimiter)
+                                            char delimiter, int kind)
 {
-  return (struct Folder *)PushMethodOnStackWait(G->App, 4,
-      MUIM_YAMApplication_EnsureIMAPFolder, msn, mailbox, delimiter);
+  return (struct Folder *)PushMethodOnStackWait(G->App, 5,
+      MUIM_YAMApplication_EnsureIMAPFolder, msn, mailbox, delimiter, kind);
 }
 
 struct IMAPFetchData
@@ -976,7 +976,7 @@ cleanup:
 ///
 // select one remote mailbox and download messages with new UIDs
 static BOOL SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode *msn,
-                                   const char *mailbox, char delimiter, int *commandNumber)
+                                   const char *mailbox, char delimiter, int kind, int *commandNumber)
 {
   char command[SIZE_PATHFILE + 32];
   char *cursor;
@@ -989,7 +989,7 @@ static BOOL SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNod
   int length;
 
   if(strlen(mailbox) >= sizeof(state.mailbox) ||
-     (folder = EnsureIMAPLocalFolder(msn, mailbox, delimiter)) == NULL)
+     (folder = EnsureIMAPLocalFolder(msn, mailbox, delimiter, kind)) == NULL)
     return FALSE;
 
   length = snprintf(command, sizeof(command), "SELECT ");
@@ -1073,7 +1073,7 @@ BOOL SyncIMAPMailboxes(struct MailServerNode *msn)
     success = TRUE;
     for(mailbox = mailboxes; mailbox != NULL; mailbox = mailbox->next)
     {
-      if(SynchronizeIMAPMailbox(conn, msn, mailbox->name, mailbox->delimiter, &commandNumber) == FALSE)
+      if(SynchronizeIMAPMailbox(conn, msn, mailbox->name, mailbox->delimiter, mailbox->sortOrder, &commandNumber) == FALSE)
       {
         success = FALSE;
         break;
