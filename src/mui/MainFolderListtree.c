@@ -449,40 +449,68 @@ OVERLOAD(MUIM_NListtree_Move)
   IPTR result;
   struct MUIP_NListtree_Move *mv = (struct MUIP_NListtree_Move *)msg;
   struct MUI_NListtree_TreeNode *prevTreeNode;
+  struct MUI_NListtree_TreeNode *parentTreeNode;
+  struct MUI_NListtree_TreeNode *lastTreeNode;
+  struct FolderNode *thisFNode;
+  struct FolderNode *prevFNode = NULL;
 
   ENTER();
 
   // first let the list tree class do the actual movement of the tree nodes
   result = DoSuperMethodA(cl, obj, msg);
 
-  // now determine the previous node
-  if((prevTreeNode = (struct MUI_NListtree_TreeNode *)DoMethod(obj, MUIM_NListtree_GetEntry, mv->OldTreeNode, MUIV_NListtree_GetEntry_Position_Previous, MUIF_NONE)) != NULL)
-  {
-    struct FolderNode *thisFNode;
-    struct FolderNode *prevFNode;
+  parentTreeNode = (struct MUI_NListtree_TreeNode *)DoMethod(obj, MUIM_NListtree_GetEntry,
+      mv->OldTreeNode, MUIV_NListtree_GetEntry_Position_Parent, MUIF_NONE);
+  thisFNode = (struct FolderNode *)mv->OldTreeNode->tn_User;
+  thisFNode->folder->parent = parentTreeNode != NULL ? (struct FolderNode *)parentTreeNode->tn_User : NULL;
 
-    thisFNode = (struct FolderNode *)mv->OldTreeNode->tn_User;
+  prevTreeNode = (struct MUI_NListtree_TreeNode *)DoMethod(obj, MUIM_NListtree_GetEntry,
+      mv->OldTreeNode, MUIV_NListtree_GetEntry_Position_Previous, MUIV_NListtree_GetEntry_Flag_SameLevel);
+  if(prevTreeNode == NULL)
+    prevTreeNode = parentTreeNode;
+
+  if(prevTreeNode != NULL)
+  {
     prevFNode = (struct FolderNode *)prevTreeNode->tn_User;
 
     // if the folder is to be moved behind a group folder then we have
     // to get the bottom-most leaf of that group, otherwise the global
     // folder list will be screwed up. This must be iterated through all
     // nested groups.
-    while(isGroupFolder(prevFNode->folder))
+    while(prevTreeNode != parentTreeNode && isGroupFolder(prevFNode->folder))
     {
-      prevTreeNode = (struct MUI_NListtree_TreeNode *)DoMethod(obj, MUIM_NListtree_GetEntry, prevTreeNode, MUIV_NListtree_GetEntry_Position_Tail, MUIF_NONE);
+      struct MUI_NListtree_TreeNode *tail = (struct MUI_NListtree_TreeNode *)DoMethod(obj, MUIM_NListtree_GetEntry, prevTreeNode, MUIV_NListtree_GetEntry_Position_Tail, MUIF_NONE);
+      if(tail == NULL)
+        break;
+      prevTreeNode = tail;
       prevFNode = (struct FolderNode *)prevTreeNode->tn_User;
     }
-
-    // finally move the folder node within the exclusively locked folder list
-    D(DBF_FOLDER, "move folder '%s' behind folder '%s'", thisFNode->folder->Name, prevFNode->folder->Name);
-    LockFolderList(G->folders);
-    MoveFolderNode(G->folders, thisFNode, prevFNode);
-    UnlockFolderList(G->folders);
-
-    // trigger a changed folder tree
-    set(obj, ATTR(TreeChanged), TRUE);
   }
+
+  lastTreeNode = mv->OldTreeNode;
+  while(isGroupFolder(((struct FolderNode *)lastTreeNode->tn_User)->folder))
+  {
+    struct MUI_NListtree_TreeNode *tail = (struct MUI_NListtree_TreeNode *)DoMethod(obj, MUIM_NListtree_GetEntry, lastTreeNode, MUIV_NListtree_GetEntry_Position_Tail, MUIF_NONE);
+    if(tail == NULL)
+      break;
+    lastTreeNode = tail;
+  }
+
+  LockFolderList(G->folders);
+  for(;;)
+  {
+    struct FolderNode *next = NextFolderNode(thisFNode);
+    BOOL last = (thisFNode == (struct FolderNode *)lastTreeNode->tn_User);
+
+    MoveFolderNode(G->folders, thisFNode, prevFNode);
+    prevFNode = thisFNode;
+    if(last == TRUE)
+      break;
+    thisFNode = next;
+  }
+  UnlockFolderList(G->folders);
+
+  set(obj, ATTR(TreeChanged), TRUE);
 
   RETURN(result);
   return result;

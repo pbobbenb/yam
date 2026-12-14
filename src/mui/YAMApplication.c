@@ -28,6 +28,7 @@
 
 #include "YAMApplication_cl.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include <proto/dos.h>
@@ -885,27 +886,113 @@ DECLARE(AppendToLogfile) // const int mode, const int id, char *logMessage
 }
 
 ///
+// find or create the persistent group for an IMAP account
+static struct Folder *EnsureIMAPAccountGroup(const char *key, const char *name)
+{
+  struct FolderNode *fnode;
+  struct Folder *group = NULL;
+
+  LockFolderListShared(G->folders);
+  ForEachFolderNode(G->folders, fnode)
+  {
+    if(isGroupFolder(fnode->folder) && strcmp(fnode->folder->imapAccountKey, key) == 0)
+    {
+      group = fnode->folder;
+      break;
+    }
+  }
+  UnlockFolderList(G->folders);
+
+  if(group == NULL && (group = calloc(1, sizeof(*group))) != NULL)
+  {
+    InitFolder(group, FT_GROUP);
+    strlcpy(group->Name, name, sizeof(group->Name));
+    strlcpy(group->imapAccountKey, key, sizeof(group->imapAccountKey));
+
+    LockFolderList(G->folders);
+    fnode = AddNewFolderNode(G->folders, group);
+    UnlockFolderList(G->folders);
+
+    if(fnode != NULL)
+    {
+      group->self = fnode;
+      group->Treenode = (struct MUI_NListtree_TreeNode *)DoMethod(G->MA->GUI.LT_FOLDERS,
+          MUIM_NListtree_Insert, group->Name, fnode, MUIV_NListtree_Insert_ListNode_Root,
+          MUIV_NListtree_Insert_PrevNode_Tail, TNF_LIST | TNF_OPEN);
+    }
+
+    if(fnode == NULL || group->Treenode == NULL)
+    {
+      if(fnode != NULL)
+      {
+        LockFolderList(G->folders);
+        RemoveFolderNode(G->folders, fnode);
+        UnlockFolderList(G->folders);
+        DeleteFolderNode(fnode);
+      }
+      FreeFolder(group);
+      group = NULL;
+    }
+  }
+
+  return group;
+}
+
+///
 /// DECLARE(EnsureIMAPFolder)
-DECLARE(EnsureIMAPFolder) // const char *path, const char *name
+DECLARE(EnsureIMAPFolder) // const char *path, const char *name, const char *legacyName, const char *groupKey, const char *groupName
 {
   struct Folder *folder;
+  struct Folder *group;
+  BOOL created = FALSE;
   IPTR result = 0;
 
   ENTER();
 
-  if((folder = FO_GetFolderByPath(msg->path, NULL)) == NULL)
+  if((group = EnsureIMAPAccountGroup(msg->groupKey, msg->groupName)) == NULL)
+    goto out;
+
+  if((folder = FO_GetFolderByPath(msg->path, NULL)) == NULL &&
+     FO_CreateFolder(FT_CUSTOM, msg->path, msg->name) == TRUE)
   {
-    if(FO_CreateFolder(FT_CUSTOM, msg->path, msg->name) == TRUE &&
-       FO_SaveTree() == TRUE)
-      folder = FO_GetFolderByPath(msg->path, NULL);
+    folder = FO_GetFolderByPath(msg->path, NULL);
+    created = TRUE;
   }
 
-  // load the index on the main task, the worker thread must not trigger GUI redraws
-  if(folder != NULL)
-    MA_GetIndex(folder);
+  if(folder == NULL)
+    goto out;
 
+  // Keep existing custom group arrangements; only move root-level mailboxes.
+  if(folder->parent == NULL)
+  {
+    if(created == FALSE && strcmp(folder->Name, msg->legacyName) == 0)
+    {
+      char oldName[SIZE_NAME];
+
+      strlcpy(oldName, folder->Name, sizeof(oldName));
+      strlcpy(folder->Name, msg->name, sizeof(folder->Name));
+      if(FO_SaveConfig(folder) == FALSE)
+      {
+        strlcpy(folder->Name, oldName, sizeof(folder->Name));
+        goto out;
+      }
+      DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_NListtree_Rename, folder->Treenode, folder->Name, MUIF_NONE);
+    }
+
+    DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_NListtree_Move,
+        MUIV_NListtree_Move_OldListNode_Root, folder->Treenode, group->Treenode,
+        MUIV_NListtree_Move_NewTreeNode_Tail, MUIF_NONE);
+    if(folder->parent != group->self)
+      goto out;
+  }
+
+  if(FO_SaveTree() == FALSE || MA_GetIndex(folder) == FALSE)
+    goto out;
+
+  FO_UpdateTreeStatistics(folder, TRUE);
   result = (IPTR)folder;
 
+out:
   RETURN(result);
   return result;
 }

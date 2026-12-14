@@ -147,6 +147,7 @@ struct Folder
   char              Name[SIZE_NAME];       // the name of the folder
   char              Path[SIZE_PATH];       // relative or absolute path of the folder's directory
   char              Fullpath[SIZE_PATH];   // absolute path of the folder's directory
+  char              imapAccountKey[40];    // persistent identity of an IMAP account group
   char              Password[SIZE_USERID];
   char              MLPattern[SIZE_PATTERN];
   char              MLAddress[SIZE_ADDRESS];

@@ -640,10 +640,16 @@ static struct Folder *EnsureIMAPLocalFolder(const struct MailServerNode *msn, co
 {
   char path[SIZE_PATHFILE];
   char name[SIZE_NAME];
+  char groupKey[40];
+  char groupName[SIZE_NAME];
+  char unused[SIZE_NAME];
 
   BuildIMAPFolderNames(msn, mailbox, path, sizeof(path), name, sizeof(name));
-  return (struct Folder *)PushMethodOnStackWait(G->App, 3,
-      MUIM_YAMApplication_EnsureIMAPFolder, path, name);
+  BuildIMAPFolderNames(msn, "", groupKey, sizeof(groupKey), unused, sizeof(unused));
+  snprintf(groupName, sizeof(groupName), "%.*s (IMAP)", (int)sizeof(groupName) - 8,
+           IsStrEmpty(msn->description) ? msn->hostname : msn->description);
+  return (struct Folder *)PushMethodOnStackWait(G->App, 6,
+      MUIM_YAMApplication_EnsureIMAPFolder, path, mailbox, name, groupKey, groupName);
 }
 
 struct IMAPFetchData

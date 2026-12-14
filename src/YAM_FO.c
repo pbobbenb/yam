@@ -1143,6 +1143,11 @@ enum LoadTreeResult FO_LoadTree(void)
               nested++;
             }
           }
+          else if(strncmp(buffer, "@IMAPACCOUNT ", 13) == 0 && fnode_root != NULL)
+          {
+            strlcpy(fnode_root->folder->imapAccountKey, Trim(&buffer[13]),
+                    sizeof(fnode_root->folder->imapAccountKey));
+          }
           else if(strcmp(buffer,"@ENDGROUP") == 0)
           {
             nested--;
@@ -1272,6 +1277,9 @@ static BOOL FO_SaveSubTree(FILE *fh, struct MUI_NListtree_TreeNode *subtree)
         fprintf(fh, "@GROUP %s\n"
                     "%d\n",
                     fo->Name, isFlagSet(tn->tn_Flags, TNF_OPEN));
+
+        if(fo->imapAccountKey[0] != '\0')
+          fprintf(fh, "@IMAPACCOUNT %s\n", fo->imapAccountKey);
 
         // Now we recursively save this subtree first
         success = FO_SaveSubTree(fh, tn);
