@@ -68,6 +68,7 @@
 
 #include "mui/ClassesExtra.h"
 #include "tcp/http.h"
+#include "tcp/imap.h"
 #include "tcp/pop3.h"
 #include "tcp/smtp.h"
 
@@ -250,6 +251,12 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
       result = ReceiveMails((struct MailServerNode *)GetTagData(TT_ReceiveMails_MailServer, (IPTR)NULL, msg->actionTags),
                             GetTagData(TT_ReceiveMails_Flags, 0, msg->actionTags),
                             (struct DownloadResult *)GetTagData(TT_ReceiveMails_Result, (IPTR)NULL, msg->actionTags));
+    }
+    break;
+
+    case TA_TestIMAPConnection:
+    {
+      result = TestIMAPConnection((struct MailServerNode *)GetTagData(TT_TestIMAPConnection_MailServer, (IPTR)NULL, msg->actionTags));
     }
     break;
 

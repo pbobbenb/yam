@@ -2125,7 +2125,7 @@ int SendToHost(struct Connection *conn, const char *ptr, const int len, const in
 
       // perform some debug output on the console if requested
       // by the user
-      if(G->NetLog == TRUE && ptr != NULL)
+      if(G->NetLog == TRUE && ptr != NULL && hasTCP_SENSITIVE(flags) == FALSE)
         fprintf(stderr, "CLIENT['%s', %04d]: %s", conn->server->description, len, ptr);
 
       // we call the WriteBuffered() function to write this characters
@@ -2157,6 +2157,22 @@ int SendLineToHost(struct Connection *conn, const char *vptr)
   ENTER();
 
   result = SendToHost(conn, vptr, strlen(vptr), TCPF_FLUSH);
+
+  RETURN(result);
+  return result;
+}
+
+///
+///
+/// SendSensitiveLineToHost
+// send a line of text without recording its contents in the network log
+int SendSensitiveLineToHost(struct Connection *conn, const char *vptr)
+{
+  int result;
+
+  ENTER();
+
+  result = SendToHost(conn, vptr, strlen(vptr), TCPF_FLUSH|TCPF_SENSITIVE);
 
   RETURN(result);
   return result;

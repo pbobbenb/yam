@@ -93,6 +93,20 @@ struct Data
   Object *ST_POP3_NOTIFY_CMD;
   Object *GR_SMTP_VIRTROOT;
   Object *LV_SMTP;
+  Object *GR_IMAP_VIRTROOT;
+  Object *LV_IMAP;
+  Object *BT_IADD;
+  Object *BT_IDEL;
+  Object *CH_IMAPENABLED;
+  Object *ST_IMAPDESC;
+  Object *ST_IMAPHOST;
+  Object *ST_IMAPPORT;
+  Object *LB_IMAPPORT;
+  Object *BT_IMAPTEST;
+  Object *CY_IMAPSECURE;
+  Object *ST_IMAPUSER;
+  Object *ST_IMAPPASS;
+  Object *GR_IMAP_SSLCERTWARNINGS;
   Object *BT_SADD;
   Object *BT_SDEL;
   Object *BT_SMTPUP;
@@ -127,7 +141,7 @@ OVERLOAD(OM_NEW)
   static const char *smtpAuthMethods[7];
   static const char *pop3AuthMethods[3];
   static const char *preselectionModes[5];
-  static const char *rtitles[3];
+  static const char *rtitles[4];
   Object *GR_POP3_VIRTROOT;
   Object *LV_POP3;
   Object *BT_PADD;
@@ -162,6 +176,20 @@ OVERLOAD(OM_NEW)
   Object *ST_POP3_NOTIFY_CMD;
   Object *GR_SMTP_VIRTROOT;
   Object *LV_SMTP;
+  Object *GR_IMAP_VIRTROOT;
+  Object *LV_IMAP;
+  Object *BT_IADD;
+  Object *BT_IDEL;
+  Object *CH_IMAPENABLED;
+  Object *ST_IMAPDESC;
+  Object *ST_IMAPHOST;
+  Object *ST_IMAPPORT;
+  Object *LB_IMAPPORT;
+  Object *BT_IMAPTEST;
+  Object *CY_IMAPSECURE;
+  Object *ST_IMAPUSER;
+  Object *ST_IMAPPASS;
+  Object *GR_IMAP_SSLCERTWARNINGS;
   Object *BT_SADD;
   Object *BT_SDEL;
   Object *BT_SMTPUP;
@@ -216,8 +244,9 @@ OVERLOAD(OM_NEW)
   preselectionModes[4] = NULL;
 
   rtitles[0] = tr(MSG_CO_ReceiveMail);
-  rtitles[1] = tr(MSG_CO_SendMail);
-  rtitles[2] = NULL;
+  rtitles[1] = tr(MSG_CO_IMAP);
+  rtitles[2] = tr(MSG_CO_SendMail);
+  rtitles[3] = NULL;
 
   if((obj = DoSuperNew(cl, obj,
     MUIA_HelpNode, "Configuration#TCPIP",
@@ -420,6 +449,78 @@ OVERLOAD(OM_NEW)
         End,
       End,
 
+      // IMAP account settings (connection testing only)
+      Child, ScrollgroupObject,
+        MUIA_Scrollgroup_FreeHoriz, FALSE,
+        MUIA_Scrollgroup_AutoBars, TRUE,
+        MUIA_Scrollgroup_Contents, GR_IMAP_VIRTROOT = VGroupV,
+
+          Child, HGroup,
+            GroupSpacing(0),
+            Child, VGroup,
+              MUIA_HorizWeight, 30,
+              Child, HBarT(tr(MSG_CO_POP_SERVERLIST)), End,
+              Child, NListviewObject,
+                MUIA_CycleChain, TRUE,
+                MUIA_Weight,     60,
+                MUIA_NListview_NList, LV_IMAP = AccountListObject,
+                End,
+              End,
+              Child, ColGroup(2),
+                MUIA_Group_Spacing, 1,
+                MUIA_Group_SameWidth, TRUE,
+                Child, BT_IADD = MakeButton(MUIX_B "+" MUIX_N),
+                Child, BT_IDEL = MakeButton(MUIX_B "-" MUIX_N),
+              End,
+            End,
+
+            Child, NBalanceObject,
+              MUIA_Balance_Quiet, TRUE,
+            End,
+
+            Child, VGroup,
+              MUIA_HorizWeight, 70,
+              Child, ColGroup(2), GroupFrameT(tr(MSG_CO_POP_SERVERSETTINGS)),
+                Child, HSpace(1),
+                Child, MakeCheckGroup(&CH_IMAPENABLED, tr(MSG_CO_POPActive)),
+                Child, Label2(tr(MSG_CO_POP_DESC)),
+                Child, ST_IMAPDESC = MakeString(SIZE_LARGE, tr(MSG_CO_POP_DESC)),
+                Child, Label2(tr(MSG_CO_POP_SERVER)),
+                Child, ST_IMAPHOST = MakeString(SIZE_HOST, tr(MSG_CO_POP_SERVER)),
+                Child, Label2(tr(MSG_CO_POP_PORT)),
+                Child, HGroup,
+                  Child, ST_IMAPPORT = BetterStringObject,
+                    StringFrame,
+                    MUIA_CycleChain,          TRUE,
+                    MUIA_FixWidthTxt,         "00000",
+                    MUIA_String_MaxLen,       5+1,
+                    MUIA_String_AdvanceOnCR,  TRUE,
+                    MUIA_String_Integer,      0,
+                    MUIA_String_Accept,       "0123456789",
+                  End,
+                  Child, Label2(tr(MSG_CO_POP_PORT_STANDARD)),
+                  Child, LB_IMAPPORT = LLabel2("143"),
+                  Child, HSpace(0),
+                End,
+                Child, HSpace(1),
+                Child, BT_IMAPTEST = MakeButton(tr(MSG_CO_POP3_TEST_CONNECTION_SETTINGS)),
+                Child, Label2(tr(MSG_CO_POP_SECURITY)),
+                Child, CY_IMAPSECURE = MakeCycle(securePOP3Methods, tr(MSG_CO_POP_SECURITY)),
+                Child, Label2(tr(MSG_CO_POPUserID)),
+                Child, ST_IMAPUSER = MakeString(SIZE_USERID, tr(MSG_CO_POPUserID)),
+                Child, Label2(tr(MSG_CO_Password)),
+                Child, ST_IMAPPASS = MakePassString(tr(MSG_CO_Password)),
+                Child, GR_IMAP_SSLCERTWARNINGS = VGroup,
+                  Child, HSpace(0),
+                End,
+                Child, HVSpace,
+                Child, HVSpace,
+              End,
+            End,
+          End,
+        End,
+      End,
+
       // Send MailServer List (SMTP)
       Child, ScrollgroupObject,
         MUIA_Scrollgroup_FreeHoriz, FALSE,
@@ -581,6 +682,20 @@ OVERLOAD(OM_NEW)
     data->ST_POP3_NOTIFY_CMD =        ST_POP3_NOTIFY_CMD;
     data->GR_SMTP_VIRTROOT =          GR_SMTP_VIRTROOT;
     data->LV_SMTP =                   LV_SMTP;
+    data->GR_IMAP_VIRTROOT =          GR_IMAP_VIRTROOT;
+    data->LV_IMAP =                   LV_IMAP;
+    data->BT_IADD =                   BT_IADD;
+    data->BT_IDEL =                   BT_IDEL;
+    data->CH_IMAPENABLED =            CH_IMAPENABLED;
+    data->ST_IMAPDESC =               ST_IMAPDESC;
+    data->ST_IMAPHOST =               ST_IMAPHOST;
+    data->ST_IMAPPORT =               ST_IMAPPORT;
+    data->LB_IMAPPORT =               LB_IMAPPORT;
+    data->BT_IMAPTEST =               BT_IMAPTEST;
+    data->CY_IMAPSECURE =             CY_IMAPSECURE;
+    data->ST_IMAPUSER =               ST_IMAPUSER;
+    data->ST_IMAPPASS =               ST_IMAPPASS;
+    data->GR_IMAP_SSLCERTWARNINGS =   GR_IMAP_SSLCERTWARNINGS;
     data->BT_SADD =                   BT_SADD;
     data->BT_SDEL =                   BT_SDEL;
     data->BT_SMTPUP =                 BT_SMTPUP;
@@ -676,6 +791,18 @@ OVERLOAD(OM_NEW)
     DoMethod(ST_POP3_NOTIFY_SOUND,      MUIM_Notify, MUIA_String_Contents,  MUIV_EveryTime, obj, 1, METHOD(GUIToPOP3));
     DoMethod(PO_POP_INCOMINGFOLDER,     MUIM_Notify, MUIA_FolderRequestPopup_FolderChanged, MUIV_EveryTime, obj, 1, METHOD(GUIToPOP3));
 
+    DoMethod(LV_IMAP,                   MUIM_Notify, MUIA_NList_Active,     MUIV_EveryTime, obj, 1, METHOD(IMAPToGUI));
+    DoMethod(ST_IMAPDESC,               MUIM_Notify, MUIA_String_Contents,  MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
+    DoMethod(ST_IMAPHOST,               MUIM_Notify, MUIA_String_Contents,  MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
+    DoMethod(ST_IMAPPORT,               MUIM_Notify, MUIA_String_Contents,  MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
+    DoMethod(ST_IMAPUSER,               MUIM_Notify, MUIA_String_Contents,  MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
+    DoMethod(ST_IMAPPASS,               MUIM_Notify, MUIA_String_Contents,  MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
+    DoMethod(CH_IMAPENABLED,            MUIM_Notify, MUIA_Selected,         MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
+    DoMethod(CY_IMAPSECURE,             MUIM_Notify, MUIA_Cycle_Active,     MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
+    DoMethod(BT_IMAPTEST,               MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(TestIMAPConnection));
+    DoMethod(BT_IADD,                   MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(AddIMAPEntry));
+    DoMethod(BT_IDEL,                   MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(DeleteIMAPEntry));
+
     // connect SMTP related stuff to the corresponding Hooks
     DoMethod(LV_SMTP,               MUIM_Notify, MUIA_NList_Active,     MUIV_EveryTime, obj, 1, METHOD(SMTPToGUI));
     DoMethod(ST_SMTPDESC,           MUIM_Notify, MUIA_String_Contents,  MUIV_EveryTime, obj, 1, METHOD(GUIToSMTP));
@@ -714,6 +841,7 @@ OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
 {
   GETDATA;
   int numPOP = 0;
+  int numIMAP = 0;
   int numSMTP = 0;
   struct MailServerNode *msn;
 
@@ -722,6 +850,8 @@ OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
   // clear the lists first
   set(data->LV_POP3, MUIA_NList_Quiet, TRUE);
   DoMethod(data->LV_POP3, MUIM_NList_Clear);
+  set(data->LV_IMAP, MUIA_NList_Quiet, TRUE);
+  DoMethod(data->LV_IMAP, MUIM_NList_Clear);
   set(data->LV_SMTP, MUIA_NList_Quiet, TRUE);
   DoMethod(data->LV_SMTP, MUIM_NList_Clear);
 
@@ -737,15 +867,23 @@ OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
     DoMethod(data->LV_SMTP, MUIM_NList_InsertSingle, msn, MUIV_NList_Insert_Bottom);
     numSMTP++;
   }
+  IterateList(&CE->imapServerList, struct MailServerNode *, msn)
+  {
+    DoMethod(data->LV_IMAP, MUIM_NList_InsertSingle, msn, MUIV_NList_Insert_Bottom);
+    numIMAP++;
+  }
 
   // make sure the first entry is selected per default
   xset(data->LV_POP3, MUIA_NList_Quiet, FALSE,
+                      MUIA_NList_Active, MUIV_NList_Active_Top);
+  xset(data->LV_IMAP, MUIA_NList_Quiet, FALSE,
                       MUIA_NList_Active, MUIV_NList_Active_Top);
   xset(data->LV_SMTP, MUIA_NList_Quiet, FALSE,
                       MUIA_NList_Active, MUIV_NList_Active_Top);
 
   // set the enabled stated of the del button according to the number of available accounts
   set(data->BT_PDEL, MUIA_Disabled, numPOP < 2);
+  set(data->BT_IDEL, MUIA_Disabled, numIMAP == 0);
   set(data->BT_SDEL, MUIA_Disabled, numSMTP < 2);
 
   RETURN(0);
@@ -762,6 +900,7 @@ OVERLOAD(MUIM_ConfigPage_GUIToConfig)
 
   // bring NList elements and Exec list elements into sync
   SortNListToExecList(data->LV_POP3, &CE->pop3ServerList);
+  SortNListToExecList(data->LV_IMAP, &CE->imapServerList);
   SortNListToExecList(data->LV_SMTP, &CE->smtpServerList);
 
   RETURN(0);
@@ -787,6 +926,21 @@ OVERLOAD(MUIM_ThreadFinished)
       MUI_Request(_app(obj), _win(obj), MUIF_NONE, tr(MSG_CO_POP3_CONNECTION_TITLE), tr(MSG_OkayReq), (tf->result == TRUE) ? tr(MSG_CO_POP3_CONNECTION_SUCCESS) : tr(MSG_CO_POP3_CONNECTION_FAILURE), msn->hostname);
 
       set(data->BT_POPTEST, MUIA_Disabled, FALSE);
+    }
+    break;
+
+    case TA_TestIMAPConnection:
+    {
+      struct MailServerNode *msn = (struct MailServerNode *)GetTagData(TT_TestIMAPConnection_MailServer, (IPTR)NULL, tf->actionTags);
+
+      LockMailServer(msn);
+      msn->useCount--;
+      UnlockMailServer(msn);
+
+      DoMethod(obj, METHOD(ShowSSLCertWarnings), data->GR_IMAP_VIRTROOT, data->GR_IMAP_SSLCERTWARNINGS, msn);
+      MUI_Request(_app(obj), _win(obj), MUIF_NONE, tr(MSG_CO_IMAP_CONNECTION_TITLE), tr(MSG_OkayReq),
+                  (tf->result == TRUE) ? tr(MSG_CO_IMAP_CONNECTION_SUCCESS) : tr(MSG_CO_IMAP_CONNECTION_FAILURE), msn->hostname);
+      set(data->BT_IMAPTEST, MUIA_Disabled, FALSE);
     }
     break;
 
@@ -1170,6 +1324,226 @@ DECLARE(DeletePOP3Entry)
     DeleteUIDLfile(msn);
 
     FreeSysObject(ASOT_NODE, msn);
+  }
+
+  RETURN(0);
+  return 0;
+}
+
+///
+/// DECLARE(IMAPToGUI)
+DECLARE(IMAPToGUI)
+{
+  GETDATA;
+  struct MailServerNode *msn = NULL;
+
+  ENTER();
+
+  DoMethod(data->LV_IMAP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &msn);
+
+  if(msn != NULL)
+  {
+    nnset(data->CH_IMAPENABLED, MUIA_Selected, isServerActive(msn));
+    nnset(data->ST_IMAPDESC, MUIA_String_Contents, msn->description);
+    nnset(data->ST_IMAPHOST, MUIA_String_Contents, msn->hostname);
+    nnset(data->ST_IMAPPORT, MUIA_String_Integer, msn->port);
+    nnset(data->ST_IMAPUSER, MUIA_String_Contents, msn->username);
+    nnset(data->ST_IMAPPASS, MUIA_String_Contents, msn->password);
+    nnset(data->LB_IMAPPORT, MUIA_Text_Contents, hasServerSSL(msn) ? "993" : "143");
+    xset(data->CY_IMAPSECURE, MUIA_NoNotify, TRUE,
+                              MUIA_Cycle_Active, MSF2IMAPSecMethod(msn),
+                              MUIA_Disabled, G->sslCtx == NULL);
+
+    set(data->CH_IMAPENABLED, MUIA_Disabled, FALSE);
+    set(data->ST_IMAPDESC, MUIA_Disabled, FALSE);
+    set(data->ST_IMAPHOST, MUIA_Disabled, FALSE);
+    set(data->ST_IMAPPORT, MUIA_Disabled, FALSE);
+    set(data->ST_IMAPUSER, MUIA_Disabled, FALSE);
+    set(data->ST_IMAPPASS, MUIA_Disabled, FALSE);
+    set(data->BT_IMAPTEST, MUIA_Disabled, msn->useCount > 0);
+    set(data->BT_IDEL, MUIA_Disabled, msn->useCount > 0);
+    DoMethod(obj, METHOD(ShowSSLCertWarnings), data->GR_IMAP_VIRTROOT, data->GR_IMAP_SSLCERTWARNINGS, msn);
+  }
+  else
+  {
+    nnset(data->CH_IMAPENABLED, MUIA_Selected, FALSE);
+    nnset(data->ST_IMAPDESC, MUIA_String_Contents, "");
+    nnset(data->ST_IMAPHOST, MUIA_String_Contents, "");
+    nnset(data->ST_IMAPPORT, MUIA_String_Integer, 143);
+    nnset(data->ST_IMAPUSER, MUIA_String_Contents, "");
+    nnset(data->ST_IMAPPASS, MUIA_String_Contents, "");
+    nnset(data->LB_IMAPPORT, MUIA_Text_Contents, "143");
+    xset(data->CY_IMAPSECURE, MUIA_NoNotify, TRUE,
+                              MUIA_Cycle_Active, 0,
+                              MUIA_Disabled, TRUE);
+    set(data->CH_IMAPENABLED, MUIA_Disabled, TRUE);
+    set(data->ST_IMAPDESC, MUIA_Disabled, TRUE);
+    set(data->ST_IMAPHOST, MUIA_Disabled, TRUE);
+    set(data->ST_IMAPPORT, MUIA_Disabled, TRUE);
+    set(data->ST_IMAPUSER, MUIA_Disabled, TRUE);
+    set(data->ST_IMAPPASS, MUIA_Disabled, TRUE);
+    set(data->BT_IMAPTEST, MUIA_Disabled, TRUE);
+    set(data->BT_IDEL, MUIA_Disabled, TRUE);
+  }
+
+  RETURN(0);
+  return 0;
+}
+
+///
+/// DECLARE(GUIToIMAP)
+DECLARE(GUIToIMAP)
+{
+  GETDATA;
+  int p;
+
+  ENTER();
+
+  p = xget(data->LV_IMAP, MUIA_NList_Active);
+  if(p != MUIV_NList_Active_Off)
+  {
+    struct MailServerNode *msn = NULL;
+
+    DoMethod(data->LV_IMAP, MUIM_NList_GetEntry, p, &msn);
+    if(msn != NULL)
+    {
+      unsigned int oldSSLFlags = msn->flags;
+
+      GetMUIString(msn->description, data->ST_IMAPDESC, sizeof(msn->description));
+      GetMUIString(msn->hostname, data->ST_IMAPHOST, sizeof(msn->hostname));
+      GetMUIString(msn->username, data->ST_IMAPUSER, sizeof(msn->username));
+      GetMUIString(msn->password, data->ST_IMAPPASS, sizeof(msn->password));
+
+      if(GetMUICheck(data->CH_IMAPENABLED) == TRUE)
+        setFlag(msn->flags, MSF_ACTIVE);
+      else
+        clearFlag(msn->flags, MSF_ACTIVE);
+
+      msn->port = GetMUIInteger(data->ST_IMAPPORT);
+
+      switch(GetMUICycle(data->CY_IMAPSECURE))
+      {
+        case 1:
+          setFlag(msn->flags, MSF_SEC_TLS);
+          clearFlag(msn->flags, MSF_SEC_SSL);
+        break;
+
+        case 2:
+          clearFlag(msn->flags, MSF_SEC_TLS);
+          setFlag(msn->flags, MSF_SEC_SSL);
+        break;
+
+        default:
+          clearFlag(msn->flags, MSF_SEC_TLS);
+          clearFlag(msn->flags, MSF_SEC_SSL);
+        break;
+      }
+
+      if(oldSSLFlags != msn->flags)
+      {
+        if(hasServerSSL(msn) == TRUE)
+        {
+          nnset(data->LB_IMAPPORT, MUIA_Text_Contents, "993");
+          if(msn->port == 143)
+          {
+            nnset(data->ST_IMAPPORT, MUIA_String_Integer, 993);
+            msn->port = 993;
+          }
+        }
+        else
+        {
+          nnset(data->LB_IMAPPORT, MUIA_Text_Contents, "143");
+          if(msn->port == 993)
+          {
+            nnset(data->ST_IMAPPORT, MUIA_String_Integer, 143);
+            msn->port = 143;
+          }
+        }
+      }
+
+      if(IsStrEmpty(msn->description) || strcmp(msn->description, tr(MSG_NewEntry)) == 0)
+        snprintf(msn->description, sizeof(msn->description), "%s@%s", msn->username, msn->hostname);
+
+      set(data->CY_IMAPSECURE, MUIA_Disabled, G->sslCtx == NULL);
+      set(obj, MUIA_ConfigPage_ConfigUpdate, cp_TCPIP);
+      DoMethod(data->LV_IMAP, MUIM_NList_Redraw, p);
+    }
+  }
+
+  RETURN(0);
+  return 0;
+}
+
+///
+/// DECLARE(TestIMAPConnection)
+DECLARE(TestIMAPConnection)
+{
+  GETDATA;
+  struct MailServerNode *msn = NULL;
+
+  ENTER();
+
+  DoMethod(data->LV_IMAP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &msn);
+  if(msn != NULL)
+  {
+    DoMethod(obj, METHOD(GUIToIMAP));
+
+    LockMailServer(msn);
+    msn->useCount++;
+    set(data->BT_IMAPTEST, MUIA_Disabled, TRUE);
+
+    if(DoAction(obj, TA_TestIMAPConnection,
+      TT_TestIMAPConnection_MailServer, msn,
+      TAG_DONE) == FALSE)
+    {
+      msn->useCount--;
+      set(data->BT_IMAPTEST, MUIA_Disabled, FALSE);
+    }
+
+    UnlockMailServer(msn);
+  }
+
+  RETURN(0);
+  return 0;
+}
+
+///
+/// DECLARE(AddIMAPEntry)
+DECLARE(AddIMAPEntry)
+{
+  GETDATA;
+  struct MailServerNode *msn;
+
+  ENTER();
+
+  if((msn = CreateNewMailServer(MST_IMAP, CE, FALSE)) != NULL)
+  {
+    strlcpy(msn->description, tr(MSG_NewEntry), sizeof(msn->description));
+    DoMethod(data->LV_IMAP, MUIM_NList_InsertSingle, msn, MUIV_NList_Insert_Bottom);
+    AddTail((struct List *)&CE->imapServerList, (struct Node *)msn);
+    set(data->LV_IMAP, MUIA_NList_Active, MUIV_List_Active_Bottom);
+    set(_win(obj), MUIA_Window_ActiveObject, data->ST_IMAPHOST);
+  }
+
+  RETURN(0);
+  return 0;
+}
+
+///
+/// DECLARE(DeleteIMAPEntry)
+DECLARE(DeleteIMAPEntry)
+{
+  GETDATA;
+  struct MailServerNode *msn = NULL;
+
+  ENTER();
+
+  DoMethod(data->LV_IMAP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &msn);
+  if(msn != NULL && msn->useCount == 0)
+  {
+    DoMethod(data->LV_IMAP, MUIM_NList_Remove, MUIV_NList_Remove_Active);
+    Remove((struct Node *)msn);
+    DeleteMailServer(msn);
   }
 
   RETURN(0);

@@ -58,8 +58,10 @@ enum ConnectError
 #define TCPF_NONE             (0)
 #define TCPF_FLUSH            (1<<0)
 #define TCPF_FLUSHONLY        (1<<1)
+#define TCPF_SENSITIVE        (1<<2) // don't write outbound data to the network log
 #define hasTCP_FLUSH(v)       (isFlagSet((v), TCPF_FLUSH))
 #define hasTCP_ONLYFLUSH(v)   (isFlagSet((v), TCPF_FLUSHONLY))
+#define hasTCP_SENSITIVE(v)   (isFlagSet((v), TCPF_SENSITIVE))
 
 struct Connection
 {
@@ -126,6 +128,7 @@ int ReceiveFromHost(struct Connection *conn, char *vptr, const int maxlen);
 int ReceiveLineFromHost(struct Connection *conn, char *vptr, const int maxlen);
 int SendToHost(struct Connection *conn, const char *ptr, const int len, const int flags);
 int SendLineToHost(struct Connection *conn, const char *vptr);
+int SendSensitiveLineToHost(struct Connection *conn, const char *vptr);
 int FlushConnection(struct Connection *conn);
 int GetFQDN(struct Connection *conn, char *name, size_t namelen);
 

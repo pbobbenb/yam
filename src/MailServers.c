@@ -168,6 +168,10 @@ struct MailServerNode *CreateNewMailServer(const enum MailServerType type, const
       }
       break;
 
+      case MST_IMAP:
+        msn->port = 143;
+      break;
+
       default:
         // nothing to do
       break;
@@ -267,7 +271,8 @@ static BOOL CompareMailServerNodes(const struct Node *n1, const struct Node *n2)
   ENTER();
 
   // compare the common members of the structure first
-  if(msn1->id             != msn2->id ||
+  if(msn1->type           != msn2->type ||
+     msn1->id             != msn2->id ||
      strcmp(msn1->description, msn2->description) != 0 ||
      strcmp(msn1->hostname,    msn2->hostname) != 0 ||
      strcmp(msn1->username,    msn2->username) != 0 ||

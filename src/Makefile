@@ -665,6 +665,7 @@ MIMEOBJS = \
 TCPOBJS = \
 	Connection.o \
   ssl.o \
+	imap.o \
 	pop3.o \
 	smtp.o \
 	http.o

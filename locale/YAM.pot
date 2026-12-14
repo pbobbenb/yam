@@ -10041,3 +10041,21 @@ msgstr "\033bThis nightly build expires on %s"
 msgctxt "MSG_UNKNOWN_SIZE (2583//)"
 msgid "unknown"
 msgstr "unknown"
+
+msgctxt "MSG_CO_IMAP (2584//)"
+msgid "IMAP"
+msgstr "IMAP"
+
+msgctxt "MSG_CO_IMAP_CONNECTION_TITLE (2585//)"
+msgid "IMAP connection"
+msgstr "IMAP connection"
+
+#. SERVER
+msgctxt "MSG_CO_IMAP_CONNECTION_SUCCESS (2586//)"
+msgid "Connection to IMAP server '%s' was successful."
+msgstr "Connection to IMAP server '%s' was successful."
+
+#. SERVER
+msgctxt "MSG_CO_IMAP_CONNECTION_FAILURE (2587//)"
+msgid "Connection to IMAP server '%s' failed."
+msgstr "Connection to IMAP server '%s' failed."

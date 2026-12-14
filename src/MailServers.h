@@ -43,12 +43,12 @@ enum MailServerType { MST_UNKNOWN=0, MST_SMTP, MST_POP3, MST_IMAP };
 
 // for managing the mail server flags. These flags are
 // dependant on the actual type of the mail server
-#define MSF_ACTIVE                (1<<0)  // [POP3/SMTP] : user enabled this server
+#define MSF_ACTIVE                (1<<0)  // [POP3/IMAP/SMTP] : user enabled this server
 #define MSF_APOP                  (1<<1)  // [POP3]      : use APOP authentication
 #define MSF_PURGEMESSAGES         (1<<2)  // [POP3]      : delete messages after transfer
 #define MSF_UIDLCHECKED           (1<<3)  // [POP3]      : TRUE if the UIDLs were checked during the last transfer
-#define MSF_SEC_SSL               (1<<4)  // [POP3/SMTP] : SSLv3 protocol secure mode
-#define MSF_SEC_TLS               (1<<5)  // [POP3/SMTP] : TLSv1 protocol secure mode
+#define MSF_SEC_SSL               (1<<4)  // [POP3/IMAP/SMTP] : implicit TLS secure mode
+#define MSF_SEC_TLS               (1<<5)  // [POP3/IMAP/SMTP] : STARTTLS secure mode
 #define MSF_AUTH                  (1<<6)  // [SMTP]      : SMTP AUTH enabled/disabled
 #define MSF_AUTH_AUTO             (1<<7)  // [SMTP]      : SMTP AUTH method = AUTO
 #define MSF_AUTH_DIGEST           (1<<8)  // [SMTP]      : SMTP AUTH method = DIGEST-MD5
@@ -83,6 +83,7 @@ enum MailServerType { MST_UNKNOWN=0, MST_SMTP, MST_POP3, MST_IMAP };
 
 #define MSF2SMTPSecMethod(v)    (hasServerTLS(v) ? 1 : (hasServerSSL(v) ? 2 : 0))
 #define MSF2POP3SecMethod(v)    (hasServerSSL(v) ? 1 : (hasServerTLS(v) ? 2 : 0))
+#define MSF2IMAPSecMethod(v)    (hasServerTLS(v) ? 1 : (hasServerSSL(v) ? 2 : 0))
 #define MSF2SMTPAuthMethod(v)   (hasServerAuth_AUTO(v)   ? 0 : \
                                 (hasServerAuth_DIGEST(v) ? 1 : \
                                 (hasServerAuth_CRAM(v)   ? 2 : \
@@ -90,6 +91,7 @@ enum MailServerType { MST_UNKNOWN=0, MST_SMTP, MST_POP3, MST_IMAP };
                                 (hasServerAuth_PLAIN(v)  ? 4 : 0)))))
 #define SMTPSecMethod2MSF(v)    ((v) == 1 ? MSF_SEC_TLS : ((v) == 2 ? MSF_SEC_SSL : 0))
 #define POP3SecMethod2MSF(v)    ((v) == 1 ? MSF_SEC_SSL : ((v) == 2 ? MSF_SEC_TLS : 0))
+#define IMAPSecMethod2MSF(v)    ((v) == 1 ? MSF_SEC_TLS : ((v) == 2 ? MSF_SEC_SSL : 0))
 #define SMTPAuthMethod2MSF(v)   ((v) == 0 ? MSF_AUTH_AUTO   : \
                                 ((v) == 1 ? MSF_AUTH_DIGEST : \
                                 ((v) == 2 ? MSF_AUTH_CRAM   : \

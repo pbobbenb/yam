@@ -138,7 +138,7 @@ struct Config *CE = NULL;
 // everything > CONFIG_VERSION will cause YAM to raise
 // a warning because things may have changed in the
 // future which we do not support/understand.
-#define LATEST_CFG_VERSION 6
+#define LATEST_CFG_VERSION 7
 
 /// InitConfig
 // initialize a config structure
@@ -147,6 +147,7 @@ static void InitConfig(struct Config *co)
   ENTER();
 
   NewMinList(&co->pop3ServerList);
+  NewMinList(&co->imapServerList);
   NewMinList(&co->smtpServerList);
   NewMinList(&co->filterList);
   NewMinList(&co->mimeTypeList);
@@ -203,6 +204,7 @@ void ClearConfig(struct Config *co)
 
   // free the pop3ServerList and smtpServerList
   FreeMailServerList(&co->pop3ServerList);
+  FreeMailServerList(&co->imapServerList);
   FreeMailServerList(&co->smtpServerList);
 
   // free the mimeTypeList
@@ -251,6 +253,26 @@ BOOL CopyConfig(struct Config *dco, const struct Config *sco)
         success = FALSE;
 
         // bail out, no need to copy further data
+        break;
+      }
+    }
+  }
+
+  NewMinList(&dco->imapServerList);
+
+  if(success == TRUE)
+  {
+    struct MailServerNode *srcNode;
+
+    IterateList(&sco->imapServerList, struct MailServerNode *, srcNode)
+    {
+      struct MailServerNode *dstNode;
+
+      if((dstNode = CloneMailServer(srcNode)) != NULL)
+        AddTail((struct List *)&dco->imapServerList, (struct Node *)dstNode);
+      else
+      {
+        success = FALSE;
         break;
       }
     }
@@ -583,6 +605,7 @@ BOOL CompareConfigs(const struct Config *c1, const struct Config *c2)
      c1->SocketOptions.LowDelay          == c2->SocketOptions.LowDelay &&
 
      CompareMailServerLists(&c1->pop3ServerList, &c2->pop3ServerList) &&
+     CompareMailServerLists(&c1->imapServerList, &c2->imapServerList) &&
      CompareMailServerLists(&c1->smtpServerList, &c2->smtpServerList) &&
      CompareUserIdentityLists(&c1->userIdentityList, &c2->userIdentityList) &&
      CompareSignatureLists(&c1->signatureList, &c2->signatureList) &&
@@ -702,8 +725,9 @@ void SetDefaultConfig(struct Config *co, enum ConfigPage page)
 
   if(page == cp_TCPIP || page == cp_AllPages)
   {
-    // we have to free the pop3ServerList and smtpServerList
+    // we have to free the POP3, IMAP and SMTP server lists
     FreeMailServerList(&co->pop3ServerList);
+    FreeMailServerList(&co->imapServerList);
     FreeMailServerList(&co->smtpServerList);
 
     // fill the mailserver list with an empty POP3 and SMTP Server
@@ -1300,6 +1324,45 @@ int LoadConfig(struct Config *co, const char *fname)
             }
             else
               W(DBF_CONFIG, "POP3 id < 0 : %ld", id);
+          }
+          else if(strnicmp(buf, "IMAP", 4) == 0 && isdigit(buf[4]) && isdigit(buf[5]) && strchr(buf, '.') != NULL)
+          {
+            int id = atoi(&buf[4]);
+
+            if(id >= 0)
+            {
+              struct MailServerNode *msn;
+
+              if((msn = GetMailServer(&co->imapServerList, id)) == NULL)
+              {
+                if((msn = CreateNewMailServer(MST_IMAP, co, FALSE)) != NULL)
+                  AddTail((struct List *)&co->imapServerList, (struct Node *)msn);
+                else
+                  E(DBF_CONFIG, "couldn't create new IMAP structure %ld", id);
+              }
+
+              if(msn != NULL)
+              {
+                char *q = strchr(buf, '.')+1;
+
+                if(stricmp(q, "ID") == 0)                 msn->id = strtoul(value, NULL, 16);
+                else if(stricmp(q, "Description") == 0)   strlcpy(msn->description, value, sizeof(msn->description));
+                else if(stricmp(q, "Server") == 0)        strlcpy(msn->hostname, value, sizeof(msn->hostname));
+                else if(stricmp(q, "Port") == 0)          msn->port = atoi(value);
+                else if(stricmp(q, "Password") == 0)      strlcpy(msn->password, Decrypt(value), sizeof(msn->password));
+                else if(stricmp(q, "User") == 0)          strlcpy(msn->username, value, sizeof(msn->username));
+                else if(stricmp(q, "Enabled") == 0)       Txt2Bool(value) == TRUE ? setFlag(msn->flags, MSF_ACTIVE) : clearFlag(msn->flags, MSF_ACTIVE);
+                else if(stricmp(q, "SSLMode") == 0)       setFlag(msn->flags, IMAPSecMethod2MSF(atoi(value)));
+                else if(stricmp(q, "SSLCert") == 0)       strlcpy(msn->certFingerprint, value, sizeof(msn->certFingerprint));
+                else if(stricmp(q, "SSLCertFailures") == 0) msn->certFailures = atoi(value);
+                else
+                  W(DBF_CONFIG, "unknown '%s' IMAP config tag", q);
+              }
+              else
+                break;
+            }
+            else
+              W(DBF_CONFIG, "IMAP id < 0 : %ld", id);
           }
 
 /* Signature */
@@ -2408,6 +2471,23 @@ BOOL SaveConfig(struct Config *co, const char *fname, BOOL savePrivateData)
       i++;
     }
 
+    i = 0;
+    IterateList(&co->imapServerList, struct MailServerNode *, msn)
+    {
+      fprintf(fh, "IMAP%02d.ID              = %08x\n", i, msn->id);
+      fprintf(fh, "IMAP%02d.Enabled         = %s\n", i, Bool2Txt(isServerActive(msn)));
+      fprintf(fh, "IMAP%02d.Description     = %s\n", i, msn->description);
+      fprintf(fh, "IMAP%02d.Server          = %s\n", i, msn->hostname);
+      fprintf(fh, "IMAP%02d.Port            = %d\n", i, msn->port);
+      fprintf(fh, "IMAP%02d.User            = %s\n", i, savePrivateData == TRUE ? msn->username : "<intentionally removed>");
+      fprintf(fh, "IMAP%02d.Password        = %s\n", i, savePrivateData == TRUE ? Encrypt(msn->password) : "<intentionally removed>");
+      fprintf(fh, "IMAP%02d.SSLMode         = %d\n", i, MSF2IMAPSecMethod(msn));
+      fprintf(fh, "IMAP%02d.SSLCert         = %s\n", i, msn->certFingerprint);
+      fprintf(fh, "IMAP%02d.SSLCertFailures = %d\n", i, msn->certFailures);
+
+      i++;
+    }
+
     fprintf(fh, "\n[Signature]\n");
     fprintf(fh, "TagsFile          = %s\n", co->TagsFile);
     fprintf(fh, "TagsSeparator     = %s\n", co->TagsSeparator);
@@ -3000,6 +3080,24 @@ void ValidateConfig(struct Config *co, BOOL update, BOOL saveChanges)
       D(DBF_CONFIG, "replaced invalid ID of POP3 server '%s'", msn->description);
       msn->id = id;
 
+      saveAtEnd = TRUE;
+    }
+  }
+
+  // IMAP server IDs are unique within their own list.
+  IterateList(&co->imapServerList, struct MailServerNode *, msn)
+  {
+    if(msn->id == 0)
+    {
+      int id;
+
+      do
+      {
+        id = rand();
+      }
+      while(id == 0 || IsUniqueMailServerID(&co->imapServerList, id) == FALSE);
+
+      msn->id = id;
       saveAtEnd = TRUE;
     }
   }
