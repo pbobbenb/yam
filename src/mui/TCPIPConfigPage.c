@@ -1530,6 +1530,30 @@ DECLARE(TestIMAPConnection)
 }
 
 ///
+/// EnsureIMAPServerID
+// IMAP folders are stored under a path derived from the server ID, hence the
+// ID must exist and stay stable before the first synchronization.
+static void EnsureIMAPServerID(struct MailServerNode *msn)
+{
+  ENTER();
+
+  if(msn->id == 0)
+  {
+    int id;
+
+    do
+    {
+      id = rand();
+    }
+    while(id == 0 || IsUniqueMailServerID(&CE->imapServerList, id) == FALSE);
+
+    msn->id = id;
+  }
+
+  LEAVE();
+}
+
+///
 /// DECLARE(SyncIMAPMailboxes)
 DECLARE(SyncIMAPMailboxes)
 {
@@ -1542,6 +1566,7 @@ DECLARE(SyncIMAPMailboxes)
   if(msn != NULL)
   {
     DoMethod(obj, METHOD(GUIToIMAP));
+    EnsureIMAPServerID(msn);
 
     LockMailServer(msn);
     msn->useCount++;
@@ -1574,6 +1599,7 @@ DECLARE(AddIMAPEntry)
   if((msn = CreateNewMailServer(MST_IMAP, CE, FALSE)) != NULL)
   {
     strlcpy(msn->description, tr(MSG_NewEntry), sizeof(msn->description));
+    EnsureIMAPServerID(msn);
     DoMethod(data->LV_IMAP, MUIM_NList_InsertSingle, msn, MUIV_NList_Insert_Bottom);
     AddTail((struct List *)&CE->imapServerList, (struct Node *)msn);
     set(data->LV_IMAP, MUIA_NList_Active, MUIV_List_Active_Bottom);
