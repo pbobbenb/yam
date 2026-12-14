@@ -900,6 +900,10 @@ DECLARE(EnsureIMAPFolder) // const char *path, const char *name
       folder = FO_GetFolderByPath(msg->path, NULL);
   }
 
+  // load the index on the main task, the worker thread must not trigger GUI redraws
+  if(folder != NULL)
+    MA_GetIndex(folder);
+
   result = (IPTR)folder;
 
   RETURN(result);
