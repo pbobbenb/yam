@@ -12,7 +12,7 @@ function echo_git_info {
     if [[ -z $(git status 2>/dev/null) ]]; then
       return
     fi
-    BRANCH=$(git symbolic-ref HEAD 2>/dev/null | cut -b 12-)
+    BRANCH=$(git symbolic-ref --short HEAD 2>/dev/null | tr '/' '-')
     COMMIT=$(git log --pretty=format:%h -1 | head -c7)
     if [[ ${BRANCH} == "master" || ${BRANCH} == *"dependabot"* ]]; then
       echo "${COMMIT}"
