@@ -16,5 +16,6 @@
 struct MailServerNode;
 
 BOOL TestIMAPConnection(struct MailServerNode *msn);
+BOOL SyncIMAPMailboxes(struct MailServerNode *msn);
 
 #endif /* IMAP_H */

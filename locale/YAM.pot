@@ -10059,3 +10059,19 @@ msgstr "Connection to IMAP server '%s' was successful."
 msgctxt "MSG_CO_IMAP_CONNECTION_FAILURE (2587//)"
 msgid "Connection to IMAP server '%s' failed."
 msgstr "Connection to IMAP server '%s' failed."
+
+msgctxt "MSG_CO_IMAP_SYNC_NOW (2588//)"
+msgid "Sync Mailboxes"
+msgstr "Sync Mailboxes"
+
+msgctxt "MSG_CO_IMAP_SYNC_TITLE (2589//)"
+msgid "IMAP synchronization"
+msgstr "IMAP synchronization"
+
+msgctxt "MSG_CO_IMAP_SYNC_SUCCESS (2590//)"
+msgid "IMAP mailboxes on server '%s' were synchronized."
+msgstr "IMAP mailboxes on server '%s' were synchronized."
+
+msgctxt "MSG_CO_IMAP_SYNC_FAILURE (2591//)"
+msgid "Synchronizing IMAP mailboxes on server '%s' failed."
+msgstr "Synchronizing IMAP mailboxes on server '%s' failed."

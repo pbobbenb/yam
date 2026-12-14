@@ -1569,7 +1569,7 @@ static int ReadFromHost(struct Connection *conn, char *ptr, const int maxlen)
 // a buffered implementation of read()/recv() which is somehow compatible
 // to the I/O fgets() function. It will read out data from the socket in
 // 4096 chunks and store them into a static buffer. This function SHOULD
-// only be called by TCPReceiveLine() and TCPReceive().
+// only be called by the buffered receive functions.
 //
 // This implementation is a slightly adapted version of readline()/my_read()
 // examples from (W.Richard Stevens - Unix Network Programming) - Page 80
@@ -1746,6 +1746,30 @@ int ReceiveFromHost(struct Connection *conn, char *recvdata, const int maxlen)
       W(DBF_NET, "socket not connected");
       conn->error = CONNECTERR_NOT_CONNECTED;
     }
+  }
+
+  RETURN(nread);
+  return nread;
+}
+
+///
+/// ReceiveBytesFromHost
+// receive buffered protocol bytes without string termination or network logging
+int ReceiveBytesFromHost(struct Connection *conn, char *recvdata, const int maxlen)
+{
+  int nread = -1;
+
+  ENTER();
+
+  if(conn != NULL && recvdata != NULL && maxlen > 0)
+  {
+    if(conn->isConnected == TRUE)
+    {
+      conn->error = CONNECTERR_NO_ERROR;
+      nread = ReadFromHostBuffered(conn, recvdata, maxlen);
+    }
+    else
+      conn->error = CONNECTERR_NOT_CONNECTED;
   }
 
   RETURN(nread);

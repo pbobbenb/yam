@@ -103,6 +103,7 @@ struct Data
   Object *ST_IMAPPORT;
   Object *LB_IMAPPORT;
   Object *BT_IMAPTEST;
+  Object *BT_IMAPSYNC;
   Object *CY_IMAPSECURE;
   Object *ST_IMAPUSER;
   Object *ST_IMAPPASS;
@@ -186,6 +187,7 @@ OVERLOAD(OM_NEW)
   Object *ST_IMAPPORT;
   Object *LB_IMAPPORT;
   Object *BT_IMAPTEST;
+  Object *BT_IMAPSYNC;
   Object *CY_IMAPSECURE;
   Object *ST_IMAPUSER;
   Object *ST_IMAPPASS;
@@ -503,7 +505,10 @@ OVERLOAD(OM_NEW)
                   Child, HSpace(0),
                 End,
                 Child, HSpace(1),
-                Child, BT_IMAPTEST = MakeButton(tr(MSG_CO_POP3_TEST_CONNECTION_SETTINGS)),
+                Child, HGroup,
+                  Child, BT_IMAPTEST = MakeButton(tr(MSG_CO_POP3_TEST_CONNECTION_SETTINGS)),
+                  Child, BT_IMAPSYNC = MakeButton(tr(MSG_CO_IMAP_SYNC_NOW)),
+                End,
                 Child, Label2(tr(MSG_CO_POP_SECURITY)),
                 Child, CY_IMAPSECURE = MakeCycle(securePOP3Methods, tr(MSG_CO_POP_SECURITY)),
                 Child, Label2(tr(MSG_CO_POPUserID)),
@@ -692,6 +697,7 @@ OVERLOAD(OM_NEW)
     data->ST_IMAPPORT =               ST_IMAPPORT;
     data->LB_IMAPPORT =               LB_IMAPPORT;
     data->BT_IMAPTEST =               BT_IMAPTEST;
+    data->BT_IMAPSYNC =               BT_IMAPSYNC;
     data->CY_IMAPSECURE =             CY_IMAPSECURE;
     data->ST_IMAPUSER =               ST_IMAPUSER;
     data->ST_IMAPPASS =               ST_IMAPPASS;
@@ -800,6 +806,7 @@ OVERLOAD(OM_NEW)
     DoMethod(CH_IMAPENABLED,            MUIM_Notify, MUIA_Selected,         MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
     DoMethod(CY_IMAPSECURE,             MUIM_Notify, MUIA_Cycle_Active,     MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
     DoMethod(BT_IMAPTEST,               MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(TestIMAPConnection));
+    DoMethod(BT_IMAPSYNC,               MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(SyncIMAPMailboxes));
     DoMethod(BT_IADD,                   MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(AddIMAPEntry));
     DoMethod(BT_IDEL,                   MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(DeleteIMAPEntry));
 
@@ -937,10 +944,23 @@ OVERLOAD(MUIM_ThreadFinished)
       msn->useCount--;
       UnlockMailServer(msn);
 
-      DoMethod(obj, METHOD(ShowSSLCertWarnings), data->GR_IMAP_VIRTROOT, data->GR_IMAP_SSLCERTWARNINGS, msn);
+      DoMethod(obj, METHOD(IMAPToGUI));
       MUI_Request(_app(obj), _win(obj), MUIF_NONE, tr(MSG_CO_IMAP_CONNECTION_TITLE), tr(MSG_OkayReq),
                   (tf->result == TRUE) ? tr(MSG_CO_IMAP_CONNECTION_SUCCESS) : tr(MSG_CO_IMAP_CONNECTION_FAILURE), msn->hostname);
-      set(data->BT_IMAPTEST, MUIA_Disabled, FALSE);
+    }
+    break;
+
+    case TA_SyncIMAPMailboxes:
+    {
+      struct MailServerNode *msn = (struct MailServerNode *)GetTagData(TT_SyncIMAPMailboxes_MailServer, (IPTR)NULL, tf->actionTags);
+
+      LockMailServer(msn);
+      msn->useCount--;
+      UnlockMailServer(msn);
+
+      DoMethod(obj, METHOD(IMAPToGUI));
+      MUI_Request(_app(obj), _win(obj), MUIF_NONE, tr(MSG_CO_IMAP_SYNC_TITLE), tr(MSG_OkayReq),
+                  (tf->result == TRUE) ? tr(MSG_CO_IMAP_SYNC_SUCCESS) : tr(MSG_CO_IMAP_SYNC_FAILURE), msn->hostname);
     }
     break;
 
@@ -1352,15 +1372,16 @@ DECLARE(IMAPToGUI)
     nnset(data->LB_IMAPPORT, MUIA_Text_Contents, hasServerSSL(msn) ? "993" : "143");
     xset(data->CY_IMAPSECURE, MUIA_NoNotify, TRUE,
                               MUIA_Cycle_Active, MSF2IMAPSecMethod(msn),
-                              MUIA_Disabled, G->sslCtx == NULL);
+                              MUIA_Disabled, G->sslCtx == NULL || msn->useCount > 0);
 
-    set(data->CH_IMAPENABLED, MUIA_Disabled, FALSE);
-    set(data->ST_IMAPDESC, MUIA_Disabled, FALSE);
-    set(data->ST_IMAPHOST, MUIA_Disabled, FALSE);
-    set(data->ST_IMAPPORT, MUIA_Disabled, FALSE);
-    set(data->ST_IMAPUSER, MUIA_Disabled, FALSE);
-    set(data->ST_IMAPPASS, MUIA_Disabled, FALSE);
+    set(data->CH_IMAPENABLED, MUIA_Disabled, msn->useCount > 0);
+    set(data->ST_IMAPDESC, MUIA_Disabled, msn->useCount > 0);
+    set(data->ST_IMAPHOST, MUIA_Disabled, msn->useCount > 0);
+    set(data->ST_IMAPPORT, MUIA_Disabled, msn->useCount > 0);
+    set(data->ST_IMAPUSER, MUIA_Disabled, msn->useCount > 0);
+    set(data->ST_IMAPPASS, MUIA_Disabled, msn->useCount > 0);
     set(data->BT_IMAPTEST, MUIA_Disabled, msn->useCount > 0);
+    set(data->BT_IMAPSYNC, MUIA_Disabled, msn->useCount > 0);
     set(data->BT_IDEL, MUIA_Disabled, msn->useCount > 0);
     DoMethod(obj, METHOD(ShowSSLCertWarnings), data->GR_IMAP_VIRTROOT, data->GR_IMAP_SSLCERTWARNINGS, msn);
   }
@@ -1383,6 +1404,7 @@ DECLARE(IMAPToGUI)
     set(data->ST_IMAPUSER, MUIA_Disabled, TRUE);
     set(data->ST_IMAPPASS, MUIA_Disabled, TRUE);
     set(data->BT_IMAPTEST, MUIA_Disabled, TRUE);
+    set(data->BT_IMAPSYNC, MUIA_Disabled, TRUE);
     set(data->BT_IDEL, MUIA_Disabled, TRUE);
   }
 
@@ -1464,7 +1486,7 @@ DECLARE(GUIToIMAP)
       if(IsStrEmpty(msn->description) || strcmp(msn->description, tr(MSG_NewEntry)) == 0)
         snprintf(msn->description, sizeof(msn->description), "%s@%s", msn->username, msn->hostname);
 
-      set(data->CY_IMAPSECURE, MUIA_Disabled, G->sslCtx == NULL);
+      set(data->CY_IMAPSECURE, MUIA_Disabled, G->sslCtx == NULL || msn->useCount > 0);
       set(obj, MUIA_ConfigPage_ConfigUpdate, cp_TCPIP);
       DoMethod(data->LV_IMAP, MUIM_NList_Redraw, p);
     }
@@ -1490,14 +1512,47 @@ DECLARE(TestIMAPConnection)
 
     LockMailServer(msn);
     msn->useCount++;
-    set(data->BT_IMAPTEST, MUIA_Disabled, TRUE);
+    DoMethod(obj, METHOD(IMAPToGUI));
 
     if(DoAction(obj, TA_TestIMAPConnection,
       TT_TestIMAPConnection_MailServer, msn,
       TAG_DONE) == FALSE)
     {
       msn->useCount--;
-      set(data->BT_IMAPTEST, MUIA_Disabled, FALSE);
+      DoMethod(obj, METHOD(IMAPToGUI));
+    }
+
+    UnlockMailServer(msn);
+  }
+
+  RETURN(0);
+  return 0;
+}
+
+///
+/// DECLARE(SyncIMAPMailboxes)
+DECLARE(SyncIMAPMailboxes)
+{
+  GETDATA;
+  struct MailServerNode *msn = NULL;
+
+  ENTER();
+
+  DoMethod(data->LV_IMAP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &msn);
+  if(msn != NULL)
+  {
+    DoMethod(obj, METHOD(GUIToIMAP));
+
+    LockMailServer(msn);
+    msn->useCount++;
+    DoMethod(obj, METHOD(IMAPToGUI));
+
+    if(DoAction(obj, TA_SyncIMAPMailboxes,
+      TT_SyncIMAPMailboxes_MailServer, msn,
+      TAG_DONE) == FALSE)
+    {
+      msn->useCount--;
+      DoMethod(obj, METHOD(IMAPToGUI));
     }
 
     UnlockMailServer(msn);

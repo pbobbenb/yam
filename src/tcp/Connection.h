@@ -125,6 +125,7 @@ BOOL ConnectionIsOnline(struct Connection *conn);
 enum ConnectError ConnectToHost(struct Connection *conn, const struct MailServerNode *server);
 void DisconnectFromHost(struct Connection *conn);
 int ReceiveFromHost(struct Connection *conn, char *vptr, const int maxlen);
+int ReceiveBytesFromHost(struct Connection *conn, char *vptr, const int maxlen);
 int ReceiveLineFromHost(struct Connection *conn, char *vptr, const int maxlen);
 int SendToHost(struct Connection *conn, const char *ptr, const int len, const int flags);
 int SendLineToHost(struct Connection *conn, const char *vptr);

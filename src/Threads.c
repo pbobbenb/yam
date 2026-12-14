@@ -260,6 +260,12 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
     }
     break;
 
+    case TA_SyncIMAPMailboxes:
+    {
+      result = SyncIMAPMailboxes((struct MailServerNode *)GetTagData(TT_SyncIMAPMailboxes_MailServer, (IPTR)NULL, msg->actionTags));
+    }
+    break;
+
     case TA_ImportMails:
     {
       result = ImportMails((const char *)GetTagData(TT_ImportMails_File, (IPTR)NULL, msg->actionTags),

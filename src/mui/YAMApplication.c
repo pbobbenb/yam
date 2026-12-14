@@ -47,6 +47,7 @@
 #include "YAM_find.h"
 #include "YAM_global.h"
 #include "YAM_mainFolder.h"
+#include "YAM_folderconfig.h"
 
 #include "mui/AboutWindow.h"
 #include "mui/AddressBookListtree.h"
@@ -881,6 +882,28 @@ DECLARE(AppendToLogfile) // const int mode, const int id, char *logMessage
 
   RETURN(0);
   return 0;
+}
+
+///
+/// DECLARE(EnsureIMAPFolder)
+DECLARE(EnsureIMAPFolder) // const char *path, const char *name
+{
+  struct Folder *folder;
+  IPTR result = 0;
+
+  ENTER();
+
+  if((folder = FO_GetFolderByPath(msg->path, NULL)) == NULL)
+  {
+    if(FO_CreateFolder(FT_CUSTOM, msg->path, msg->name) == TRUE &&
+       FO_SaveTree() == TRUE)
+      folder = FO_GetFolderByPath(msg->path, NULL);
+  }
+
+  result = (IPTR)folder;
+
+  RETURN(result);
+  return result;
 }
 
 ///
