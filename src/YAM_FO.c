@@ -438,6 +438,7 @@ BOOL FO_LoadConfig(struct Folder *fo)
           else if(stricmp(buf, "MaxAge") == 0)         fo->MaxAge = atoi(value);
           else if(stricmp(buf, "Password") == 0)       strlcpy(fo->Password, Decrypt(value), sizeof(fo->Password));
           else if(stricmp(buf, "Type") == 0)           fo->Type = atoi(value);
+          else if(stricmp(buf, "IMAPAccountDir") == 0) strlcpy(fo->imapAccountDir, value, sizeof(fo->imapAccountDir));
           else if(stricmp(buf, "IMAPIconType") == 0)
           {
             int type = atoi(value);
@@ -534,6 +535,8 @@ BOOL FO_SaveConfig(const struct Folder *fo)
     fprintf(fh, "MaxAge         = %d\n", fo->MaxAge);
     fprintf(fh, "Password       = %s\n", Encrypt(fo->Password));
     fprintf(fh, "Type           = %d\n", fo->Type);
+    if(fo->imapAccountDir[0] != '\0')
+      fprintf(fh, "IMAPAccountDir = %s\n", fo->imapAccountDir);
     if(fo->imapIconType != FT_CUSTOM)
       fprintf(fh, "IMAPIconType   = %d\n", fo->imapIconType);
     fprintf(fh, "Mode           = %d\n", fo->Mode);

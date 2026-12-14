@@ -1039,7 +1039,8 @@ static BOOL IMAPDirInUse(const char *dir)
   LockFolderListShared(G->folders);
   ForEachFolderNode(G->folders, fnode)
   {
-    if(stricmp(fnode->folder->imapAccountDir, dir) == 0 || stricmp(fnode->folder->Path, dir) == 0)
+    if((isGroupFolder(fnode->folder) && stricmp(fnode->folder->imapAccountDir, dir) == 0) ||
+       stricmp(fnode->folder->Path, dir) == 0)
     {
       used = TRUE;
       break;
@@ -1212,13 +1213,17 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
 
   {
     enum FolderType iconType = IMAPIconType(msg->kind);
-    if(folder->imapIconType != iconType)
+    if(folder->imapIconType != iconType || strcmp(folder->imapAccountDir, account->imapAccountDir) != 0)
     {
       enum FolderType oldIconType = folder->imapIconType;
+      char oldAccountDir[SIZE_FILE];
+      strlcpy(oldAccountDir, folder->imapAccountDir, sizeof(oldAccountDir));
       folder->imapIconType = iconType;
+      strlcpy(folder->imapAccountDir, account->imapAccountDir, sizeof(folder->imapAccountDir));
       if(FO_SaveConfig(folder) == FALSE)
       {
         folder->imapIconType = oldIconType;
+        strlcpy(folder->imapAccountDir, oldAccountDir, sizeof(folder->imapAccountDir));
         goto out;
       }
     }
