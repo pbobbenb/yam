@@ -15,11 +15,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <mui/NList_mcc.h>
+#include <proto/dos.h>
+
 #include "YAM.h"
 #include "YAM_mainFolder.h"
 #include "YAM_folderconfig.h"
 #include "YAM_stringsizes.h"
 #include "YAM_utilities.h"
+
+#include "mui/YAMApplication.h"
 
 #include "MailList.h"
 #include "MailServers.h"
@@ -700,7 +705,6 @@ static BOOL StoreIMAPFetchLiteral(const char *line, void *data)
 static BOOL FetchIMAPMessage(struct Connection *conn, int *commandNumber, struct Folder *folder,
                              const unsigned long uid, const BOOL markAsNew)
 {
-  char command[96];
   char tag[16];
   char line[128];
   struct IMAPFetchData fetch;
