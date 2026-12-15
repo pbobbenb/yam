@@ -106,14 +106,22 @@ struct IMAPStatusFetchBatch
   size_t count;
 };
 
+static BOOL FetchIMAPStatusBatch(struct Connection *conn, int *commandNumber,
+                                 struct IMAPUIDMapping *const mappings[],
+                                 const size_t count, struct IMAPStatusFetchBatch *batch);
+static const struct IMAPStatusFetchResult *FindIMAPStatusFetchResult(
+    const struct IMAPStatusFetchBatch *batch, const unsigned long uid);
+
 enum IMAPSyncOperation
 {
   IMAP_SYNC_BEGIN,
+  IMAP_SYNC_DELETE_BEGIN,
   IMAP_SYNC_SAVE,
   IMAP_SYNC_DELIVER,
   IMAP_SYNC_RECONCILE,
   IMAP_SYNC_REMOVE_LOCAL,
   IMAP_SYNC_SAVE_UID_MAP,
+  IMAP_SYNC_DELETE_COMPLETE,
   IMAP_SYNC_END
 };
 
@@ -132,8 +140,12 @@ struct IMAPSyncRequest
   int kind;
   char delimiter;
   int folderID;
+  int trashFolderID;
+  size_t deleteItemIndex;
   unsigned long folderGeneration;
   struct IMAPSyncLock *lock;
+  struct IMAPSyncLock *trashLock;
+  struct IMAPDeleteBatch *deleteBatch;
   struct IMAPSyncState state;
   unsigned long uid;
   unsigned int baselineFlags;
@@ -1143,23 +1155,31 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
 
   if(request->operation == IMAP_SYNC_END)
   {
+    BOOL released = request->lock == NULL && request->trashLock == NULL ? FALSE : TRUE;
     struct IMAPSyncLock **link;
-    for(link = &imapSyncLocks; *link != NULL; link = &(*link)->next)
+
+    link = &imapSyncLocks;
+    while(*link != NULL)
     {
-      if(*link == request->lock)
+      if(*link == request->lock || *link == request->trashLock)
       {
         lock = *link;
         *link = lock->next;
         free(lock);
-        request->lock = NULL;
-        FreeIMAPUIDMappings(&request->state);
-        return TRUE;
+        if(lock == request->lock)
+          request->lock = NULL;
+        if(lock == request->trashLock)
+          request->trashLock = NULL;
       }
+      else
+        link = &(*link)->next;
     }
-    return FALSE;
+    FreeIMAPUIDMappings(&request->state);
+    return released && request->lock == NULL && request->trashLock == NULL;
   }
 
-  if(request->operation == IMAP_SYNC_BEGIN && request->folderID == 0)
+  if((request->operation == IMAP_SYNC_BEGIN || request->operation == IMAP_SYNC_DELETE_BEGIN) &&
+     request->folderID == 0)
     folder = (struct Folder *)DoMethod(G->App, MUIM_YAMApplication_EnsureIMAPFolder,
                                       request->server, request->mailbox, request->delimiter, request->kind);
   else
@@ -1173,7 +1193,7 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
      strcmp(folder->imapMailbox, request->mailbox) != 0)
     return FALSE;
 
-  if(request->operation == IMAP_SYNC_BEGIN)
+  if(request->operation == IMAP_SYNC_BEGIN || request->operation == IMAP_SYNC_DELETE_BEGIN)
   {
     if(folder->imapEditing)
       return IMAP_SYNC_BUSY;
@@ -1197,6 +1217,109 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
       return FALSE;
     }
 
+    if(request->operation == IMAP_SYNC_DELETE_BEGIN)
+    {
+      struct Folder *trashFolder = FindFolderByID(G->folders, request->trashFolderID);
+      struct IMAPSyncLock *trashLock;
+      struct IMAPSyncLock *existingLock;
+      struct IMAPSyncLock *sourceLock = lock;
+      struct MailNode *mailNode;
+      size_t i;
+
+      if(request->deleteBatch == NULL || request->deleteBatch->count == 0 ||
+         request->state.uidMapAvailable == FALSE || request->state.uidMapRebuilding == TRUE ||
+         request->state.uidValidity == 0 || trashFolder == NULL || trashFolder == folder ||
+         trashFolder->imapEditing || trashFolder->imapIconType != FT_TRASH ||
+         strcmp(trashFolder->imapAccountKey, key) != 0 ||
+         strcmp(trashFolder->imapMailbox, folder->imapMailbox) == 0 ||
+         strcmp(trashFolder->imapMailbox, request->deleteBatch->trashMailbox) != 0)
+      {
+        free(lock);
+        FreeIMAPUIDMappings(&request->state);
+        return FALSE;
+      }
+
+      if(MA_GetIndex(folder) == FALSE)
+      {
+        free(lock);
+        FreeIMAPUIDMappings(&request->state);
+        return FALSE;
+      }
+
+      if(trashFolder->imapSyncGeneration == 0)
+      {
+        if(++imapSyncGeneration == 0)
+          ++imapSyncGeneration;
+        trashFolder->imapSyncGeneration = imapSyncGeneration;
+      }
+
+      for(existingLock = imapSyncLocks; existingLock != NULL; existingLock = existingLock->next)
+        if((existingLock->folderID == folder->ID && existingLock->generation == folder->imapSyncGeneration) ||
+           (existingLock->folderID == trashFolder->ID && existingLock->generation == trashFolder->imapSyncGeneration))
+        {
+          free(sourceLock);
+          FreeIMAPUIDMappings(&request->state);
+          return IMAP_SYNC_BUSY;
+        }
+
+      for(i = 0; i < request->deleteBatch->count; i++)
+      {
+        struct IMAPUIDMapping *mapping;
+        unsigned int matchingMappings = 0;
+        unsigned int matchingMails = 0;
+        char filenameKey[18];
+        size_t j;
+
+        strlcpy(filenameKey, request->deleteBatch->items[i].mailFile, sizeof(filenameKey));
+        filenameKey[17] = '\0';
+        for(mapping = request->state.uidMappings; mapping != NULL; mapping = mapping->next)
+          if(strcmp(mapping->filenameKey, filenameKey) == 0)
+          {
+            matchingMappings++;
+            request->deleteBatch->items[i].uid = mapping->uid;
+          }
+        for(j = 0; j < i; j++)
+          if(request->deleteBatch->items[j].uid == request->deleteBatch->items[i].uid)
+            matchingMappings = 2;
+
+        LockMailListShared(folder->messages);
+        ForEachMailNode(folder->messages, mailNode)
+          if(strcmp(mailNode->mail->MailFile, request->deleteBatch->items[i].mailFile) == 0)
+            matchingMails++;
+        UnlockMailList(folder->messages);
+
+        if(matchingMappings != 1 || matchingMails != 1)
+        {
+          free(sourceLock);
+          FreeIMAPUIDMappings(&request->state);
+          return FALSE;
+        }
+      }
+
+      if((trashLock = malloc(sizeof(*trashLock))) == NULL)
+      {
+        free(sourceLock);
+        FreeIMAPUIDMappings(&request->state);
+        return FALSE;
+      }
+
+      request->folderID = folder->ID;
+      request->trashFolderID = trashFolder->ID;
+      request->folderGeneration = folder->imapSyncGeneration;
+      sourceLock->folderID = folder->ID;
+      sourceLock->generation = folder->imapSyncGeneration;
+      sourceLock->next = imapSyncLocks;
+      imapSyncLocks = sourceLock;
+      request->lock = sourceLock;
+
+      request->trashLock = trashLock;
+      trashLock->folderID = trashFolder->ID;
+      trashLock->generation = trashFolder->imapSyncGeneration;
+      trashLock->next = imapSyncLocks;
+      imapSyncLocks = trashLock;
+      return TRUE;
+    }
+
     request->folderID = folder->ID;
     request->folderGeneration = folder->imapSyncGeneration;
     lock->folderID = folder->ID;
@@ -1209,6 +1332,41 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
 
   if(request->lock == NULL || folder->imapSyncGeneration != request->folderGeneration)
     return FALSE;
+
+  if(request->operation == IMAP_SYNC_DELETE_COMPLETE)
+  {
+    struct Folder *trashFolder = FindFolderByID(G->folders, request->trashFolderID);
+    struct MailNode *mailNode;
+    struct Mail *mail = NULL;
+
+    if(trashFolder == NULL || request->trashLock == NULL ||
+       trashFolder->imapSyncGeneration != request->trashLock->generation ||
+       trashFolder->imapIconType != FT_TRASH || strcmp(trashFolder->imapAccountKey, key) != 0 ||
+       request->deleteBatch == NULL || request->deleteItemIndex >= request->deleteBatch->count ||
+       MA_GetIndex(folder) == FALSE || MA_GetIndex(trashFolder) == FALSE)
+      return FALSE;
+
+    LockMailListShared(folder->messages);
+    ForEachMailNode(folder->messages, mailNode)
+      if(strcmp(mailNode->mail->MailFile,
+                request->deleteBatch->items[request->deleteItemIndex].mailFile) == 0)
+      {
+        mail = mailNode->mail;
+        ReferenceMail(mail);
+        break;
+      }
+    UnlockMailList(folder->messages);
+
+    if(mail == NULL)
+      return FALSE;
+
+    MA_MoveCopy(mail, trashFolder, "delete", MVCPF_CLOSE_WINDOWS | MVCPF_CHECK_CONNECTIONS);
+    {
+      BOOL moved = mail->Folder == trashFolder;
+      DereferenceMail(mail);
+      return moved;
+    }
+  }
 
   if(request->operation == IMAP_SYNC_SAVE)
     return SaveIMAPSyncState(&request->state, folder);
@@ -1416,6 +1574,144 @@ static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *request, enum IMAPSyncOp
 {
   request->operation = operation;
   return PushMethodOnStackWait(G->App, 2, MUIM_YAMApplication_ProcessIMAPSyncRequest, request);
+}
+
+struct IMAPCapabilityData
+{
+  BOOL moveSupported;
+};
+
+static BOOL CollectIMAPCapabilities(const char *line, void *data)
+{
+  struct IMAPCapabilityData *capabilities = data;
+  const char *cursor = line;
+
+  if(strnicmp(cursor, "* CAPABILITY ", 12) != 0)
+    return TRUE;
+
+  cursor += 12;
+  while(*cursor != '\0')
+  {
+    const char *start;
+    size_t length;
+
+    while(isspace((unsigned char)*cursor))
+      cursor++;
+    start = cursor;
+    while(*cursor != '\0' && !isspace((unsigned char)*cursor))
+      cursor++;
+    length = (size_t)(cursor - start);
+    if(length == 4 && strnicmp(start, "MOVE", length) == 0)
+      capabilities->moveSupported = TRUE;
+  }
+
+  return TRUE;
+}
+
+int MoveIMAPMessagesToTrash(struct MailServerNode *msn, struct IMAPDeleteBatch *batch)
+{
+  struct Connection *conn = NULL;
+  struct IMAPSyncRequest request;
+  struct IMAPCapabilityData capabilities = { FALSE };
+  struct IMAPSelection selection = { 0, 0 };
+  BOOL began = FALSE;
+  BOOL success = FALSE;
+  BOOL allSucceeded = TRUE;
+  int result = FALSE;
+  int commandNumber = 1;
+  char command[SIZE_PATHFILE + 64];
+  char *cursor;
+  size_t remaining;
+  int length;
+  size_t i;
+
+  if(msn == NULL || batch == NULL || batch->count == 0 ||
+     batch->sourceMailbox[0] == '\0' || batch->trashMailbox[0] == '\0')
+    return FALSE;
+
+  memset(&request, 0, sizeof(request));
+  request.server = msn;
+  request.mailbox = batch->sourceMailbox;
+  request.folderID = batch->sourceFolderID;
+  request.trashFolderID = batch->trashFolderID;
+  request.deleteBatch = batch;
+
+  if((conn = ConnectToIMAPServer(msn, &commandNumber)) == NULL)
+    goto out;
+
+  {
+    IPTR beginResult = SendIMAPSyncRequest(&request, IMAP_SYNC_DELETE_BEGIN);
+    if(beginResult == IMAP_SYNC_BUSY)
+    {
+      result = IMAP_SYNC_BUSY;
+      goto out;
+    }
+    if(beginResult != TRUE)
+      goto out;
+    began = TRUE;
+  }
+
+  if(SendIMAPCommand(conn, &commandNumber, "CAPABILITY", FALSE,
+                     CollectIMAPCapabilities, &capabilities) == FALSE ||
+     capabilities.moveSupported == FALSE)
+    goto out;
+
+  length = snprintf(command, sizeof(command), "SELECT ");
+  if(length < 0 || (size_t)length >= sizeof(command))
+    goto out;
+  cursor = command + length;
+  remaining = sizeof(command) - (size_t)length;
+  if(AppendQuotedString(&cursor, &remaining, batch->sourceMailbox, FALSE) == FALSE ||
+     SendIMAPCommand(conn, &commandNumber, command, FALSE, ReadSelectionInfo, &selection) == FALSE ||
+     selection.uidValidity == 0 || selection.uidValidity != request.state.uidValidity)
+    goto out;
+
+  for(i = 0; i < batch->count; i++)
+  {
+    struct IMAPUIDMapping *mapping = FindIMAPUIDMapping(&request.state, batch->items[i].uid);
+    struct IMAPStatusFetchBatch fetchBatch;
+    const struct IMAPStatusFetchResult *status;
+
+    if(mapping == NULL ||
+       FetchIMAPStatusBatch(conn, &commandNumber, &mapping, 1, &fetchBatch) == FALSE ||
+       (status = FindIMAPStatusFetchResult(&fetchBatch, batch->items[i].uid)) == NULL)
+    {
+      allSucceeded = FALSE;
+      continue;
+    }
+
+    length = snprintf(command, sizeof(command), "UID MOVE %lu ", batch->items[i].uid);
+    if(length < 0 || (size_t)length >= sizeof(command))
+    {
+      allSucceeded = FALSE;
+      continue;
+    }
+    cursor = command + length;
+    remaining = sizeof(command) - (size_t)length;
+    if(AppendQuotedString(&cursor, &remaining, batch->trashMailbox, FALSE) == FALSE ||
+       SendIMAPCommand(conn, &commandNumber, command, FALSE, NULL, NULL) == FALSE)
+    {
+      allSucceeded = FALSE;
+      continue;
+    }
+
+    request.deleteItemIndex = i;
+    if(SendIMAPSyncRequest(&request, IMAP_SYNC_DELETE_COMPLETE) != TRUE)
+      allSucceeded = FALSE;
+  }
+
+  success = allSucceeded;
+  result = success;
+
+out:
+  if(began == TRUE && SendIMAPSyncRequest(&request, IMAP_SYNC_END) != TRUE)
+    result = FALSE;
+  if(conn != NULL)
+  {
+    SendIMAPCommand(conn, &commandNumber, "LOGOUT", FALSE, NULL, NULL);
+    DeleteConnection(conn);
+  }
+  return result;
 }
 
 struct IMAPFetchData

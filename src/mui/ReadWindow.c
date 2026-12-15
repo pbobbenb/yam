@@ -40,6 +40,7 @@
 #include "SDI_hook.h"
 
 #include "YAM.h"
+#include "YAM_error.h"
 #include "YAM_find.h"
 #include "YAM_mainFolder.h"
 
@@ -1023,10 +1024,27 @@ DECLARE(DeleteMailRequest) // ULONG qualifier
   if(MailExists(mail, folder))
   {
     BOOL closeAfter = FALSE;
-    int pos = SelectMessage(mail); // select the message in the folder and return position
+    int pos;
     int entries;
     struct Folder *delfolder = FO_GetFolderByType(FT_TRASH, NULL);
     BOOL delatonce = isAnyFlagSet(msg->qualifier, (IEQUALIFIER_LSHIFT|IEQUALIFIER_RSHIFT));
+
+    if(folder->imapMailbox[0] != '\0')
+    {
+      if(delatonce == TRUE || C->RemoveAtOnce == TRUE || folder->imapIconType == FT_TRASH)
+      {
+        ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), folder->Name);
+        RETURN(0);
+        return 0;
+      }
+      if(MA_QueueIMAPDeleteSingle(mail) == FALSE)
+      {
+        RETURN(0);
+        return 0;
+      }
+    }
+
+    pos = SelectMessage(mail); // select the message in the folder and return position
 
     // determine the index of the mail to be selected afterwards
     if(xget(G->MA->GUI.PG_MAILLIST, MUIA_MainMailList_SortOrderReversed) == TRUE)
@@ -1038,9 +1056,10 @@ DECLARE(DeleteMailRequest) // ULONG qualifier
     }
 
     // delete the mail
-    MA_DeleteSingle(mail, delatonce ? DELF_AT_ONCE|DELF_UPDATE_APPICON|DELF_CHECK_CONNECTIONS : DELF_UPDATE_APPICON|DELF_CHECK_CONNECTIONS);
+    if(folder->imapMailbox[0] == '\0')
+      MA_DeleteSingle(mail, delatonce ? DELF_AT_ONCE|DELF_UPDATE_APPICON|DELF_CHECK_CONNECTIONS : DELF_UPDATE_APPICON|DELF_CHECK_CONNECTIONS);
 
-    // erase the old pointer as this has been free()ed by MA_DeleteSingle()
+    // the IMAP move runs asynchronously; the local move may still be pending
     rmData->mail = NULL;
 
     // if there are still mails in the current folder we make sure
@@ -1062,10 +1081,13 @@ DECLARE(DeleteMailRequest) // ULONG qualifier
     if(closeAfter == TRUE)
       DoMethod(_app(obj), MUIM_Application_PushMethod, _app(obj), 2, MUIM_YAMApplication_CleanupReadMailData, rmData);
 
-    if(delatonce || isSpamFolder(folder))
-      AppendToLogfile(LF_NORMAL, 20, tr(MSG_LOG_Deleting), 1, folder->Name);
-    else
-      AppendToLogfile(LF_NORMAL, 22, tr(MSG_LOG_Moving), 1, folder->Name, delfolder->Name);
+    if(folder->imapMailbox[0] == '\0')
+    {
+      if(delatonce || isSpamFolder(folder))
+        AppendToLogfile(LF_NORMAL, 20, tr(MSG_LOG_Deleting), 1, folder->Name);
+      else
+        AppendToLogfile(LF_NORMAL, 22, tr(MSG_LOG_Moving), 1, folder->Name, delfolder->Name);
+    }
   }
 
   RETURN(0);

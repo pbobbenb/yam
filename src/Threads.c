@@ -324,6 +324,44 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
     }
     break;
 
+    case TA_MoveIMAPMessagesToTrash:
+    {
+      struct IMAPDeleteBatch *batch =
+          (struct IMAPDeleteBatch *)GetTagData(TT_MoveIMAPMessagesToTrash_Batch, (IPTR)NULL, msg->actionTags);
+      struct MailServerNode *msn;
+      BOOL matched = FALSE;
+
+      result = FALSE;
+      if(batch != NULL)
+      {
+        ObtainSemaphoreShared(G->configSemaphore);
+        IterateList(&C->imapServerList, struct MailServerNode *, msn)
+        {
+          if(msn->id == batch->serverID && isServerActive(msn))
+          {
+            char key[SIZE_PATHFILE], name[SIZE_NAME];
+            BuildIMAPFolderNames(msn, "", key, sizeof(key), name, sizeof(name));
+            if(strcmp(key, batch->accountKey) == 0)
+            {
+              matched = TRUE;
+              result = MoveIMAPMessagesToTrash(msn, batch);
+              if(result != TRUE)
+                ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), msn->hostname);
+            }
+            break;
+          }
+        }
+        ReleaseSemaphore(G->configSemaphore);
+        if(matched == FALSE)
+        {
+          W(DBF_THREAD, "skipped IMAP delete because the account changed or was disabled");
+          ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), batch->accountKey);
+        }
+        free(batch);
+      }
+    }
+    break;
+
     case TA_ImportMails:
     {
       result = ImportMails((const char *)GetTagData(TT_ImportMails_File, (IPTR)NULL, msg->actionTags),

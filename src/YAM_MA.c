@@ -79,6 +79,7 @@
 #include "mui/YAMApplication.h"
 #include "mime/base64.h"
 #include "tcp/pop3.h"
+#include "tcp/imap.h"
 #include "tcp/smtp.h"
 
 #include "AppIcon.h"
@@ -704,6 +705,148 @@ struct MailList *MA_CreateMarkedList(Object *lv, BOOL onlyNew)
 
   RETURN(mlist);
   return mlist;
+}
+
+///
+// queue a manual IMAP deletion as a server-side move to the account's Trash mailbox
+BOOL MA_QueueIMAPDelete(struct MailList *mlist)
+{
+  struct MailNode *mailNode;
+  struct Folder *sourceFolder;
+  struct Folder *trashFolder = NULL;
+  struct FolderNode *folderNode;
+  struct MailServerNode *msn;
+  struct IMAPDeleteBatch *batch = NULL;
+  char accountKey[SIZE_PATHFILE];
+  size_t allocationSize;
+  size_t i;
+  unsigned int trashMatches = 0;
+  int serverID = 0;
+  BOOL foundServer = FALSE;
+  BOOL valid = TRUE;
+  APTR action;
+
+  if(mlist == NULL || mlist->count == 0 || (mailNode = FirstMailNode(mlist)) == NULL)
+    return FALSE;
+
+  sourceFolder = mailNode->mail != NULL ? mailNode->mail->Folder : NULL;
+  if(sourceFolder == NULL || sourceFolder->imapMailbox[0] == '\0' ||
+     sourceFolder->imapIconType == FT_TRASH)
+    valid = FALSE;
+
+  if(valid == TRUE)
+  {
+    LockFolderListShared(G->folders);
+    ForEachFolderNode(G->folders, folderNode)
+    {
+      struct Folder *candidate = folderNode->folder;
+      if(candidate->imapIconType == FT_TRASH &&
+         strcmp(candidate->imapAccountKey, sourceFolder->imapAccountKey) == 0 &&
+         candidate->imapMailbox[0] != '\0')
+      {
+        trashFolder = candidate;
+        trashMatches++;
+      }
+    }
+    UnlockFolderList(G->folders);
+
+    if(trashMatches != 1 || trashFolder == sourceFolder ||
+       strcmp(sourceFolder->imapMailbox, trashFolder->imapMailbox) == 0 ||
+       strlcpy(accountKey, sourceFolder->imapAccountKey, sizeof(accountKey)) >= sizeof(accountKey))
+      valid = FALSE;
+  }
+
+  if(valid == TRUE)
+  {
+    ObtainSemaphoreShared(G->configSemaphore);
+    IterateList(&C->imapServerList, struct MailServerNode *, msn)
+    {
+      char key[SIZE_PATHFILE], name[SIZE_NAME];
+      BuildIMAPFolderNames(msn, "", key, sizeof(key), name, sizeof(name));
+      if(isServerActive(msn) && strcmp(key, accountKey) == 0)
+      {
+        foundServer = TRUE;
+        serverID = msn->id;
+        break;
+      }
+    }
+    ReleaseSemaphore(G->configSemaphore);
+    if(foundServer == FALSE)
+      valid = FALSE;
+  }
+
+  if(valid == TRUE)
+  {
+    allocationSize = sizeof(*batch) + (mlist->count - 1) * sizeof(batch->items[0]);
+    batch = calloc(1, allocationSize);
+    if(batch == NULL)
+      valid = FALSE;
+  }
+
+  if(valid == TRUE)
+  {
+    batch->serverID = serverID;
+    batch->sourceFolderID = sourceFolder->ID;
+    batch->trashFolderID = trashFolder->ID;
+    batch->count = mlist->count;
+    if(strlcpy(batch->accountKey, accountKey, sizeof(batch->accountKey)) >= sizeof(batch->accountKey) ||
+       strlcpy(batch->sourceMailbox, sourceFolder->imapMailbox, sizeof(batch->sourceMailbox)) >= sizeof(batch->sourceMailbox) ||
+       strlcpy(batch->trashMailbox, trashFolder->imapMailbox, sizeof(batch->trashMailbox)) >= sizeof(batch->trashMailbox))
+      valid = FALSE;
+
+    i = 0;
+    if(valid == TRUE)
+    {
+      ForEachMailNode(mlist, mailNode)
+      {
+        if(i >= batch->count || mailNode->mail == NULL || mailNode->mail->Folder != sourceFolder ||
+           strlcpy(batch->items[i].mailFile, mailNode->mail->MailFile,
+                   sizeof(batch->items[i].mailFile)) >= sizeof(batch->items[i].mailFile))
+        {
+          valid = FALSE;
+          break;
+        }
+        i++;
+      }
+    }
+    if(i != batch->count)
+      valid = FALSE;
+  }
+
+  if(valid == TRUE)
+  {
+    action = DoAction(NULL, TA_MoveIMAPMessagesToTrash,
+                      TT_MoveIMAPMessagesToTrash_Batch, batch,
+                      TAG_DONE);
+    if(action != NULL)
+      return TRUE;
+  }
+
+  free(batch);
+  ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE),
+              sourceFolder != NULL ? sourceFolder->Name : "IMAP mailbox");
+  return FALSE;
+}
+
+BOOL MA_QueueIMAPDeleteSingle(struct Mail *mail)
+{
+  struct MailList *mlist = CreateMailList();
+  BOOL queued = FALSE;
+
+  if(mlist == NULL)
+  {
+    ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE),
+                mail != NULL && mail->Folder != NULL ? mail->Folder->Name : "IMAP mailbox");
+    return FALSE;
+  }
+
+  if(mail != NULL && AddNewMailNode(mlist, mail) != NULL)
+    queued = MA_QueueIMAPDelete(mlist);
+  else
+    ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE),
+                mail != NULL && mail->Folder != NULL ? mail->Folder->Name : "IMAP mailbox");
+  DeleteMailList(mlist);
+  return queued;
 }
 
 ///
@@ -1983,6 +2126,32 @@ void MA_DeleteMessage(BOOL delatonce, BOOL force)
       if(okToDelete == TRUE)
       {
         struct Folder *folder = GetCurrentFolder();
+
+        if(folder != NULL && folder->imapMailbox[0] != '\0')
+        {
+          if(delatonce == TRUE || C->RemoveAtOnce == TRUE || folder->imapIconType == FT_TRASH)
+            ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), folder->Name);
+          else
+          {
+            struct MailNode *mnode;
+            BOOL ignoreall = FALSE;
+
+            ForEachMailNode(mlist, mnode)
+            {
+              struct Mail *mail = mnode->mail;
+              if(isSendMDNMail(mail) && ignoreall == FALSE &&
+                 (hasStatusNew(mail) || !hasStatusRead(mail)))
+                ignoreall = RE_ProcessMDN(MDN_MODE_DELETE, mail, (mlist->count >= 2), FALSE,
+                                           G->MA->GUI.WI);
+            }
+            MA_QueueIMAPDelete(mlist);
+          }
+
+          DeleteMailList(mlist);
+          LEAVE();
+          return;
+        }
+
         struct BusyNode *busy = NULL;
         char selectedStr[SIZE_SMALL];
         struct MailNode *mnode;

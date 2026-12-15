@@ -35,6 +35,7 @@
 
 // forward declarations
 struct Mail;
+struct MailList;
 struct Folder;
 struct Part;
 struct MUI_NListtree_TreeNode;
@@ -380,6 +381,8 @@ struct MailList *MA_CreateMarkedList(Object *lv, BOOL onlyNew);
 struct MailList *MA_CreateFullList(struct Folder *fo, BOOL onlyNew);
 void  MA_DeleteMessage(BOOL delatonce, BOOL force);
 void  MA_DeleteSingle(struct Mail *mail, const ULONG delFlags);
+BOOL MA_QueueIMAPDelete(struct MailList *mlist);
+BOOL MA_QueueIMAPDeleteSingle(struct Mail *mail);
 BOOL MA_ExportMessages(char *filename, const BOOL all, ULONG flags);
 struct Mail *MA_GetActiveMail(struct Folder *forcefolder, struct Folder **folderp, LONG *activep);
 void MA_GetAddress(struct MailList *mlist, struct MUI_NListtree_TreeNode *dropTarget, ULONG dropType);

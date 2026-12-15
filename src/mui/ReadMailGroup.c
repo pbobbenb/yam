@@ -1835,10 +1835,27 @@ DECLARE(DeleteMail)
     struct Folder *delfolder = FO_GetFolderByType(FT_TRASH, NULL);
 
     // delete the mail
-    MA_DeleteSingle(mail, DELF_UPDATE_APPICON|DELF_CHECK_CONNECTIONS);
-    AppendToLogfile(LF_NORMAL, 22, tr(MSG_LOG_Moving), 1, folder->Name, delfolder->Name);
+    if(folder->imapMailbox[0] != '\0')
+    {
+      if(C->RemoveAtOnce == TRUE || folder->imapIconType == FT_TRASH)
+      {
+        ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), folder->Name);
+        RETURN(0);
+        return 0;
+      }
+      if(MA_QueueIMAPDeleteSingle(mail) == FALSE)
+      {
+        RETURN(0);
+        return 0;
+      }
+    }
+    else
+    {
+      MA_DeleteSingle(mail, DELF_UPDATE_APPICON|DELF_CHECK_CONNECTIONS);
+      AppendToLogfile(LF_NORMAL, 22, tr(MSG_LOG_Moving), 1, folder->Name, delfolder->Name);
+    }
 
-    // erase the old pointer as this has been free()ed by MA_MoveCopy()
+    // the IMAP move runs asynchronously; the local move may still be pending
     rmData->mail = NULL;
   }
 

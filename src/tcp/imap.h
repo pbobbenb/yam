@@ -3,6 +3,8 @@
 
 #include <stddef.h>
 
+#include "YAM_stringsizes.h"
+
 /***************************************************************************
 
  YAM - Yet Another Mailer
@@ -18,6 +20,24 @@
 struct MailServerNode;
 struct Folder;
 struct IMAPSyncRequest;
+
+struct IMAPDeleteItem
+{
+  unsigned long uid;
+  char mailFile[SIZE_MFILE];
+};
+
+struct IMAPDeleteBatch
+{
+  int serverID;
+  int sourceFolderID;
+  int trashFolderID;
+  size_t count;
+  char accountKey[40];
+  char sourceMailbox[SIZE_PATHFILE];
+  char trashMailbox[SIZE_PATHFILE];
+  struct IMAPDeleteItem items[1];
+};
 
 enum IMAPMailboxKind
 {
@@ -48,6 +68,7 @@ BOOL DiscoverIMAPMailboxes(struct MailServerNode *msn);
 BOOL SyncIMAPMailboxes(struct MailServerNode *msn);
 int SyncIMAPFolder(struct MailServerNode *msn, const char *mailbox, char delimiter, int folderID);
 int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request);
+int MoveIMAPMessagesToTrash(struct MailServerNode *msn, struct IMAPDeleteBatch *batch);
 BOOL IsIMAPFolderSyncing(const struct Folder *folder);
 
 #endif /* IMAP_H */

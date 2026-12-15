@@ -185,6 +185,7 @@ typedef FILE *BPTR;
 #define setFlag(flags, flag) ((flags) |= (flag))
 #define W(...) ((void)0)
 struct Folder { int ID, Flags, Total, Unread, New;
+  int imapIconType;
   unsigned long imapSyncGeneration;
   BOOL imapEditing;
   void *messages;
@@ -193,6 +194,12 @@ struct MailServerNode { int unused; };
 struct IMAPUIDMapping { struct IMAPUIDMapping *next; unsigned long uid; unsigned int flags; char filenameKey[18]; BOOL serverPresent; };
 struct Mail { unsigned int sflags; int transDate; struct Folder *Folder; char MailFile[64]; };
 struct MailNode { struct Mail *mail; };
+struct IMAPDeleteItem { unsigned long uid; char mailFile[30]; };
+struct IMAPDeleteBatch { size_t count; char trashMailbox[SIZE_PATHFILE]; struct IMAPDeleteItem items[1]; };
+#define FT_TRASH 1
+#define MVCPF_CLOSE_WINDOWS 2
+#define MVCPF_CHECK_CONNECTIONS 4
+#define ForEachMailNode(list, node) for((node) = NULL; (node) != NULL; )
 struct ExtendedMail { struct Mail Mail; char *messageID; };
 static struct Folder folder = { .ID = 12, .imapAccountKey = "account", .imapMailbox = "INBOX" };
 static struct Folder replacement = { .ID = 12, .imapAccountKey = "account", .imapMailbox = "INBOX" };
@@ -208,6 +215,9 @@ static struct ExtendedMail examined;
 static struct Mail cloned;
 static struct Mail *currentMail;
 static struct MailNode currentMailNode;
+static void MA_MoveCopy(struct Mail *mail, struct Folder *folder, const char *originator, unsigned long flags) {
+  (void)mail; (void)folder; (void)originator; (void)flags;
+}
 static void *DoMethod(void *obj, int method, ...) { (void)obj; (void)method; return current; }
 static struct Folder *FindFolderByID(void *unused, int id) { (void)unused; return current && current->ID == id ? current : NULL; }
 static void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
