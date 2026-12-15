@@ -10,6 +10,67 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPMessageStatusTest(unittest.TestCase):
+    def test_move_blocks_local_status_changes_but_allows_imap_reconciliation(self):
+        source = (ROOT / "src/YAM_MA.c").read_text()
+        start = source.index("static void MA_ChangeMailStatusInternal(")
+        end = source.index("///\n/// MA_UpdateMailFile", start)
+        harness = r'''
+#include <assert.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+#define ENTER() ((void)0)
+#define LEAVE() ((void)0)
+#define D(...) ((void)0)
+#define SFLAG_READ 1
+#define SFLAG_NEW 2
+#define SFLAG_SENT 4
+#define hasStatusRead(m) ((m)->sflags & SFLAG_READ)
+#define hasStatusNew(m) ((m)->sflags & SFLAG_NEW)
+#define hasStatusSent(m) ((m)->sflags & SFLAG_SENT)
+#define MSG_CO_IMAP_MOVE_STATUS_BUSY 1
+#define MUIM_MainMailListGroup_RedrawMail 1
+#define MUIM_YAMApplication_SetStatusTo 2
+#define tr(x) "busy"
+struct Folder { const char *Name; int New, Unread, Sent; };
+struct Mail { struct Folder *Folder; unsigned int sflags; };
+static struct MAData { struct { void *PG_MAILLIST; } GUI; } ma;
+static struct { struct MAData *MA; void *App; } global = { &ma, 0 }, *G = &global;
+static int moving, errors, updates;
+static BOOL IsMainThread(void) { return TRUE; }
+static BOOL IsIMAPMailMoveInProgress(const struct Mail *mail) { (void)mail; return moving; }
+static void ER_NewError(const char *text, const char *name) { (void)text; (void)name; errors++; }
+static void MA_UpdateMailFile(struct Mail *mail) { (void)mail; updates++; }
+static void MA_ExpireIndex(struct Folder *folder) { (void)folder; }
+static void UpdateReadMailDataStatus(struct Mail *mail) { (void)mail; }
+static void DoMethod(void *obj, int method, struct Mail *mail) { (void)obj; (void)method; (void)mail; }
+static void PushMethodOnStack(void *app, int n, int method, struct Mail *mail, int add, int clear) {
+  (void)app; (void)n; (void)method; (void)mail; (void)add; (void)clear;
+}
+'''
+        main = r'''
+int main(void) {
+  struct Folder folder = { "INBOX", 0, 1, 0 };
+  struct Mail mail = { &folder, 0 };
+  moving = 1;
+  MA_ChangeMailStatus(&mail, SFLAG_READ, 0);
+  assert(mail.sflags == 0 && folder.Unread == 1 && errors == 1 && updates == 0);
+  MA_ChangeMailStatusFromIMAP(&mail, SFLAG_READ, 0);
+  assert(mail.sflags == SFLAG_READ && folder.Unread == 0 && errors == 1 && updates == 1);
+  moving = 0;
+  MA_ChangeMailStatus(&mail, 0, SFLAG_READ);
+  assert(mail.sflags == 0 && folder.Unread == 1 && errors == 1 && updates == 2);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.c"
+            executable = pathlib.Path(tmp) / "test"
+            path.write_text(harness + source[start:end] + main)
+            subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                            "-Wdeclaration-after-statement", str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_insertion_failure_does_not_update_statistics(self):
         source = (ROOT / "src/YAM_UT.c").read_text()
         start = source.index("BOOL AddMailToFolder(")
@@ -195,14 +256,24 @@ struct IMAPUIDMapping { struct IMAPUIDMapping *next; unsigned long uid; unsigned
 struct Mail { unsigned int sflags; int transDate; struct Folder *Folder; char MailFile[64]; };
 struct MailNode { struct Mail *mail; };
 struct IMAPDeleteItem { unsigned long uid; char mailFile[30]; };
-struct IMAPDeleteBatch { size_t count; char trashMailbox[SIZE_PATHFILE]; struct IMAPDeleteItem items[1]; };
+struct IMAPDeleteBatch {
+  struct IMAPDeleteBatch *nextActive;
+  int sourceFolderID;
+  BOOL manualMove;
+  size_t count;
+  char accountKey[40], sourceMailbox[SIZE_PATHFILE], trashMailbox[SIZE_PATHFILE];
+  struct IMAPDeleteItem items[1];
+};
 #define FT_TRASH 1
 #define MVCPF_CLOSE_WINDOWS 2
 #define MVCPF_CHECK_CONNECTIONS 4
-#define ForEachMailNode(list, node) for((node) = NULL; (node) != NULL; )
+#define ForEachMailNode(list, node) \
+  for((node) = currentMail ? (currentMailNode.mail = currentMail, &currentMailNode) : NULL; \
+      (node) != NULL; (node) = NULL)
 struct ExtendedMail { struct Mail Mail; char *messageID; };
 static struct Folder folder = { .ID = 12, .imapAccountKey = "account", .imapMailbox = "INBOX" };
 static struct Folder replacement = { .ID = 12, .imapAccountKey = "account", .imapMailbox = "INBOX" };
+static struct Folder destination = { .ID = 13, .imapAccountKey = "account", .imapMailbox = "Archive" };
 static struct Folder *current = &folder;
 static struct { struct { struct { void *PG_MAILLIST, *MN_EMBEDDEDREADPANE; } GUI; } *MA; void *App, *folders; } global, *G = &global;
 static struct { BOOL EmbeddedReadPane; } config, *C = &config;
@@ -211,6 +282,8 @@ static int track_added;
 static int delete_error;
 static int removed_mails, selection_updates;
 static int fail_file_info;
+static int use_move_mapping;
+static struct IMAPUIDMapping moveMapping;
 static struct ExtendedMail examined;
 static struct Mail cloned;
 static struct Mail *currentMail;
@@ -219,7 +292,11 @@ static void MA_MoveCopy(struct Mail *mail, struct Folder *folder, const char *or
   (void)mail; (void)folder; (void)originator; (void)flags;
 }
 static void *DoMethod(void *obj, int method, ...) { (void)obj; (void)method; return current; }
-static struct Folder *FindFolderByID(void *unused, int id) { (void)unused; return current && current->ID == id ? current : NULL; }
+static struct Folder *FindFolderByID(void *unused, int id) {
+  (void)unused;
+  if(current && current->ID == id) return current;
+  return destination.ID == id ? &destination : NULL;
+}
 static void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
                                  char *key, size_t keysize, char *name, size_t namesize) {
   (void)msn; (void)mailbox; (void)name; (void)namesize;
@@ -229,10 +306,14 @@ static void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *m
         stubs = r'''
 static BOOL LoadIMAPSyncState(const struct MailServerNode *s, const char *m,
                               const struct Folder *f, struct IMAPSyncState *state) {
-  (void)s; (void)m; (void)f; memset(state, 0, sizeof(*state)); return TRUE;
+  (void)s; (void)m; (void)f; memset(state, 0, sizeof(*state));
+  if(use_move_mapping) state->uidValidity = 7;
+  return TRUE;
 }
 static BOOL LoadIMAPUIDMap(const struct Folder *f, struct IMAPSyncState *state) {
-  (void)f; state->uidMapAvailable = FALSE; return TRUE;
+  (void)f; state->uidMapAvailable = use_move_mapping;
+  if(use_move_mapping) state->uidMappings = &moveMapping;
+  return TRUE;
 }
 static BOOL SaveIMAPSyncState(const struct IMAPSyncState *s, const struct Folder *f) {
   (void)s; (void)f; saves++; return TRUE;
@@ -456,6 +537,52 @@ int main(void) {
   folder.imapEditing = FALSE; assert(ProcessIMAPSyncRequest(&concurrent));
   concurrent.operation = IMAP_SYNC_END; assert(ProcessIMAPSyncRequest(&concurrent));
   assert(!IsIMAPFolderSyncing(&folder));
+  {
+    struct IMAPDeleteBatch batch = { .manualMove = TRUE, .count = 1 };
+    struct IMAPSyncRequest move = { .server = &server, .mailbox = "INBOX",
+      .folderID = 12, .trashFolderID = 13, .deleteBatch = &batch,
+      .operation = IMAP_SYNC_DELETE_BEGIN };
+    struct IMAPDeleteBatch secondBatch = { .manualMove = TRUE, .count = 1 };
+    struct IMAPSyncRequest secondMove = { .server = &server, .mailbox = "INBOX",
+      .folderID = 12, .trashFolderID = 13, .deleteBatch = &secondBatch,
+      .operation = IMAP_SYNC_DELETE_BEGIN };
+    struct Mail mail = { .Folder = &folder };
+    struct IMAPUIDMapping alias = { .uid = 43 };
+    strcpy(batch.trashMailbox, "Archive");
+    strcpy(batch.sourceMailbox, "INBOX"); strcpy(batch.accountKey, "account");
+    batch.sourceFolderID = 12;
+    strcpy(batch.items[0].mailFile, "12345678901234567.old");
+    strcpy(secondBatch.trashMailbox, "Archive");
+    strcpy(secondBatch.items[0].mailFile, "12345678901234567.old");
+    strcpy(mail.MailFile, "12345678901234567.new");
+    currentMail = &mail;
+    use_move_mapping = 1;
+    memset(&moveMapping, 0, sizeof(moveMapping));
+    moveMapping.uid = 42;
+    strcpy(moveMapping.filenameKey, "12345678901234567");
+    assert(ProcessIMAPSyncRequest(&move) == TRUE);
+    assert(batch.items[0].uid == 42 && IsIMAPFolderSyncing(&folder));
+    assert(IsIMAPFolderSyncing(&destination));
+    assert(IsIMAPMailMoveInProgress(&mail));
+    move.operation = IMAP_SYNC_END;
+    assert(ProcessIMAPSyncRequest(&move) == TRUE);
+    assert(!IsIMAPFolderSyncing(&destination));
+    assert(IsIMAPMailMoveInProgress(&mail));
+    assert(ProcessIMAPSyncRequest(&secondMove) == IMAP_SYNC_BUSY);
+    move.operation = IMAP_SYNC_MOVE_END;
+    assert(ProcessIMAPSyncRequest(&move) == TRUE);
+    assert(!IsIMAPMailMoveInProgress(&mail));
+    move.operation = IMAP_SYNC_DELETE_BEGIN;
+    batch.manualMove = FALSE;
+    assert(!ProcessIMAPSyncRequest(&move));
+    batch.manualMove = TRUE;
+    strcpy(alias.filenameKey, moveMapping.filenameKey);
+    moveMapping.next = &alias;
+    assert(!ProcessIMAPSyncRequest(&move));
+    moveMapping.next = NULL;
+    use_move_mapping = 0;
+    currentMail = NULL;
+  }
   return 0;
 }
 '''
@@ -463,7 +590,8 @@ int main(void) {
             path = pathlib.Path(tmp) / "test.c"
             executable = pathlib.Path(tmp) / "test"
             path.write_text(harness + state + definitions + stubs + implementation + main)
-            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+            subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                            "-D_POSIX_C_SOURCE=200809L", "-Wdeclaration-after-statement",
                             str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], cwd=tmp, check=True)
 

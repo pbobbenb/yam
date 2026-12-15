@@ -400,7 +400,7 @@ struct Mail *MA_GetActiveMail(struct Folder *forcefolder, struct Folder **folder
 ///
 /// MA_ChangeMailStatus
 //  Sets the status of a message
-void MA_ChangeMailStatus(struct Mail *mail, int addflags, int clearflags)
+static void MA_ChangeMailStatusInternal(struct Mail *mail, int addflags, int clearflags, BOOL fromIMAP)
 {
   unsigned int newstatus = (mail->sflags | addflags) & ~(clearflags);
 
@@ -414,6 +414,13 @@ void MA_ChangeMailStatus(struct Mail *mail, int addflags, int clearflags)
     if(IsMainThread() == TRUE)
     {
       struct Folder *folder = mail->Folder;
+
+      if(fromIMAP == FALSE && IsIMAPMailMoveInProgress(mail))
+      {
+        ER_NewError(tr(MSG_CO_IMAP_MOVE_STATUS_BUSY), folder->Name);
+        LEAVE();
+        return;
+      }
 
       // first substract the mail's old status from the folder's stats
       if(hasStatusNew(mail))
@@ -459,6 +466,16 @@ void MA_ChangeMailStatus(struct Mail *mail, int addflags, int clearflags)
   }
 
   LEAVE();
+}
+
+void MA_ChangeMailStatus(struct Mail *mail, int addflags, int clearflags)
+{
+  MA_ChangeMailStatusInternal(mail, addflags, clearflags, FALSE);
+}
+
+void MA_ChangeMailStatusFromIMAP(struct Mail *mail, int addflags, int clearflags)
+{
+  MA_ChangeMailStatusInternal(mail, addflags, clearflags, TRUE);
 }
 
 ///
@@ -708,12 +725,12 @@ struct MailList *MA_CreateMarkedList(Object *lv, BOOL onlyNew)
 }
 
 ///
-// queue a manual IMAP deletion as a server-side move to the account's Trash mailbox
-BOOL MA_QueueIMAPDelete(struct MailList *mlist)
+// queue a manual IMAP move, or a deletion to the account's Trash mailbox
+static BOOL MA_QueueIMAPBatch(struct MailList *mlist, struct Folder *destination)
 {
   struct MailNode *mailNode;
   struct Folder *sourceFolder;
-  struct Folder *trashFolder = NULL;
+  struct Folder *trashFolder = destination;
   struct FolderNode *folderNode;
   struct MailServerNode *msn;
   struct IMAPDeleteBatch *batch = NULL;
@@ -731,10 +748,10 @@ BOOL MA_QueueIMAPDelete(struct MailList *mlist)
 
   sourceFolder = mailNode->mail != NULL ? mailNode->mail->Folder : NULL;
   if(sourceFolder == NULL || sourceFolder->imapMailbox[0] == '\0' ||
-     sourceFolder->imapIconType == FT_TRASH)
+     (destination == NULL && sourceFolder->imapIconType == FT_TRASH))
     valid = FALSE;
 
-  if(valid == TRUE)
+  if(valid == TRUE && destination == NULL)
   {
     LockFolderListShared(G->folders);
     ForEachFolderNode(G->folders, folderNode)
@@ -750,11 +767,17 @@ BOOL MA_QueueIMAPDelete(struct MailList *mlist)
     }
     UnlockFolderList(G->folders);
 
-    if(trashMatches != 1 || trashFolder == sourceFolder ||
-       strcmp(sourceFolder->imapMailbox, trashFolder->imapMailbox) == 0 ||
-       strlcpy(accountKey, sourceFolder->imapAccountKey, sizeof(accountKey)) >= sizeof(accountKey))
+    if(trashMatches != 1)
       valid = FALSE;
   }
+
+  if(valid == TRUE &&
+     (trashFolder == NULL || trashFolder == sourceFolder ||
+      trashFolder->imapMailbox[0] == '\0' ||
+      strcmp(sourceFolder->imapAccountKey, trashFolder->imapAccountKey) != 0 ||
+      strcmp(sourceFolder->imapMailbox, trashFolder->imapMailbox) == 0 ||
+      strlcpy(accountKey, sourceFolder->imapAccountKey, sizeof(accountKey)) >= sizeof(accountKey)))
+    valid = FALSE;
 
   if(valid == TRUE)
   {
@@ -788,6 +811,9 @@ BOOL MA_QueueIMAPDelete(struct MailList *mlist)
     batch->serverID = serverID;
     batch->sourceFolderID = sourceFolder->ID;
     batch->trashFolderID = trashFolder->ID;
+    batch->manualMove = destination != NULL;
+    batch->sourceDelimiter = sourceFolder->imapDelimiter;
+    batch->destinationDelimiter = trashFolder->imapDelimiter;
     batch->count = mlist->count;
     if(strlcpy(batch->accountKey, accountKey, sizeof(batch->accountKey)) >= sizeof(batch->accountKey) ||
        strlcpy(batch->sourceMailbox, sourceFolder->imapMailbox, sizeof(batch->sourceMailbox)) >= sizeof(batch->sourceMailbox) ||
@@ -828,6 +854,19 @@ BOOL MA_QueueIMAPDelete(struct MailList *mlist)
   return FALSE;
 }
 
+BOOL MA_QueueIMAPDelete(struct MailList *mlist)
+{
+  return MA_QueueIMAPBatch(mlist, NULL);
+}
+
+BOOL MA_IsSameIMAPAccount(const struct Folder *from, const struct Folder *to)
+{
+  return from != NULL && to != NULL &&
+         from->imapMailbox[0] != '\0' && to->imapMailbox[0] != '\0' &&
+         from->imapAccountKey[0] != '\0' &&
+         strcmp(from->imapAccountKey, to->imapAccountKey) == 0;
+}
+
 BOOL MA_QueueIMAPDeleteSingle(struct Mail *mail)
 {
   struct MailList *mlist = CreateMailList();
@@ -859,6 +898,13 @@ void MA_DeleteSingle(struct Mail *mail, const ULONG delFlags)
   if(mail != NULL && mail->Folder != NULL)
   {
     struct Folder *folder = mail->Folder;
+
+    if(IsIMAPMailMoveInProgress(mail))
+    {
+      ER_NewError(tr(MSG_CO_IMAP_MOVE_STATUS_BUSY), folder->Name);
+      LEAVE();
+      return;
+    }
 
     if(C->RemoveAtOnce == TRUE ||
        isTrashFolder(folder) ||
@@ -935,6 +981,12 @@ static void MA_MoveCopySingle(struct Mail *mail, struct Folder *to, const char *
   ENTER();
 
   from = mail->Folder;
+  if(IsIMAPMailMoveInProgress(mail))
+  {
+    ER_NewError(tr(MSG_CO_IMAP_MOVE_STATUS_BUSY), from->Name);
+    LEAVE();
+    return;
+  }
   strlcpy(mfile, mail->MailFile, sizeof(mfile));
 
   if((result = TransferMailFile(isFlagSet(flags, MVCPF_COPY), mail, to)) >= 0)
@@ -1036,6 +1088,32 @@ void MA_MoveCopy(struct Mail *mail, struct Folder *tobox, const char *originator
 
   if(isFlagClear(flags, MVCPF_COPY) && frombox == tobox)
   {
+    LEAVE();
+    return;
+  }
+
+  if(isFlagSet(flags, MVCPF_MANUAL) && isFlagClear(flags, MVCPF_COPY) &&
+     MA_IsSameIMAPAccount(frombox, tobox))
+  {
+    if(mail != NULL)
+    {
+      mlist = CreateMailList();
+      if(mlist != NULL && AddNewMailNode(mlist, mail) == NULL)
+      {
+        DeleteMailList(mlist);
+        mlist = NULL;
+      }
+    }
+    else
+      mlist = MA_CreateMarkedList(G->MA->GUI.PG_MAILLIST, FALSE);
+
+    if(mlist != NULL)
+    {
+      MA_QueueIMAPBatch(mlist, tobox);
+      DeleteMailList(mlist);
+    }
+    else
+      ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), frombox->Name);
     LEAVE();
     return;
   }
@@ -3170,7 +3248,7 @@ HOOKPROTONHNONP(MA_MoveMessageFunc, void)
   ENTER();
 
   if((dst = FolderRequest(tr(MSG_MA_MoveMsg), tr(MSG_MA_MoveMsgReq), tr(MSG_MA_MoveGad), tr(MSG_Cancel), NULL, G->MA->GUI.WI)) != NULL)
-    MA_MoveCopy(NULL, dst, "manual move", MVCPF_CLOSE_WINDOWS);
+    MA_MoveCopy(NULL, dst, "manual move", MVCPF_CLOSE_WINDOWS | MVCPF_MANUAL);
 
   LEAVE();
 }

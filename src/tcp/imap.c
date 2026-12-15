@@ -122,6 +122,7 @@ enum IMAPSyncOperation
   IMAP_SYNC_REMOVE_LOCAL,
   IMAP_SYNC_SAVE_UID_MAP,
   IMAP_SYNC_DELETE_COMPLETE,
+  IMAP_SYNC_MOVE_END,
   IMAP_SYNC_END
 };
 
@@ -146,6 +147,7 @@ struct IMAPSyncRequest
   struct IMAPSyncLock *lock;
   struct IMAPSyncLock *trashLock;
   struct IMAPDeleteBatch *deleteBatch;
+  struct IMAPDeleteBatch *activeMove;
   struct IMAPSyncState state;
   unsigned long uid;
   unsigned int baselineFlags;
@@ -162,6 +164,24 @@ struct IMAPSyncRequest
 
 static struct IMAPSyncLock *imapSyncLocks;
 static unsigned long imapSyncGeneration;
+static struct IMAPDeleteBatch *imapActiveMoves;
+
+BOOL IsIMAPMailMoveInProgress(const struct Mail *mail)
+{
+  struct IMAPDeleteBatch *batch;
+  size_t i;
+
+  if(mail == NULL || mail->Folder == NULL)
+    return FALSE;
+  for(batch = imapActiveMoves; batch != NULL; batch = batch->nextActive)
+    if(mail->Folder->ID == batch->sourceFolderID &&
+       strcmp(mail->Folder->imapAccountKey, batch->accountKey) == 0 &&
+       strcmp(mail->Folder->imapMailbox, batch->sourceMailbox) == 0)
+      for(i = 0; i < batch->count; i++)
+        if(strncmp(mail->MailFile, batch->items[i].mailFile, 17) == 0)
+          return TRUE;
+  return FALSE;
+}
 
 BOOL IsIMAPFolderSyncing(const struct Folder *folder)
 {
@@ -928,7 +948,7 @@ static void SetYAMStatusFromIMAPFlags(struct Mail *mail, const unsigned int flag
   else clearflags |= SFLAG_REPLIED;
   if(flags & 4) addflags |= SFLAG_MARKED;
   else clearflags |= SFLAG_MARKED;
-  MA_ChangeMailStatus(mail, addflags, clearflags);
+  MA_ChangeMailStatusFromIMAP(mail, addflags, clearflags);
 }
 
 static void FreeIMAPUIDMappings(struct IMAPSyncState *state)
@@ -1153,6 +1173,24 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
   char key[SIZE_PATHFILE];
   char name[SIZE_NAME];
 
+  if(request->operation == IMAP_SYNC_MOVE_END)
+  {
+    struct IMAPDeleteBatch **link = &imapActiveMoves;
+    while(*link != NULL)
+    {
+      if(*link == request->activeMove)
+      {
+        struct IMAPDeleteBatch *finished = *link;
+        *link = finished->nextActive;
+        request->activeMove = NULL;
+        free(finished);
+        return TRUE;
+      }
+      link = &(*link)->nextActive;
+    }
+    return FALSE;
+  }
+
   if(request->operation == IMAP_SYNC_END)
   {
     BOOL released = request->lock == NULL && request->trashLock == NULL ? FALSE : TRUE;
@@ -1229,7 +1267,8 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
       if(request->deleteBatch == NULL || request->deleteBatch->count == 0 ||
          request->state.uidMapAvailable == FALSE || request->state.uidMapRebuilding == TRUE ||
          request->state.uidValidity == 0 || trashFolder == NULL || trashFolder == folder ||
-         trashFolder->imapEditing || trashFolder->imapIconType != FT_TRASH ||
+         trashFolder->imapEditing ||
+         (request->deleteBatch->manualMove == FALSE && trashFolder->imapIconType != FT_TRASH) ||
          strcmp(trashFolder->imapAccountKey, key) != 0 ||
          strcmp(trashFolder->imapMailbox, folder->imapMailbox) == 0 ||
          strcmp(trashFolder->imapMailbox, request->deleteBatch->trashMailbox) != 0)
@@ -1267,6 +1306,7 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
         struct IMAPUIDMapping *mapping;
         unsigned int matchingMappings = 0;
         unsigned int matchingMails = 0;
+        BOOL movingMail = FALSE;
         char filenameKey[18];
         size_t j;
 
@@ -1284,9 +1324,23 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
 
         LockMailListShared(folder->messages);
         ForEachMailNode(folder->messages, mailNode)
-          if(strcmp(mailNode->mail->MailFile, request->deleteBatch->items[i].mailFile) == 0)
+          if((request->deleteBatch->manualMove == TRUE &&
+              strncmp(mailNode->mail->MailFile, filenameKey, 17) == 0) ||
+             (request->deleteBatch->manualMove == FALSE &&
+              strcmp(mailNode->mail->MailFile, request->deleteBatch->items[i].mailFile) == 0))
+          {
             matchingMails++;
+            if(IsIMAPMailMoveInProgress(mailNode->mail))
+              movingMail = TRUE;
+          }
         UnlockMailList(folder->messages);
+
+        if(movingMail)
+        {
+          free(sourceLock);
+          FreeIMAPUIDMappings(&request->state);
+          return IMAP_SYNC_BUSY;
+        }
 
         if(matchingMappings != 1 || matchingMails != 1)
         {
@@ -1303,6 +1357,21 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
         return FALSE;
       }
 
+      if(request->deleteBatch->manualMove == TRUE)
+      {
+        size_t size = sizeof(*request->deleteBatch) +
+                      (request->deleteBatch->count - 1) * sizeof(request->deleteBatch->items[0]);
+        request->activeMove = malloc(size);
+        if(request->activeMove == NULL)
+        {
+          free(trashLock);
+          free(sourceLock);
+          FreeIMAPUIDMappings(&request->state);
+          return FALSE;
+        }
+        memcpy(request->activeMove, request->deleteBatch, size);
+      }
+
       request->folderID = folder->ID;
       request->trashFolderID = trashFolder->ID;
       request->folderGeneration = folder->imapSyncGeneration;
@@ -1317,6 +1386,11 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
       trashLock->generation = trashFolder->imapSyncGeneration;
       trashLock->next = imapSyncLocks;
       imapSyncLocks = trashLock;
+      if(request->deleteBatch->manualMove == TRUE)
+      {
+        request->activeMove->nextActive = imapActiveMoves;
+        imapActiveMoves = request->activeMove;
+      }
       return TRUE;
     }
 
@@ -1576,6 +1650,11 @@ static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *request, enum IMAPSyncOp
   return PushMethodOnStackWait(G->App, 2, MUIM_YAMApplication_ProcessIMAPSyncRequest, request);
 }
 
+static BOOL
+ReconcileIMAPStatus(struct Connection *conn, int *commandNumber,
+                    struct IMAPSyncRequest *request, struct IMAPUIDMapping *mapping,
+                    const unsigned int serverFlags);
+
 struct IMAPCapabilityData
 {
   BOOL moveSupported;
@@ -1617,6 +1696,7 @@ int MoveIMAPMessagesToTrash(struct MailServerNode *msn, struct IMAPDeleteBatch *
   BOOL began = FALSE;
   BOOL success = FALSE;
   BOOL allSucceeded = TRUE;
+  BOOL moveAttempted = FALSE;
   int result = FALSE;
   int commandNumber = 1;
   char command[SIZE_PATHFILE + 64];
@@ -1672,12 +1752,36 @@ int MoveIMAPMessagesToTrash(struct MailServerNode *msn, struct IMAPDeleteBatch *
     struct IMAPStatusFetchBatch fetchBatch;
     const struct IMAPStatusFetchResult *status;
 
-    if(mapping == NULL ||
-       FetchIMAPStatusBatch(conn, &commandNumber, &mapping, 1, &fetchBatch) == FALSE ||
-       (status = FindIMAPStatusFetchResult(&fetchBatch, batch->items[i].uid)) == NULL)
+    if(mapping == NULL)
     {
       allSucceeded = FALSE;
       continue;
+    }
+
+    if(FetchIMAPStatusBatch(conn, &commandNumber, &mapping, 1, &fetchBatch) == FALSE)
+    {
+      allSucceeded = FALSE;
+      if(batch->manualMove == TRUE)
+        break;
+      continue;
+    }
+
+    if((status = FindIMAPStatusFetchResult(&fetchBatch, batch->items[i].uid)) == NULL)
+    {
+      allSucceeded = FALSE;
+      continue;
+    }
+
+    if(batch->manualMove == TRUE)
+    {
+      request.uid = batch->items[i].uid;
+      if(ReconcileIMAPStatus(conn, &commandNumber, &request, mapping, status->statusFlags) == FALSE ||
+         request.foundMail == FALSE ||
+         SendIMAPSyncRequest(&request, IMAP_SYNC_SAVE_UID_MAP) != TRUE)
+      {
+        allSucceeded = FALSE;
+        break;
+      }
     }
 
     length = snprintf(command, sizeof(command), "UID MOVE %lu ", batch->items[i].uid);
@@ -1688,16 +1792,27 @@ int MoveIMAPMessagesToTrash(struct MailServerNode *msn, struct IMAPDeleteBatch *
     }
     cursor = command + length;
     remaining = sizeof(command) - (size_t)length;
-    if(AppendQuotedString(&cursor, &remaining, batch->trashMailbox, FALSE) == FALSE ||
-       SendIMAPCommand(conn, &commandNumber, command, FALSE, NULL, NULL) == FALSE)
+    if(AppendQuotedString(&cursor, &remaining, batch->trashMailbox, FALSE) == FALSE)
     {
       allSucceeded = FALSE;
       continue;
     }
 
-    request.deleteItemIndex = i;
-    if(SendIMAPSyncRequest(&request, IMAP_SYNC_DELETE_COMPLETE) != TRUE)
+    moveAttempted = TRUE;
+    if(SendIMAPCommand(conn, &commandNumber, command, FALSE, NULL, NULL) == FALSE)
+    {
       allSucceeded = FALSE;
+      if(batch->manualMove == TRUE)
+        break;
+      continue;
+    }
+
+    if(batch->manualMove == FALSE)
+    {
+      request.deleteItemIndex = i;
+      if(SendIMAPSyncRequest(&request, IMAP_SYNC_DELETE_COMPLETE) != TRUE)
+        allSucceeded = FALSE;
+    }
   }
 
   success = allSucceeded;
@@ -1711,6 +1826,18 @@ out:
     SendIMAPCommand(conn, &commandNumber, "LOGOUT", FALSE, NULL, NULL);
     DeleteConnection(conn);
   }
+  if(batch->manualMove == TRUE && moveAttempted == TRUE)
+  {
+    int sourceResult = SyncIMAPFolder(msn, batch->sourceMailbox, batch->sourceDelimiter,
+                                      batch->sourceFolderID);
+    int destinationResult = SyncIMAPFolder(msn, batch->trashMailbox, batch->destinationDelimiter,
+                                           batch->trashFolderID);
+    if(sourceResult != TRUE || destinationResult != TRUE)
+      result = FALSE;
+  }
+  if(began == TRUE && batch->manualMove == TRUE &&
+     SendIMAPSyncRequest(&request, IMAP_SYNC_MOVE_END) != TRUE)
+    result = FALSE;
   return result;
 }
 

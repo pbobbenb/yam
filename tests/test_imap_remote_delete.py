@@ -32,6 +32,8 @@ typedef long IPTR;
 #define IMAP_SYNC_DELETE_COMPLETE 3
 #define IMAP_SYNC_END 4
 #define IMAP_SYNC_BUSY 5
+#define IMAP_SYNC_SAVE_UID_MAP 6
+#define IMAP_SYNC_MOVE_END 7
 #define SIZE_PATHFILE 512
 #define strnicmp strncasecmp
 struct MailServerNode { int unused; };
@@ -41,6 +43,8 @@ struct IMAPSyncState { unsigned long uidValidity; struct IMAPUIDMapping mapping;
 struct IMAPDeleteItem { unsigned long uid; char mailFile[30]; };
 struct IMAPDeleteBatch {
   int serverID, sourceFolderID, trashFolderID;
+  BOOL manualMove;
+  char sourceDelimiter, destinationDelimiter;
   size_t count;
   char accountKey[40], sourceMailbox[SIZE_PATHFILE], trashMailbox[SIZE_PATHFILE];
   struct IMAPDeleteItem items[1];
@@ -50,20 +54,25 @@ struct IMAPSyncRequest {
   const char *mailbox;
   int folderID, trashFolderID, operation;
   size_t deleteItemIndex;
+  unsigned long uid;
+  BOOL foundMail;
   struct IMAPDeleteBatch *deleteBatch;
   struct IMAPSyncState state;
 };
 struct IMAPSelection { unsigned long uidValidity, uidNext; };
 struct IMAPStatusFetchBatch { int unused; };
-struct IMAPStatusFetchResult { unsigned long uid; };
+struct IMAPStatusFetchResult { unsigned long uid; unsigned int statusFlags; };
 typedef BOOL (*IMAPResponseHandler)(const char *, void *);
 static struct Connection connection;
-static int commandNumber, moves, completions, ends;
+static int commandNumber, moves, completions, ends, reconciliations, syncs, saves;
+static int activeMove, moveEnds;
 static int moveSucceeds = 1, fetchSucceeds = 1, selectedUIDValidity = 7;
+static int reconcileSucceeds = 1, syncSucceeds = 1, saveSucceeds = 1, localFound = 1;
+static int fetchCommandSucceeds = 1;
 static int beginResult = 1;
 static const char *capabilityLine = "* CAPABILITY IMAP4rev1 MOVE";
 static char lastMove[256];
-static struct IMAPStatusFetchResult fetchResult = { 42 };
+static struct IMAPStatusFetchResult fetchResult = { 42, 0 };
 static struct IMAPUIDMapping *FindIMAPUIDMapping(const struct IMAPSyncState *state,
                                                  unsigned long uid) {
   return state->mapping.uid == uid ? (struct IMAPUIDMapping *)&state->mapping : NULL;
@@ -77,7 +86,23 @@ static BOOL FetchIMAPStatusBatch(struct Connection *conn, int *number,
                                  struct IMAPUIDMapping **requested, size_t count,
                                  struct IMAPStatusFetchBatch *batch) {
   (void)conn; (void)number; (void)requested; (void)count; (void)batch;
-  return TRUE;
+  return fetchCommandSucceeds;
+}
+static BOOL ReconcileIMAPStatus(struct Connection *conn, int *number,
+                                struct IMAPSyncRequest *request,
+                                struct IMAPUIDMapping *mapping, unsigned int serverFlags) {
+  (void)conn; (void)number; (void)mapping; (void)serverFlags;
+  reconciliations++;
+  request->foundMail = localFound;
+  return reconcileSucceeds;
+}
+static int SyncIMAPFolder(struct MailServerNode *server, const char *mailbox,
+                          char delimiter, int folderID) {
+  (void)server; (void)delimiter; (void)folderID;
+  assert(activeMove);
+  assert(!strcmp(mailbox, syncs % 2 == 0 ? "INBOX" : "Trash"));
+  syncs++;
+  return syncSucceeds;
 }
 static struct Connection *ConnectToIMAPServer(struct MailServerNode *server, int *number) {
   (void)server; commandNumber = *number; return &connection;
@@ -121,12 +146,20 @@ static int SendIMAPSyncRequest(struct IMAPSyncRequest *request, int operation) {
   request->operation = operation;
   if(operation == IMAP_SYNC_DELETE_BEGIN) {
     if(beginResult != TRUE) return beginResult;
+    activeMove = request->deleteBatch->manualMove;
     request->state.uidValidity = 7;
     request->state.mapping.uid = 42;
   } else if(operation == IMAP_SYNC_DELETE_COMPLETE) {
     completions++;
   } else if(operation == IMAP_SYNC_END) {
     ends++;
+  } else if(operation == IMAP_SYNC_SAVE_UID_MAP) {
+    saves++;
+    return saveSucceeds;
+  } else if(operation == IMAP_SYNC_MOVE_END) {
+    assert(activeMove);
+    activeMove = 0;
+    moveEnds++;
   }
   return TRUE;
 }
@@ -136,6 +169,7 @@ static void DeleteConnection(struct Connection *conn) { (void)conn; }
 int main(void) {
   struct MailServerNode server = {0};
   struct IMAPDeleteBatch batch = {0};
+  struct IMAPDeleteBatch *multi;
   batch.count = 1;
   strcpy(batch.sourceMailbox, "INBOX");
   strcpy(batch.trashMailbox, "Trash");
@@ -164,6 +198,46 @@ int main(void) {
   assert(MoveIMAPMessagesToTrash(&server, &batch));
   assert(moves == 2 && completions == 1 && ends == 5);
   assert(!strcmp(lastMove, "A003 UID MOVE 42 \"Trash\""));
+
+  batch.manualMove = TRUE;
+  assert(MoveIMAPMessagesToTrash(&server, &batch));
+  assert(moves == 3 && completions == 1 && reconciliations == 1 && saves == 1 && syncs == 2);
+  assert(moveEnds == 1 && !activeMove);
+
+  moveSucceeds = 0;
+  assert(!MoveIMAPMessagesToTrash(&server, &batch));
+  assert(moves == 4 && completions == 1 && syncs == 4);
+
+  moveSucceeds = 1; reconcileSucceeds = 0;
+  assert(!MoveIMAPMessagesToTrash(&server, &batch));
+  assert(moves == 4 && syncs == 4);
+
+  reconcileSucceeds = 1; saveSucceeds = 0;
+  assert(!MoveIMAPMessagesToTrash(&server, &batch));
+  assert(moves == 4 && syncs == 4);
+
+  saveSucceeds = 1; syncSucceeds = 0;
+  assert(!MoveIMAPMessagesToTrash(&server, &batch));
+  assert(moves == 5 && syncs == 6);
+  assert(!activeMove);
+
+  syncSucceeds = 1; localFound = 0;
+  assert(!MoveIMAPMessagesToTrash(&server, &batch));
+  assert(moves == 5 && syncs == 6);
+
+  localFound = 1; fetchCommandSucceeds = 0;
+  assert(!MoveIMAPMessagesToTrash(&server, &batch));
+  assert(moves == 5 && syncs == 6);
+
+  fetchCommandSucceeds = 1; moveSucceeds = 0;
+  multi = calloc(1, sizeof(*multi) + sizeof(multi->items[0]));
+  assert(multi != NULL);
+  *multi = batch;
+  multi->count = 2;
+  multi->items[1].uid = 42;
+  assert(!MoveIMAPMessagesToTrash(&server, multi));
+  assert(moves == 6 && syncs == 8 && !activeMove);
+  free(multi);
   return 0;
 }
 '''
@@ -172,7 +246,8 @@ int main(void) {
             executable = pathlib.Path(tmp) / "test"
             path.write_text(harness + implementation + main)
             subprocess.run(
-                ["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", str(path), "-o", str(executable)],
+                ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                 "-Wdeclaration-after-statement", str(path), "-o", str(executable)],
                 check=True,
             )
             subprocess.run([str(executable)], check=True)

@@ -192,6 +192,7 @@ enum ForwardMode
 #define MVCPF_CLOSE_WINDOWS     (1<<1) // close possibly open read windows
 #define MVCPF_CHECK_CONNECTIONS (1<<2) // make sure there is an active connection
 #define MVCPF_QUIET             (1<<3) // don't update the folder/icon stats
+#define MVCPF_MANUAL            (1<<4) // user-requested move
 
 // flags for MA_DeleteSingle
 #define DELF_AT_ONCE            (1<<0) // delete immediately, don't move to Trash folder
@@ -390,11 +391,13 @@ BOOL MA_ImportMessages(const char *fname, const ULONG flags);
 struct MA_ClassData *MA_New(void);
 void  MA_ArchiveMail(struct Mail *mail);
 void  MA_MoveCopy(struct Mail *mail, struct Folder *tobox, const char *originator, const ULONG flags);
+BOOL  MA_IsSameIMAPAccount(const struct Folder *from, const struct Folder *to);
 void  MA_ExchangeMail(const ULONG receiveFlags);
 BOOL  MA_PopNow(struct MailServerNode *msn, const ULONG flags, struct DownloadResult *dlResult);
 void  MA_RemoveAttach(struct Mail *mail, struct Part **whichParts, BOOL warning);
 BOOL  MA_Send(enum SendMailMode mode, ULONG flags);
 void  MA_ChangeMailStatus(struct Mail *mail, int addflags, int clearflags);
+void  MA_ChangeMailStatusFromIMAP(struct Mail *mail, int addflags, int clearflags);
 BOOL  MA_UpdateMailFile(struct Mail *mail);
 void  MA_SetSortFlag(void);
 void  MA_SetStatusTo(int addflags, int clearflags, BOOL all);

@@ -19,6 +19,7 @@
 
 struct MailServerNode;
 struct Folder;
+struct Mail;
 struct IMAPSyncRequest;
 
 struct IMAPDeleteItem
@@ -29,9 +30,13 @@ struct IMAPDeleteItem
 
 struct IMAPDeleteBatch
 {
+  struct IMAPDeleteBatch *nextActive;
   int serverID;
   int sourceFolderID;
   int trashFolderID;
+  BOOL manualMove;
+  char sourceDelimiter;
+  char destinationDelimiter;
   size_t count;
   char accountKey[40];
   char sourceMailbox[SIZE_PATHFILE];
@@ -70,5 +75,6 @@ int SyncIMAPFolder(struct MailServerNode *msn, const char *mailbox, char delimit
 int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request);
 int MoveIMAPMessagesToTrash(struct MailServerNode *msn, struct IMAPDeleteBatch *batch);
 BOOL IsIMAPFolderSyncing(const struct Folder *folder);
+BOOL IsIMAPMailMoveInProgress(const struct Mail *mail);
 
 #endif /* IMAP_H */

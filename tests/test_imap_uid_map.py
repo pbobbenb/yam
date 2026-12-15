@@ -59,7 +59,7 @@ static BOOL FileExists(const char *path) {
 }
 static int Rename(const char *old, const char *new) { return rename(old, new) == 0; }
 static int DeleteFile(const char *path) { return remove(path) == 0; }
-static void MA_ChangeMailStatus(struct Mail *mail, int add, int clear) {
+static void MA_ChangeMailStatusFromIMAP(struct Mail *mail, int add, int clear) {
   mail->sflags = (mail->sflags | (unsigned int)add) & ~(unsigned int)clear;
 }
 '''

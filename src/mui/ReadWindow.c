@@ -850,8 +850,17 @@ DECLARE(MoveMailRequest)
     if(dstfolder != NULL && dstfolder != srcfolder)
     {
       BOOL closeAfter = FALSE;
-      int pos = SelectMessage(mail); // select the message in the folder and return position
+      int pos;
       int entries;
+
+      if(MA_IsSameIMAPAccount(srcfolder, dstfolder))
+      {
+        MA_MoveCopy(mail, dstfolder, "manual move", MVCPF_MANUAL);
+        RETURN(0);
+        return 0;
+      }
+
+      pos = SelectMessage(mail); // select the message in the folder and return position
 
       // determine the index of the mail to be selected afterwards
       if(xget(G->MA->GUI.PG_MAILLIST, MUIA_MainMailList_SortOrderReversed) == TRUE)
