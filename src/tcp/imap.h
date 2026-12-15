@@ -16,6 +16,8 @@
 ***************************************************************************/
 
 struct MailServerNode;
+struct Folder;
+struct IMAPSyncRequest;
 
 enum IMAPMailboxKind
 {
@@ -31,6 +33,7 @@ enum IMAPMailboxKind
 #define IMAP_STATE_FILE ".imap-sync"
 #define IMAP_STATE_BACKUP ".imap-sync.bak"
 #define IMAP_STATE_TEMP ".imap-sync.tmp"
+#define IMAP_SYNC_BUSY 2
 
 void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
                           char *path, size_t pathSize, char *name, size_t nameSize);
@@ -40,5 +43,8 @@ void BuildIMAPMailboxPath(const char *accountDir, const char *mailbox, char deli
 BOOL TestIMAPConnection(struct MailServerNode *msn);
 BOOL DiscoverIMAPMailboxes(struct MailServerNode *msn);
 BOOL SyncIMAPMailboxes(struct MailServerNode *msn);
+int SyncIMAPFolder(struct MailServerNode *msn, const char *mailbox, char delimiter, int folderID);
+int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request);
+BOOL IsIMAPFolderSyncing(const struct Folder *folder);
 
 #endif /* IMAP_H */

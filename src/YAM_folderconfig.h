@@ -152,6 +152,8 @@ struct Folder
   char              imapAccountDir[SIZE_FILE]; // on-disk account directory for IMAP groups and mailboxes
   char              imapMailbox[SIZE_PATHFILE]; // remote mailbox name
   unsigned char     imapDelimiter;        // remote hierarchy delimiter, zero for NIL
+  unsigned long     imapSyncGeneration;   // runtime identity of this folder instance
+  BOOL              imapEditing;          // folder settings are being changed
   char              Password[SIZE_USERID];
   char              MLPattern[SIZE_PATTERN];
   char              MLAddress[SIZE_ADDRESS];

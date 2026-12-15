@@ -49,9 +49,12 @@
 #include "Config.h"
 #include "FolderList.h"
 #include "Locale.h"
+#include "MailServers.h"
 #include "MUIObjects.h"
 #include "Requesters.h"
 #include "Themes.h"
+#include "Threads.h"
+#include "tcp/imap.h"
 
 #include "Debug.h"
 
@@ -89,6 +92,62 @@ enum
 };
 
 /* Private Functions */
+
+static void SyncSelectedIMAPFolder(const struct Folder *folder)
+{
+  struct MailServerNode *msn;
+
+  if(isGroupFolder(folder))
+    return;
+
+  IterateList(&C->imapServerList, struct MailServerNode *, msn)
+  {
+    char key[SIZE_PATHFILE], name[SIZE_NAME];
+    BOOL matches = FALSE;
+
+    if(isServerActive(msn) == FALSE)
+      continue;
+    BuildIMAPFolderNames(msn, "", key, sizeof(key), name, sizeof(name));
+    if(folder->imapMailbox[0] != '\0')
+      matches = strcmp(key, folder->imapAccountKey) == 0;
+    else if(folder->imapAccountDir[0] != '\0')
+    {
+      struct FolderNode *node;
+      LockFolderListShared(G->folders);
+      ForEachFolderNode(G->folders, node)
+      {
+        if(isGroupFolder(node->folder) && strcmp(node->folder->imapAccountKey, key) == 0 &&
+           strcmp(node->folder->imapAccountDir, folder->imapAccountDir) == 0)
+        {
+          matches = TRUE;
+          break;
+        }
+      }
+      UnlockFolderList(G->folders);
+    }
+
+    if(matches)
+    {
+      APTR action;
+      if(folder->imapMailbox[0] == '\0')
+        action = DoAction(NULL, TA_DiscoverIMAPMailboxes,
+                          TT_DiscoverIMAPMailboxes_ServerID, msn->id, TAG_DONE);
+      else if(folder->ID != 0)
+        action = DoAction(NULL, TA_SyncIMAPFolder,
+                  TT_SyncIMAPFolder_ServerID, msn->id,
+                  TT_SyncIMAPFolder_FolderID, folder->ID,
+                  TT_SyncIMAPFolder_Delimiter, folder->imapDelimiter,
+                  TT_SyncIMAPFolder_Mailbox, folder->imapMailbox,
+                  TT_SyncIMAPFolder_AccountKey, folder->imapAccountKey,
+                  TAG_DONE);
+      else
+        action = NULL;
+      if(action == NULL)
+        ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), msn->hostname);
+      break;
+    }
+  }
+}
 
 // Keep ownership of existing mailboxes if their account group is removed first.
 static BOOL RememberIMAPAccountDir(const struct Folder *group)
@@ -830,9 +889,19 @@ DECLARE(ChangeFolder) // struct MUI_NListtree_TreeNode *treenode
 
     SetCurrentFolder(fnode->folder);
     MA_ChangeFolder(NULL, FALSE);
+    SyncSelectedIMAPFolder(fnode->folder);
   }
 
   RETURN(0);
+  return 0;
+}
+
+///
+/// DECLARE(RefreshIMAPFolder)
+DECLARE(RefreshIMAPFolder) // struct Folder *folder
+{
+  if(msg->folder != NULL && msg->folder == GetCurrentFolder())
+    SyncSelectedIMAPFolder(msg->folder);
   return 0;
 }
 
@@ -1090,6 +1159,11 @@ DECLARE(DeleteFolder)
   ENTER();
 
   folder = GetCurrentFolder();
+  if(folder->imapEditing)
+  {
+    ER_NewError(tr(MSG_CO_IMAP_SETTINGS_IN_USE));
+    return 0;
+  }
   fnode = (struct FolderNode *)folder->Treenode->tn_User;
 
   switch(folder->Type)

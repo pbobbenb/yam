@@ -10,6 +10,71 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPFolderCleanupTest(unittest.TestCase):
+    def test_move_preserves_imap_checkpoints(self):
+        source = (ROOT / "src/YAM_FO.c").read_text(encoding="latin-1")
+        start = source.index("static const char *const imapSyncFileNames[]")
+        end = source.index("/// FO_MoveFolderDir", start)
+        move = source[source.index("BOOL FO_MoveFolderDir("):]
+        self.assertLess(move.index("CanMoveIMAPSyncFiles(fo, oldfo)"), move.index("BusyBegin("))
+        harness = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+#define SIZE_PATHFILE 256
+#define IMAP_STATE_FILE ".imap-sync"
+#define IMAP_STATE_BACKUP ".imap-sync.bak"
+#define IMAP_STATE_TEMP ".imap-sync.tmp"
+#define DOSFALSE 0
+#define W(...) ((void)0)
+struct Folder { const char *Fullpath; };
+static int fail_rename;
+static void AddPath(char *out, const char *dir, const char *name, size_t size) {
+  snprintf(out, size, "%s/%s", dir, name);
+}
+static BOOL FileExists(const char *path) {
+  FILE *fh = fopen(path, "rb"); if (fh) { fclose(fh); return TRUE; } return FALSE;
+}
+static BOOL RenameFile(const char *old, const char *new) {
+  assert(!strncmp(old, "old/", 4) && !strncmp(new, "new/", 4));
+  assert(!strcmp(old + 4, new + 4)); return !fail_rename && rename(old, new) == 0;
+}
+static BOOL CopyFile(const char *a, FILE *b, const char *c, FILE *d) {
+  char buf[64]; size_t n; FILE *in;
+  assert(a == NULL && d == NULL); in = fopen(c, "rb"); if (!in) return FALSE;
+  while ((n = fread(buf, 1, sizeof(buf), in)) > 0) if (fwrite(buf, 1, n, b) != n) break;
+  n = !ferror(in) && !ferror(b); fclose(in); return (BOOL)n;
+}
+static int DeleteFile(const char *path) { return remove(path) == 0; }
+static void put(const char *name) { FILE *f = fopen(name, "wb"); assert(f); fputs("checkpoint", f); fclose(f); }
+'''
+        main = r'''
+int main(void) {
+  struct Folder old = { "old" }, new = { "new" };
+  assert(!mkdir("old", 0700) && !mkdir("new", 0700));
+  put("old/.imap-sync"); put("old/.imap-sync.bak");
+  assert(MoveIMAPSyncFiles(&new, &old));
+  assert(FileExists("new/.imap-sync") && FileExists("new/.imap-sync.bak"));
+  assert(!FileExists("old/.imap-sync"));
+  fail_rename = 1; put("old/.imap-sync.tmp");
+  assert(MoveIMAPSyncFiles(&new, &old));
+  assert(FileExists("new/.imap-sync.tmp") && !FileExists("old/.imap-sync.tmp"));
+  put("old/.imap-sync");
+  assert(!CanMoveIMAPSyncFiles(&new, &old));
+  assert(!MoveIMAPSyncFiles(&new, &old) && FileExists("old/.imap-sync"));
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            cfile, executable = pathlib.Path(tmp) / "check.c", pathlib.Path(tmp) / "check"
+            cfile.write_text(harness + source[start:end] + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(cfile), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], cwd=tmp, check=True)
+
     def test_folder_deletion_failure_is_reported(self):
         source = (ROOT / "src/mui/MainFolderListtree.c").read_text()
         start = source.index("        if(DeleteMailDir(folder->Fullpath, FALSE) == TRUE)")

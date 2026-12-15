@@ -254,8 +254,8 @@ extern struct Hook    ExamineDirMatchHook;
 #endif
 
 // all the utility prototypes
-void     AddMailToFolder(struct Mail *mail, struct Folder *folder);
-void     AddMailToFolderSimple(struct Mail *mail, struct Folder *folder);
+BOOL     AddMailToFolder(struct Mail *mail, struct Folder *folder);
+BOOL     AddMailToFolderSimple(struct Mail *mail, struct Folder *folder);
 struct Mail *ReplaceMailInFolder(const char *mailFile, struct Mail *mail, struct Folder *folder);
 void     AddZombieFile(const char *fileName);
 char *   AllocReqText(const char *s);

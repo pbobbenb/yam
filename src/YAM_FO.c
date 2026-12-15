@@ -67,6 +67,7 @@
 #include "Requesters.h"
 #include "Signature.h"
 #include "UserIdentity.h"
+#include "tcp/imap.h"
 
 #include "Debug.h"
 
@@ -1516,6 +1517,67 @@ void FO_UpdateTreeStatistics(const struct Folder *folder, const BOOL redraw)
 }
 
 ///
+static const char *const imapSyncFileNames[] = { IMAP_STATE_FILE, IMAP_STATE_BACKUP, IMAP_STATE_TEMP };
+
+static BOOL CanMoveIMAPSyncFiles(const struct Folder *fo, const struct Folder *oldfo)
+{
+  size_t i;
+
+  for(i = 0; i < sizeof(imapSyncFileNames) / sizeof(imapSyncFileNames[0]); i++)
+  {
+    char source[SIZE_PATHFILE], destination[SIZE_PATHFILE];
+    AddPath(source, oldfo->Fullpath, imapSyncFileNames[i], sizeof(source));
+    AddPath(destination, fo->Fullpath, imapSyncFileNames[i], sizeof(destination));
+    if(FileExists(source) == TRUE && FileExists(destination) == TRUE)
+    {
+      W(DBF_FOLDER, "IMAP checkpoint destination '%s' already exists", destination);
+      return FALSE;
+    }
+  }
+  return TRUE;
+}
+
+static BOOL MoveIMAPSyncFiles(const struct Folder *fo, const struct Folder *oldfo)
+{
+  size_t i;
+
+  if(CanMoveIMAPSyncFiles(fo, oldfo) == FALSE)
+    return FALSE;
+
+  for(i = 0; i < sizeof(imapSyncFileNames) / sizeof(imapSyncFileNames[0]); i++)
+  {
+    char source[SIZE_PATHFILE], destination[SIZE_PATHFILE];
+    AddPath(source, oldfo->Fullpath, imapSyncFileNames[i], sizeof(source));
+    AddPath(destination, fo->Fullpath, imapSyncFileNames[i], sizeof(destination));
+    if(FileExists(source) == FALSE)
+      continue;
+
+    if(RenameFile(source, destination) == FALSE)
+    {
+      FILE *fh = fopen(destination, "wb");
+      BOOL copied;
+
+      if(fh == NULL)
+        return FALSE;
+      copied = CopyFile(NULL, fh, source, NULL);
+      if(fclose(fh) != 0)
+        copied = FALSE;
+      if(copied == FALSE)
+      {
+        if(DeleteFile(destination) == DOSFALSE)
+          W(DBF_FOLDER, "failed to remove incomplete IMAP checkpoint '%s'", destination);
+        return FALSE;
+      }
+      if(DeleteFile(source) == DOSFALSE)
+      {
+        W(DBF_FOLDER, "failed to remove old IMAP checkpoint '%s'", source);
+        return FALSE;
+      }
+    }
+  }
+  return TRUE;
+}
+
 /// FO_MoveFolderDir
 //  Moves a folder to a new directory
 BOOL FO_MoveFolderDir(struct Folder *fo, struct Folder *oldfo)
@@ -1527,6 +1589,12 @@ BOOL FO_MoveFolderDir(struct Folder *fo, struct Folder *oldfo)
   ULONG i;
 
   ENTER();
+
+  if(CanMoveIMAPSyncFiles(fo, oldfo) == FALSE)
+  {
+    RETURN(FALSE);
+    return FALSE;
+  }
 
   busy = BusyBegin(BUSY_PROGRESS_ABORT);
   snprintf(totalStr, sizeof(totalStr), "%d", fo->Total);
@@ -1589,11 +1657,13 @@ BOOL FO_MoveFolderDir(struct Folder *fo, struct Folder *oldfo)
       }
       else
       {
-        // if we were able to successfully move all files
-        // we can also delete the source directory. However,
-        // we are NOT doing any error checking here as the
-        // source may be a VOLUME and as such not deletable.
-        DeleteMailDir(oldfo->Fullpath, FALSE);
+        if(MoveIMAPSyncFiles(fo, oldfo) == FALSE)
+          success = FALSE;
+        else
+        {
+          // The source may be a volume and not deletable.
+          DeleteMailDir(oldfo->Fullpath, FALSE);
+        }
       }
     }
   }

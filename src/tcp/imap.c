@@ -18,8 +18,10 @@
 
 #include <mui/NList_mcc.h>
 #include <proto/dos.h>
+#include <proto/muimaster.h>
 
 #include "YAM.h"
+#include "YAM_main.h"
 #include "YAM_mainFolder.h"
 #include "YAM_folderconfig.h"
 #include "YAM_stringsizes.h"
@@ -28,6 +30,7 @@
 #include "mui/YAMApplication.h"
 
 #include "FileInfo.h"
+#include "FolderList.h"
 #include "MailList.h"
 #include "MailServers.h"
 #include "MethodStack.h"
@@ -68,6 +71,49 @@ struct IMAPSearchResult
   unsigned long uids[IMAP_UID_BATCH_SIZE];
   size_t count;
 };
+
+enum IMAPSyncOperation
+{
+  IMAP_SYNC_BEGIN,
+  IMAP_SYNC_SAVE,
+  IMAP_SYNC_DELIVER,
+  IMAP_SYNC_END
+};
+
+struct IMAPSyncLock
+{
+  struct IMAPSyncLock *next;
+  int folderID;
+  unsigned long generation;
+};
+
+struct IMAPSyncRequest
+{
+  enum IMAPSyncOperation operation;
+  const struct MailServerNode *server;
+  const char *mailbox;
+  int kind;
+  char delimiter;
+  int folderID;
+  unsigned long folderGeneration;
+  struct IMAPSyncLock *lock;
+  struct IMAPSyncState state;
+  const char *tempPath;
+  unsigned int statusFlags;
+  BOOL markAsNew;
+};
+
+static struct IMAPSyncLock *imapSyncLocks;
+static unsigned long imapSyncGeneration;
+
+BOOL IsIMAPFolderSyncing(const struct Folder *folder)
+{
+  struct IMAPSyncLock *lock;
+  for(lock = imapSyncLocks; lock != NULL; lock = lock->next)
+    if(lock->folderID == folder->ID && lock->generation == folder->imapSyncGeneration)
+      return TRUE;
+  return FALSE;
+}
 
 typedef BOOL (*IMAPResponseHandler)(const char *line, void *data);
 
@@ -518,6 +564,7 @@ static BOOL CollectSearchResults(const char *line, void *data)
   {
     char *end;
     unsigned long uid;
+    size_t position;
 
     while(*cursor == ' ' || *cursor == '\t')
       cursor++;
@@ -528,7 +575,14 @@ static BOOL CollectSearchResults(const char *line, void *data)
     if(end == cursor || uid == 0 || search->count >= IMAP_UID_BATCH_SIZE)
       return FALSE;
 
-    search->uids[search->count++] = uid;
+    for(position = 0; position < search->count && search->uids[position] < uid; position++)
+      ;
+    if(position < search->count && search->uids[position] == uid)
+      return FALSE;
+    memmove(&search->uids[position + 1], &search->uids[position],
+            (search->count - position) * sizeof(search->uids[0]));
+    search->uids[position] = uid;
+    search->count++;
     cursor = end;
   }
 
@@ -671,7 +725,7 @@ static BOOL LoadIMAPSyncState(const struct MailServerNode *msn, const char *mail
                               const struct Folder *folder, struct IMAPSyncState *state)
 {
   char filename[SIZE_PATHFILE];
-  char line[SIZE_PATHFILE];
+  char line[SIZE_PATHFILE + 32];
   FILE *fh;
   BOOL success;
 
@@ -786,18 +840,165 @@ static BOOL SaveIMAPSyncState(const struct IMAPSyncState *state, const struct Fo
 static struct Folder *EnsureIMAPLocalFolder(const struct MailServerNode *msn, const char *mailbox,
                                             char delimiter, int kind)
 {
-  return (struct Folder *)PushMethodOnStackWait(G->App, 5,
+  IPTR result = PushMethodOnStackWait(G->App, 5,
       MUIM_YAMApplication_EnsureIMAPFolder, msn, mailbox, delimiter, kind);
+  return result == (IPTR)-1 ? NULL : (struct Folder *)result;
+}
+
+// All operations in this function are performed on the main thread.
+int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
+{
+  struct Folder *folder;
+  struct IMAPSyncLock *lock;
+  char key[SIZE_PATHFILE];
+  char name[SIZE_NAME];
+
+  if(request->operation == IMAP_SYNC_END)
+  {
+    struct IMAPSyncLock **link;
+    for(link = &imapSyncLocks; *link != NULL; link = &(*link)->next)
+    {
+      if(*link == request->lock)
+      {
+        lock = *link;
+        *link = lock->next;
+        free(lock);
+        request->lock = NULL;
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  if(request->operation == IMAP_SYNC_BEGIN && request->folderID == 0)
+    folder = (struct Folder *)DoMethod(G->App, MUIM_YAMApplication_EnsureIMAPFolder,
+                                      request->server, request->mailbox, request->delimiter, request->kind);
+  else
+    folder = FindFolderByID(G->folders, request->folderID);
+
+  if(folder == NULL || folder->ID == 0)
+    return FALSE;
+
+  BuildIMAPFolderNames(request->server, "", key, sizeof(key), name, sizeof(name));
+  if(strcmp(folder->imapAccountKey, key) != 0 ||
+     strcmp(folder->imapMailbox, request->mailbox) != 0)
+    return FALSE;
+
+  if(request->operation == IMAP_SYNC_BEGIN)
+  {
+    if(folder->imapEditing)
+      return IMAP_SYNC_BUSY;
+
+    if(folder->imapSyncGeneration == 0)
+    {
+      if(++imapSyncGeneration == 0)
+        ++imapSyncGeneration;
+      folder->imapSyncGeneration = imapSyncGeneration;
+    }
+
+    for(lock = imapSyncLocks; lock != NULL; lock = lock->next)
+      if(lock->folderID == folder->ID && lock->generation == folder->imapSyncGeneration)
+        return IMAP_SYNC_BUSY;
+
+    if(LoadIMAPSyncState(request->server, request->mailbox, folder, &request->state) == FALSE ||
+       (lock = malloc(sizeof(*lock))) == NULL)
+      return FALSE;
+
+    request->folderID = folder->ID;
+    request->folderGeneration = folder->imapSyncGeneration;
+    lock->folderID = folder->ID;
+    lock->generation = folder->imapSyncGeneration;
+    lock->next = imapSyncLocks;
+    imapSyncLocks = lock;
+    request->lock = lock;
+    return TRUE;
+  }
+
+  if(request->lock == NULL || folder->imapSyncGeneration != request->folderGeneration)
+    return FALSE;
+
+  if(request->operation == IMAP_SYNC_SAVE)
+    return SaveIMAPSyncState(&request->state, folder);
+
+  if(request->operation == IMAP_SYNC_DELIVER)
+  {
+    char mailPath[SIZE_PATHFILE] = "";
+    struct ExtendedMail *email = NULL;
+    FILE *destination;
+    BOOL fileCreated = FALSE;
+    BOOL copied;
+    BOOL result = FALSE;
+
+    if(MA_GetIndex(folder) == FALSE ||
+       MA_NewMailFile(folder, mailPath, sizeof(mailPath)) == FALSE ||
+       (destination = fopen(mailPath, "wb")) == NULL)
+      goto deliveryCleanup;
+
+    fileCreated = TRUE;
+    copied = CopyFile(NULL, destination, request->tempPath, NULL);
+    if(fclose(destination) != 0)
+      copied = FALSE;
+    if(copied == FALSE || (email = MA_ExamineMail(folder, FilePart(mailPath), FALSE)) == NULL)
+      goto deliveryCleanup;
+
+    if(email->messageID != NULL && email->messageID[0] != '\0' &&
+       FindMailByMsgID(folder, email->messageID) != NULL)
+    {
+      result = TRUE;
+      goto deliveryCleanup;
+    }
+
+    {
+      struct Mail *mail = CloneMail(&email->Mail);
+      if(mail == NULL)
+        goto deliveryCleanup;
+      mail->Folder = folder;
+      GetSysTimeUTC(&mail->transDate);
+      mail->sflags = request->statusFlags;
+      if(request->markAsNew == TRUE && (request->statusFlags & SFLAG_READ) == 0)
+        setFlag(mail->sflags, SFLAG_NEW);
+      if(MA_UpdateMailFile(mail) == FALSE)
+      {
+        FreeMail(mail);
+        goto deliveryCleanup;
+      }
+      AddPath(mailPath, folder->Fullpath, mail->MailFile, sizeof(mailPath));
+      if(AddMailToFolder(mail, folder) == FALSE)
+      {
+        FreeMail(mail);
+        goto deliveryCleanup;
+      }
+      if(folder == GetCurrentFolder())
+        DoMethod(G->MA->GUI.PG_MAILLIST, MUIM_NList_InsertSingle, mail, MUIV_NList_Insert_Sorted);
+      DisplayStatistics(folder, TRUE);
+      fileCreated = FALSE;
+      result = TRUE;
+    }
+
+deliveryCleanup:
+    if(email != NULL)
+      MA_FreeEMailStruct(email);
+    if(fileCreated && DeleteFile(mailPath) == DOSFALSE)
+      result = FALSE;
+    if(result == FALSE)
+      setFlag(folder->Flags, FOFL_MODIFY);
+    return result;
+  }
+
+  return FALSE;
+}
+
+static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *request, enum IMAPSyncOperation operation)
+{
+  request->operation = operation;
+  return PushMethodOnStackWait(G->App, 2, MUIM_YAMApplication_ProcessIMAPSyncRequest, request);
 }
 
 struct IMAPFetchData
 {
   struct Connection *connection;
-  struct Folder *folder;
-  char mailPath[SIZE_PATHFILE];
-  FILE *fh;
+  struct TempFile *temp;
   unsigned int statusFlags;
-  BOOL markAsNew;
   BOOL foundLiteral;
   BOOL writeSuccess;
 };
@@ -842,12 +1043,9 @@ static BOOL ReceiveIMAPLiteral(struct IMAPFetchData *fetch, const unsigned long 
   char buffer[4096];
   unsigned long remaining = literalSize;
 
-  if(MA_NewMailFile(fetch->folder, fetch->mailPath, sizeof(fetch->mailPath)) == TRUE)
-    fetch->fh = fopen(fetch->mailPath, "wb");
-  if(fetch->fh == NULL)
+  fetch->temp = OpenTempFile("wb");
+  if(fetch->temp == NULL)
     fetch->writeSuccess = FALSE;
-  else
-    setvbuf(fetch->fh, NULL, _IOFBF, SIZE_FILEBUF);
 
   while(remaining > 0)
   {
@@ -857,7 +1055,7 @@ static BOOL ReceiveIMAPLiteral(struct IMAPFetchData *fetch, const unsigned long 
     if(received <= 0)
       return FALSE;
 
-    if(fetch->fh != NULL && fwrite(buffer, 1, (size_t)received, fetch->fh) != (size_t)received)
+    if(fetch->temp != NULL && fwrite(buffer, 1, (size_t)received, fetch->temp->FP) != (size_t)received)
       fetch->writeSuccess = FALSE;
 
     remaining -= (unsigned long)received;
@@ -893,21 +1091,18 @@ static BOOL StoreIMAPFetchLiteral(const char *line, void *data)
 
 ///
 // download and add one message to its local mailbox folder
-static BOOL FetchIMAPMessage(struct Connection *conn, int *commandNumber, struct Folder *folder,
+static BOOL FetchIMAPMessage(struct Connection *conn, int *commandNumber, struct IMAPSyncRequest *request,
                              const unsigned long uid, const BOOL markAsNew)
 {
   char tag[16];
   char line[128];
   struct IMAPFetchData fetch;
-  struct ExtendedMail *email = NULL;
   BOOL responseSuccess;
   BOOL result = FALSE;
   int length;
 
   memset(&fetch, 0, sizeof(fetch));
   fetch.connection = conn;
-  fetch.folder = folder;
-  fetch.markAsNew = markAsNew;
   fetch.writeSuccess = TRUE;
 
   snprintf(tag, sizeof(tag), "A%03d", *commandNumber);
@@ -917,8 +1112,12 @@ static BOOL FetchIMAPMessage(struct Connection *conn, int *commandNumber, struct
     return FALSE;
 
   responseSuccess = ReadIMAPResponse(conn, tag, StoreIMAPFetchLiteral, &fetch);
-  if(fetch.fh != NULL && fclose(fetch.fh) != 0)
-    fetch.writeSuccess = FALSE;
+  if(fetch.temp != NULL)
+  {
+    if(fclose(fetch.temp->FP) != 0)
+      fetch.writeSuccess = FALSE;
+    fetch.temp->FP = NULL;
+  }
 
   if(responseSuccess == FALSE || fetch.writeSuccess == FALSE)
     goto cleanup;
@@ -930,97 +1129,80 @@ static BOOL FetchIMAPMessage(struct Connection *conn, int *commandNumber, struct
     goto cleanup;
   }
 
-  if((email = MA_ExamineMail(folder, FilePart(fetch.mailPath), FALSE)) == NULL)
-    goto cleanup;
-
-  if(email->messageID != NULL && email->messageID[0] != '\0' &&
-     FindMailByMsgID(folder, email->messageID) != NULL)
-  {
-    DeleteFile(fetch.mailPath);
-    result = TRUE;
-    goto cleanup;
-  }
-
-  {
-    struct Mail *mail;
-
-    if((mail = CloneMail(&email->Mail)) == NULL)
-      goto cleanup;
-
-    GetSysTimeUTC(&mail->transDate);
-    mail->sflags = fetch.statusFlags;
-    if(fetch.markAsNew == TRUE && (fetch.statusFlags & SFLAG_READ) == 0)
-      setFlag(mail->sflags, SFLAG_NEW);
-    AddMailToFolder(mail, folder);
-    MA_UpdateMailFile(mail);
-
-    if(folder == GetCurrentFolder())
-      PushMethodOnStack(G->MA->GUI.PG_MAILLIST, 3, MUIM_NList_InsertSingle, mail, MUIV_NList_Insert_Sorted);
-    PushMethodOnStack(G->App, 3, MUIM_YAMApplication_DisplayStatistics, folder, TRUE);
-    result = TRUE;
-  }
+  request->tempPath = fetch.temp->Filename;
+  request->statusFlags = fetch.statusFlags;
+  request->markAsNew = markAsNew;
+  result = SendIMAPSyncRequest(request, IMAP_SYNC_DELIVER) == TRUE;
 
 cleanup:
-  if(email != NULL)
-    MA_FreeEMailStruct(email);
-  if(result == FALSE)
-  {
-    if(fetch.mailPath[0] != '\0')
-      DeleteFile(fetch.mailPath);
-    setFlag(folder->Flags, FOFL_MODIFY);
-  }
+  if(fetch.temp != NULL)
+    CloseTempFile(fetch.temp);
+  request->tempPath = NULL;
 
   return result;
 }
 
 ///
 // select one remote mailbox and download messages with new UIDs
-static BOOL SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode *msn,
-                                   const char *mailbox, char delimiter, int kind, int *commandNumber)
+static int SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode *msn,
+                                   const char *mailbox, char delimiter, int kind, int folderID, int *commandNumber)
 {
   char command[SIZE_PATHFILE + 32];
   char *cursor;
   size_t remaining;
   struct IMAPSelection selection = { 0, 0 };
-  struct IMAPSyncState state;
-  struct Folder *folder;
+  struct IMAPSyncRequest request;
+  struct IMAPSyncState *state = &request.state;
   unsigned long lowUID;
   BOOL markAsNew;
+  BOOL result = FALSE;
+  IPTR beginResult;
   int length;
 
-  if(strlen(mailbox) >= sizeof(state.mailbox) ||
-     (folder = EnsureIMAPLocalFolder(msn, mailbox, delimiter, kind)) == NULL)
+  memset(&request, 0, sizeof(request));
+  request.server = msn;
+  request.mailbox = mailbox;
+  request.delimiter = delimiter;
+  request.kind = kind;
+  request.folderID = folderID;
+
+  if(strlen(mailbox) >= sizeof(state->mailbox))
+    return FALSE;
+  beginResult = SendIMAPSyncRequest(&request, IMAP_SYNC_BEGIN);
+  if(beginResult == IMAP_SYNC_BUSY)
+    return IMAP_SYNC_BUSY;
+  if(beginResult != TRUE)
     return FALSE;
 
   length = snprintf(command, sizeof(command), "SELECT ");
   if(length < 0 || (size_t)length >= sizeof(command))
-    return FALSE;
+    goto out;
   cursor = command + length;
   remaining = sizeof(command) - (size_t)length;
   if(AppendQuotedString(&cursor, &remaining, mailbox, FALSE) == FALSE)
-    return FALSE;
+    goto out;
 
   if(SendIMAPCommand(conn, commandNumber, command, FALSE, ReadSelectionInfo, &selection) == FALSE ||
      selection.uidValidity == 0 || selection.uidNext == 0)
-    return FALSE;
-
-  if(LoadIMAPSyncState(msn, mailbox, folder, &state) == FALSE)
-    return FALSE;
+    goto out;
 
   // Only flag arrivals as new after an initial sync with this UIDVALIDITY.
-  markAsNew = state.uidValidity == selection.uidValidity && state.uidValidity != 0;
-  if(state.uidValidity != selection.uidValidity)
+  markAsNew = state->uidValidity == selection.uidValidity && state->uidValidity != 0;
+  if(state->uidValidity != selection.uidValidity)
   {
-    state.uidValidity = selection.uidValidity;
-    state.lastUID = 0;
-    if(SaveIMAPSyncState(&state, folder) == FALSE)
-      return FALSE;
+    state->uidValidity = selection.uidValidity;
+    state->lastUID = 0;
+    if(SendIMAPSyncRequest(&request, IMAP_SYNC_SAVE) != TRUE)
+      goto out;
   }
 
-  if(state.lastUID >= selection.uidNext - 1)
-    return TRUE;
+  if(state->lastUID >= selection.uidNext - 1)
+  {
+    result = TRUE;
+    goto out;
+  }
 
-  lowUID = state.lastUID + 1;
+  lowUID = state->lastUID + 1;
   while(lowUID < selection.uidNext)
   {
     struct IMAPSearchResult search;
@@ -1032,27 +1214,49 @@ static BOOL SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNod
     length = snprintf(command, sizeof(command), "UID SEARCH UID %lu:%lu", lowUID, highUID);
     if(length < 0 || (size_t)length >= sizeof(command) ||
        SendIMAPCommand(conn, commandNumber, command, FALSE, CollectSearchResults, &search) == FALSE)
-      return FALSE;
+      goto out;
 
     for(i = 0; i < search.count; i++)
     {
       if(search.uids[i] < lowUID || search.uids[i] > highUID ||
-         FetchIMAPMessage(conn, commandNumber, folder, search.uids[i], markAsNew) == FALSE)
-        return FALSE;
+         FetchIMAPMessage(conn, commandNumber, &request, search.uids[i], markAsNew) == FALSE)
+        goto out;
 
-      state.lastUID = search.uids[i];
-      if(SaveIMAPSyncState(&state, folder) == FALSE)
-        return FALSE;
+      state->lastUID = search.uids[i];
+      if(SendIMAPSyncRequest(&request, IMAP_SYNC_SAVE) != TRUE)
+        goto out;
     }
 
-    state.lastUID = highUID;
-    if(SaveIMAPSyncState(&state, folder) == FALSE)
-      return FALSE;
+    state->lastUID = highUID;
+    if(SendIMAPSyncRequest(&request, IMAP_SYNC_SAVE) != TRUE)
+      goto out;
 
     lowUID = highUID + 1;
   }
 
-  return TRUE;
+  result = TRUE;
+out:
+  if(SendIMAPSyncRequest(&request, IMAP_SYNC_END) != TRUE)
+    result = FALSE;
+  return result;
+}
+
+int SyncIMAPFolder(struct MailServerNode *msn, const char *mailbox, char delimiter, int folderID)
+{
+  struct Connection *conn;
+  int success = FALSE;
+  int commandNumber = 1;
+
+  if(msn == NULL || mailbox == NULL || mailbox[0] == '\0' || folderID == 0)
+    return FALSE;
+
+  if((conn = ConnectToIMAPServer(msn, &commandNumber)) != NULL)
+  {
+    success = SynchronizeIMAPMailbox(conn, msn, mailbox, delimiter, IMAP_MAILBOX_OTHER, folderID, &commandNumber);
+    SendIMAPCommand(conn, &commandNumber, "LOGOUT", FALSE, NULL, NULL);
+    DeleteConnection(conn);
+  }
+  return success;
 }
 
 ///
@@ -1074,7 +1278,7 @@ static BOOL ProcessIMAPMailboxes(struct MailServerNode *msn, BOOL download)
     for(mailbox = mailboxes; mailbox != NULL; mailbox = mailbox->next)
     {
       if((download == TRUE &&
-          SynchronizeIMAPMailbox(conn, msn, mailbox->name, mailbox->delimiter, mailbox->sortOrder, &commandNumber) == FALSE) ||
+          SynchronizeIMAPMailbox(conn, msn, mailbox->name, mailbox->delimiter, mailbox->sortOrder, 0, &commandNumber) != TRUE) ||
          (download == FALSE &&
           EnsureIMAPLocalFolder(msn, mailbox->name, mailbox->delimiter, mailbox->sortOrder) == NULL))
       {

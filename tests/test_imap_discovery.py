@@ -24,6 +24,217 @@ def run_c(source):
 
 
 class IMAPDiscoveryTest(unittest.TestCase):
+    def test_uid_search_results_are_ordered_before_checkpointing(self):
+        source = (ROOT / "src/tcp/imap.c").read_text()
+        code = section(source, "static BOOL CollectSearchResults(",
+                       "///\n// generate a stable local folder path")
+        harness = r'''
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+#define IMAP_UID_BATCH_SIZE 4
+#define strnicmp strncasecmp
+struct IMAPSearchResult { unsigned long uids[IMAP_UID_BATCH_SIZE]; size_t count; };
+'''
+        main = r'''
+int main(void) {
+  struct IMAPSearchResult search = {{0}, 0};
+  assert(CollectSearchResults("* SEARCH 4 2 3 1\r\n", &search));
+  assert(search.count == 4 && search.uids[0] == 1 && search.uids[1] == 2 &&
+         search.uids[2] == 3 && search.uids[3] == 4);
+  assert(!CollectSearchResults("* SEARCH 5\r\n", &search));
+  search.count = 0;
+  assert(!CollectSearchResults("* SEARCH 3 1 3\r\n", &search));
+  return 0;
+}
+'''
+        run_c(harness + code + main)
+
+    def test_selected_folder_sync_checkpoints_and_releases_lock(self):
+        source = (ROOT / "src/tcp/imap.c").read_text()
+        code = section(source, "static int SynchronizeIMAPMailbox(",
+                       "///\n// discover or synchronize all selectable")
+        harness = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+typedef int BOOL;
+typedef long IPTR;
+#define TRUE 1
+#define FALSE 0
+#define SIZE_PATHFILE 256
+#define IMAP_UID_BATCH_SIZE 100
+#define IMAP_SYNC_BUSY 2
+#define IMAP_MAILBOX_OTHER 5
+enum IMAPSyncOperation { IMAP_SYNC_BEGIN, IMAP_SYNC_SAVE, IMAP_SYNC_DELIVER, IMAP_SYNC_END };
+struct MailServerNode { int unused; };
+struct Connection { int unused; };
+struct IMAPSelection { unsigned long uidValidity, uidNext; };
+struct IMAPSyncState { unsigned long uidValidity, lastUID; char mailbox[SIZE_PATHFILE]; };
+struct IMAPSearchResult { unsigned long uids[IMAP_UID_BATCH_SIZE]; size_t count; };
+struct IMAPSyncRequest {
+  enum IMAPSyncOperation operation; const struct MailServerNode *server; const char *mailbox;
+  int kind; char delimiter; int folderID; struct IMAPSyncState state;
+};
+static int begins, saves, ends, fetches, closes, fail_uid, fail_end, begin_status = TRUE;
+static unsigned long saved_uid, initial_validity;
+static BOOL marked_new;
+static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *r, enum IMAPSyncOperation op) {
+  if (op == IMAP_SYNC_BEGIN) {
+    begins++; assert(r->folderID == 42 && !strcmp(r->mailbox, "INBOX"));
+    r->state.uidValidity = initial_validity;
+    return begin_status;
+  }
+  if (op == IMAP_SYNC_SAVE) { saves++; saved_uid = r->state.lastUID; return TRUE; }
+  assert(op == IMAP_SYNC_END); ends++; return !fail_end;
+}
+static BOOL AppendQuotedString(char **p, size_t *remaining, const char *s, BOOL space) {
+  int n; (void)space; n = snprintf(*p, *remaining, "\"%s\"", s);
+  if (n < 0 || (size_t)n >= *remaining) return FALSE;
+  *p += n; *remaining -= (size_t)n; return TRUE;
+}
+static BOOL ReadSelectionInfo(const char *s, void *p) { (void)s; (void)p; return TRUE; }
+static BOOL CollectSearchResults(const char *s, void *p) { (void)s; (void)p; return TRUE; }
+static BOOL SendIMAPCommand(struct Connection *c, int *n, const char *cmd, BOOL sensitive,
+                            BOOL (*handler)(const char *, void *), void *data) {
+  (void)c; (void)n; (void)sensitive; (void)handler;
+  if (!strncmp(cmd, "SELECT ", 7)) {
+    struct IMAPSelection *sel = data;
+    assert(!strcmp(cmd, "SELECT \"INBOX\"")); sel->uidValidity = 123; sel->uidNext = 5;
+  } else if (!strncmp(cmd, "UID SEARCH ", 11)) {
+    struct IMAPSearchResult *search = data;
+    search->uids[0] = 2; search->uids[1] = 4; search->count = 2;
+  } else assert(!strcmp(cmd, "LOGOUT"));
+  return TRUE;
+}
+static BOOL FetchIMAPMessage(struct Connection *c, int *n, struct IMAPSyncRequest *r,
+                             unsigned long uid, BOOL mark) {
+  (void)c; (void)n; (void)r; fetches++; marked_new = mark;
+  return uid != (unsigned long)fail_uid;
+}
+static struct Connection connection;
+static struct Connection *ConnectToIMAPServer(struct MailServerNode *s, int *n) {
+  (void)s; (void)n; return &connection;
+}
+static void DeleteConnection(struct Connection *c) { assert(c == &connection); closes++; }
+'''
+        main = r'''
+int main(void) {
+  struct MailServerNode server = {0};
+  initial_validity = 123; fail_uid = 4;
+  assert(!SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(begins == 1 && ends == 1 && fetches == 2 && saves == 1 && saved_uid == 2 && marked_new);
+  fail_uid = 0; initial_validity = 0;
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42) == TRUE);
+  assert(ends == 2 && saved_uid == 4 && !marked_new && closes == 2);
+  begin_status = IMAP_SYNC_BUSY;
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42) == IMAP_SYNC_BUSY);
+  assert(ends == 2 && fetches == 4);
+  begin_status = -1;
+  assert(!SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(ends == 2);
+  begin_status = TRUE; fail_end = 1;
+  assert(!SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(ends == 3 && closes == 5);
+  return 0;
+}
+'''
+        run_c(harness + code + main)
+
+    def test_selecting_a_mailbox_schedules_only_its_account(self):
+        source = (ROOT / "src/mui/MainFolderListtree.c").read_text()
+        code = section(source, "static void SyncSelectedIMAPFolder(",
+                       "// Keep ownership of existing mailboxes")
+        harness = r'''
+#include <assert.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+typedef int BOOL;
+typedef void *APTR;
+#define TRUE 1
+#define FALSE 0
+#define SIZE_PATHFILE 256
+#define SIZE_NAME 128
+#define TA_DiscoverIMAPMailboxes 1
+#define TA_SyncIMAPFolder 2
+#define TT_DiscoverIMAPMailboxes_ServerID 10
+#define TT_SyncIMAPFolder_ServerID 10
+#define TT_SyncIMAPFolder_FolderID 11
+#define TT_SyncIMAPFolder_Delimiter 12
+#define TT_SyncIMAPFolder_Mailbox 13
+#define TT_SyncIMAPFolder_AccountKey 14
+#define TAG_DONE 0
+#define MSG_CO_IMAP_SYNC_FAILURE 1
+#define tr(x) (x)
+struct Folder { int group, ID; char imapMailbox[64], imapAccountKey[64], imapAccountDir[64];
+  unsigned char imapDelimiter; };
+struct FolderNode { struct FolderNode *next; struct Folder *folder; };
+struct MailServerNode { struct MailServerNode *next; int active, id; char *hostname; };
+struct Config { struct MailServerNode *imapServerList; };
+static struct Config config, *C = &config;
+static struct { struct FolderNode *folders; } global, *G = &global;
+#define IterateList(list, type, node) for ((node) = *(list); (node); (node) = (node)->next)
+#define ForEachFolderNode(list, node) for ((node) = (list); (node); (node) = (node)->next)
+#define LockFolderListShared(x) ((void)0)
+#define UnlockFolderList(x) ((void)0)
+#define isGroupFolder(f) ((f)->group)
+#define isServerActive(s) ((s)->active)
+static int scheduled, errors, last_action, selected_server, selected_folder, delimiter;
+static char selected_mailbox[64], selected_key[64];
+static void BuildIMAPFolderNames(const struct MailServerNode *s, const char *mailbox,
+                                 char *key, size_t size, char *name, size_t namesize) {
+  (void)mailbox; (void)name; (void)namesize;
+  snprintf(key, size, "account-%d", s->id);
+}
+static APTR DoAction(void *obj, int action, ...) {
+  va_list ap; int tag; (void)obj;
+  scheduled++; last_action = action;
+  va_start(ap, action);
+  while ((tag = va_arg(ap, int)) != TAG_DONE) {
+    if (tag == TT_SyncIMAPFolder_ServerID) selected_server = va_arg(ap, int);
+    else if (tag == TT_SyncIMAPFolder_FolderID) selected_folder = va_arg(ap, int);
+    else if (tag == TT_SyncIMAPFolder_Delimiter) delimiter = va_arg(ap, int);
+    else if (tag == TT_SyncIMAPFolder_Mailbox) strcpy(selected_mailbox, va_arg(ap, char *));
+    else if (tag == TT_SyncIMAPFolder_AccountKey) strcpy(selected_key, va_arg(ap, char *));
+    else assert(0);
+  }
+  va_end(ap); return C;
+}
+static void ER_NewError(int id, const char *host) { (void)id; (void)host; errors++; }
+'''
+        main = r'''
+int main(void) {
+  struct MailServerNode disabled = { NULL, 0, 2, "disabled" };
+  struct MailServerNode active = { &disabled, 1, 1, "host" };
+  struct Folder folder = { .ID = 33, .imapMailbox = "INBOX/One",
+                           .imapAccountKey = "account-1", .imapAccountDir = "disk",
+                           .imapDelimiter = '/' };
+  struct Folder group = { .group = 1, .imapAccountKey = "account-1", .imapAccountDir = "disk" };
+  struct FolderNode node = { NULL, &group };
+  C->imapServerList = &active; G->folders = &node;
+  SyncSelectedIMAPFolder(&folder);
+  assert(scheduled == 1 && last_action == TA_SyncIMAPFolder && selected_server == 1);
+  assert(selected_folder == 33 && delimiter == '/' && !strcmp(selected_mailbox, "INBOX/One"));
+  assert(!strcmp(selected_key, "account-1"));
+  folder.imapMailbox[0] = 0;
+  SyncSelectedIMAPFolder(&folder);
+  assert(scheduled == 2 && last_action == TA_DiscoverIMAPMailboxes && selected_server == 1);
+  group.imapAccountDir[0] = 0;
+  SyncSelectedIMAPFolder(&folder);
+  assert(scheduled == 2 && errors == 0);
+  folder.group = 1;
+  SyncSelectedIMAPFolder(&folder);
+  assert(scheduled == 2);
+  return 0;
+}
+'''
+        run_c(harness + code + main)
+
     def test_discovery_creates_folders_without_fetching_messages(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         code = section(source, "static BOOL ProcessIMAPMailboxes(",
@@ -73,10 +284,11 @@ static struct Folder *EnsureIMAPLocalFolder(struct MailServerNode *msn, const ch
   created++;
   return fail_folder ? NULL : &folder;
 }
-static BOOL SynchronizeIMAPMailbox(struct Connection *c, struct MailServerNode *msn,
-                                   const char *name, char delimiter, int kind, int *n)
+static int SynchronizeIMAPMailbox(struct Connection *c, struct MailServerNode *msn,
+                                   const char *name, char delimiter, int kind, int folderID, int *n)
 {
   (void)c; (void)msn; (void)n;
+  assert(folderID == 0);
   assert(!strcmp(name, "INBOX") && delimiter == '.' && kind == 7);
   synced++;
   return TRUE;

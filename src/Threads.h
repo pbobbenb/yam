@@ -42,6 +42,7 @@ enum ThreadAction
   TA_TestIMAPConnection,
   TA_SyncIMAPMailboxes,
   TA_DiscoverIMAPMailboxes,
+  TA_SyncIMAPFolder,
   TA_ImportMails,
   TA_ExportMails,
   TA_DownloadURL,
@@ -65,6 +66,11 @@ enum ThreadAction
 #define TT_TestIMAPConnection_MailServer            (TAG_USER + 1)
 #define TT_SyncIMAPMailboxes_MailServer              (TAG_USER + 1)
 #define TT_DiscoverIMAPMailboxes_ServerID            (TAG_USER + 1)
+#define TT_SyncIMAPFolder_ServerID                  (TAG_USER + 1)
+#define TT_SyncIMAPFolder_FolderID                  (TAG_USER + 2)
+#define TT_SyncIMAPFolder_Delimiter                 (TAG_USER + 3)
+#define TT_SyncIMAPFolder_Mailbox     (TAG_STRING | (TAG_USER + 4))
+#define TT_SyncIMAPFolder_AccountKey  (TAG_STRING | (TAG_USER + 5))
 
 #define TT_ImportMails_File          (TAG_STRING | (TAG_USER + 1))
 #define TT_ImportMails_Folder                      (TAG_USER + 2)

@@ -116,7 +116,7 @@ int main(void) {
     def test_existing_mailboxes_are_reused_and_nested(self):
         source = (ROOT / "src/mui/YAMApplication.c").read_text()
         code = section(source, "static struct Folder *FindIMAPGroup(",
-                       "///\n/// DECLARE(ChangeFolder)")
+                       "///\n/// DECLARE(ProcessIMAPSyncRequest)")
         harness = r'''
 #include <assert.h>
 #include <stdarg.h>
@@ -144,6 +144,7 @@ enum FolderType { FT_CUSTOM, FT_GROUP, FT_INCOMING, FT_OUTGOING, FT_SENT, FT_TRA
 #define MUIM_NListtree_Insert 1
 #define MUIM_NListtree_Move 2
 #define MUIM_NListtree_Rename 3
+#define MUIM_MainFolderListtree_RefreshIMAPFolder 4
 #define MUIV_NListtree_Insert_ListNode_Root NULL
 #define MUIV_NListtree_Insert_PrevNode_Tail NULL
 #define MUIV_NListtree_Move_OldListNode_Root NULL
@@ -163,7 +164,7 @@ struct Folder;
 struct FolderNode { struct FolderNode *next; struct Folder *folder; };
 struct MUI_NListtree_TreeNode { struct FolderNode *user; };
 struct Folder {
-  int ID, type, marker, imageUpdates;
+  int ID, type, marker, imageUpdates, imapEditing;
   enum FolderType imapIconType;
   char Name[SIZE_NAME], Path[SIZE_PATHFILE], Fullpath[SIZE_PATHFILE], imapAccountKey[40], imapAccountDir[SIZE_FILE];
   char imapMailbox[SIZE_PATHFILE];
@@ -259,6 +260,7 @@ static BOOL FO_SaveConfig(struct Folder *f) {
 }
 static BOOL FO_SaveTree(void) { return TRUE; }
 static BOOL MA_GetIndex(struct Folder *f) { (void)f; return TRUE; }
+static struct Folder *GetCurrentFolder(void) { return NULL; }
 static void FO_SetFolderImage(struct Folder *f) { f->imageUpdates++; }
 static void FO_UpdateTreeStatistics(struct Folder *f, BOOL b) { (void)f; (void)b; }
 '''
@@ -369,6 +371,12 @@ int main(void) {
   msg.mailbox = "Regular"; msg.kind = IMAP_MAILBOX_OTHER;
   fau = (struct Folder *)EnsureIMAPFolder(&msg);
   assert(fau && !strcmp(fau->Name, "Regular"));
+  strlcpy(fau->Path, "Moved/Regular", sizeof(fau->Path));
+  assert((struct Folder *)EnsureIMAPFolder(&msg) == fau);
+  assert(!strcmp(fau->Path, "Moved/Regular"));
+  fau->imapEditing = TRUE;
+  assert(!EnsureIMAPFolder(&msg));
+  fau->imapEditing = FALSE;
   generated_id = 0;
   msg.mailbox = "Zero ID";
   fau = (struct Folder *)EnsureIMAPFolder(&msg);

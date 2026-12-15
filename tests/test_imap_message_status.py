@@ -1,4 +1,4 @@
-"""Exercise IMAP status and folder statistics on initial and later syncs."""
+"""Host checks for serialized, main-thread IMAP message delivery."""
 
 import pathlib
 import subprocess
@@ -10,82 +10,44 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPMessageStatusTest(unittest.TestCase):
-    def test_fetch_applies_server_status_before_insertion(self):
-        source = (ROOT / "src/tcp/imap.c").read_text()
-        start = source.index("static BOOL FetchIMAPMessage(")
-        end = source.index("\n///\n// select one remote mailbox", start)
+    def test_insertion_failure_does_not_update_statistics(self):
+        source = (ROOT / "src/YAM_UT.c").read_text()
+        start = source.index("BOOL AddMailToFolder(")
+        end = source.index("///\n/// RemoveMailFromFolder", start)
         harness = r'''
 #include <assert.h>
-#include <stdio.h>
-#include <string.h>
+#include <stddef.h>
 typedef int BOOL;
 #define TRUE 1
 #define FALSE 0
-#define SFLAG_READ 1
-#define SFLAG_NEW 2
-#define FOFL_MODIFY 4
-#define MUIM_NList_InsertSingle 1
-#define MUIV_NList_Insert_Sorted 0
-#define MUIM_YAMApplication_DisplayStatistics 2
-#define setFlag(flags, flag) ((flags) |= (flag))
-struct Connection { int unused; };
-struct Folder { int Flags, Total, Unread, New; };
-struct Mail { unsigned int sflags; int transDate; };
-struct ExtendedMail { struct Mail Mail; char *messageID; };
-struct IMAPFetchData {
-  struct Connection *connection;
-  struct Folder *folder;
-  char mailPath[128];
-  FILE *fh;
-  unsigned int statusFlags;
-  BOOL markAsNew, foundLiteral, writeSuccess;
-};
-static struct { struct { struct { void *PG_MAILLIST; } GUI; } *MA; void *App; } global, *G = &global;
-static struct ExtendedMail examined;
-static struct Mail cloned;
-static unsigned int server_flags;
-static int StoreIMAPFetchLiteral(const char *line, void *data) { (void)line; (void)data; return TRUE; }
-static int SendLineToHost(struct Connection *conn, const char *line) { (void)conn; (void)line; return 1; }
-static BOOL ReadIMAPResponse(struct Connection *conn, const char *tag,
-                             int (*handler)(const char *, void *), void *data) {
-  struct IMAPFetchData *fetch = data; (void)conn; (void)tag; (void)handler;
-  fetch->statusFlags = server_flags; fetch->foundLiteral = TRUE;
-  strcpy(fetch->mailPath, "message"); return TRUE;
-}
-static char *FilePart(char *path) { return path; }
-static struct ExtendedMail *MA_ExamineMail(struct Folder *folder, char *path, BOOL b) {
-  (void)folder; (void)path; (void)b; memset(&examined, 0, sizeof(examined)); return &examined;
-}
-static struct Mail *FindMailByMsgID(struct Folder *folder, const char *id) { (void)folder; (void)id; return NULL; }
-static int DeleteFile(const char *path) { (void)path; return 1; }
-static struct Mail *CloneMail(struct Mail *mail) { cloned = *mail; return &cloned; }
-static void AddMailToFolder(struct Mail *mail, struct Folder *folder) {
-  folder->Total++; if (!(mail->sflags & SFLAG_READ)) folder->Unread++;
-  if (mail->sflags & SFLAG_NEW) folder->New++;
-}
-static void GetSysTimeUTC(int *time) { *time = 1; }
-static void MA_UpdateMailFile(struct Mail *mail) { (void)mail; }
-static struct Folder *GetCurrentFolder(void) { return NULL; }
-static void PushMethodOnStack(void *obj, int n, ...) { (void)obj; (void)n; }
-static void MA_FreeEMailStruct(struct ExtendedMail *mail) { (void)mail; }
+#define ENTER() ((void)0)
+#define RETURN(x) ((void)0)
+#define E(...) ((void)0)
+#define LockMailList(x) ((void)(x))
+#define UnlockMailList(x) ((void)(x))
+#define hasStatusNew(m) ((m)->new)
+#define hasStatusRead(m) ((m)->read)
+#define hasStatusSent(m) ((m)->sent)
+struct Folder { const char *Name; void *messages; int Total, Size, New, Unread, Sent; };
+struct Mail { struct Folder *Folder; int Size, new, read, sent; };
+static int fail_index, fail_alloc, expired;
+static BOOL MA_GetIndex(struct Folder *f) { (void)f; return !fail_index; }
+static void *AddNewMailNode(void *list, struct Mail *mail) { (void)list; return fail_alloc ? NULL : mail; }
+static void MA_ExpireIndex(struct Folder *f) { (void)f; expired++; }
+BOOL AddMailToFolderSimple(struct Mail *, struct Folder *);
 '''
         main = r'''
 int main(void) {
-  struct Folder folder = {0};
-  struct Connection conn = {0};
-  int command = 1;
-  server_flags = SFLAG_READ;
-  assert(FetchIMAPMessage(&conn, &command, &folder, 1, FALSE));
-  assert(folder.Total == 1 && folder.Unread == 0 && folder.New == 0);
-  server_flags = 0;
-  assert(FetchIMAPMessage(&conn, &command, &folder, 2, FALSE));
-  assert(folder.Total == 2 && folder.Unread == 1 && folder.New == 0);
-  server_flags = SFLAG_READ;
-  assert(FetchIMAPMessage(&conn, &command, &folder, 3, TRUE));
-  assert(folder.Total == 3 && folder.Unread == 1 && folder.New == 0);
-  server_flags = 0;
-  assert(FetchIMAPMessage(&conn, &command, &folder, 4, TRUE));
-  assert(folder.Total == 4 && folder.Unread == 2 && folder.New == 1);
+  struct Folder folder = { .Name = "INBOX" };
+  struct Mail mail = { .Size = 5, .new = 1 };
+  fail_alloc = 1;
+  assert(!AddMailToFolder(&mail, &folder));
+  assert(folder.Total == 0 && folder.Size == 0 && folder.New == 0 && folder.Unread == 0 && expired == 0);
+  fail_alloc = 0; fail_index = 1;
+  assert(!AddMailToFolder(&mail, &folder) && folder.Total == 0 && expired == 0);
+  fail_index = 0;
+  assert(AddMailToFolder(&mail, &folder));
+  assert(folder.Total == 1 && folder.Size == 5 && folder.New == 1 && folder.Unread == 1 && expired == 1);
   return 0;
 }
 '''
@@ -96,6 +58,242 @@ int main(void) {
             subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
                             str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
+
+    def test_fetch_streams_complete_message_before_delivery(self):
+        source = (ROOT / "src/tcp/imap.c").read_text()
+        code = source[source.index("struct IMAPFetchData\n"):
+                      source.index("///\n// select one remote mailbox")]
+        harness = r'''
+#define _GNU_SOURCE
+#include <assert.h>
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+#define SFLAG_READ 1
+#define SFLAG_REPLIED 2
+#define SFLAG_MARKED 4
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define setFlag(flags, flag) ((flags) |= (flag))
+#define strnicmp strncasecmp
+#define IMAP_SYNC_DELIVER 1
+struct Connection { int offset; };
+struct TempFile { FILE *FP; char Filename[128]; };
+struct IMAPSyncRequest { const char *tempPath; unsigned int statusFlags; BOOL markAsNew; };
+static const char message[] = "Subject: x\r\n\r\nFull body\r\n";
+static int fail_read, no_literal, deliveries, cleanup;
+static struct TempFile *OpenTempFile(const char *mode) {
+  struct TempFile *temp = calloc(1, sizeof(*temp)); assert(temp);
+  strcpy(temp->Filename, "imap-message.tmp");
+  temp->FP = fopen(temp->Filename, mode); assert(temp->FP); return temp;
+}
+static void CloseTempFile(struct TempFile *temp) {
+  assert(temp->FP == NULL); assert(remove(temp->Filename) == 0); free(temp); cleanup++;
+}
+static int ReceiveBytesFromHost(struct Connection *conn, char *buffer, int amount) {
+  size_t remaining = strlen(message) - (size_t)conn->offset;
+  if (fail_read && conn->offset > 0) return 0;
+  if (amount > 3) amount = 3;
+  if ((size_t)amount > remaining) amount = (int)remaining;
+  memcpy(buffer, message + conn->offset, (size_t)amount); conn->offset += amount; return amount;
+}
+static int SendLineToHost(struct Connection *c, const char *line) {
+  (void)c; assert(strstr(line, "UID FETCH") && strstr(line, "BODY.PEEK[]")); return 1;
+}
+static BOOL ReadIMAPResponse(struct Connection *c, const char *tag,
+                             BOOL (*handler)(const char *, void *), void *data) {
+  char line[128]; (void)c; (void)tag;
+  if (no_literal) return TRUE;
+  snprintf(line, sizeof(line), "* 1 FETCH (FLAGS (\\Seen \\Flagged) BODY[] {%lu}",
+           (unsigned long)strlen(message));
+  return handler(line, data);
+}
+static BOOL SendIMAPSyncRequest(struct IMAPSyncRequest *req, int op) {
+  char buffer[128]; FILE *fh; size_t n;
+  assert(op == IMAP_SYNC_DELIVER && req->statusFlags == (SFLAG_READ | SFLAG_MARKED));
+  assert(req->markAsNew);
+  fh = fopen(req->tempPath, "rb"); assert(fh);
+  n = fread(buffer, 1, sizeof(buffer), fh); fclose(fh);
+  assert(n == strlen(message) && !memcmp(buffer, message, n));
+  deliveries++; return TRUE;
+}
+'''
+        main = r'''
+int main(void) {
+  struct Connection conn = {0};
+  struct IMAPSyncRequest req = {0};
+  int command = 1;
+  assert(FetchIMAPMessage(&conn, &command, &req, 5, TRUE));
+  assert(deliveries == 1 && cleanup == 1 && req.tempPath == NULL);
+  conn.offset = 0; fail_read = 1;
+  assert(!FetchIMAPMessage(&conn, &command, &req, 6, TRUE));
+  assert(deliveries == 1 && cleanup == 2);
+  fail_read = 0; no_literal = 1;
+  assert(FetchIMAPMessage(&conn, &command, &req, 7, TRUE));
+  assert(deliveries == 1 && cleanup == 2);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.c"
+            executable = pathlib.Path(tmp) / "test"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], cwd=tmp, check=True)
+
+    def test_delivery_and_folder_lifetime(self):
+        source = (ROOT / "src/tcp/imap.c").read_text()
+        state = source[source.index("struct IMAPSyncState\n"):
+                       source.index("struct IMAPSelection\n")]
+        definitions = source[source.index("enum IMAPSyncOperation\n"):
+                             source.index("typedef BOOL (*IMAPResponseHandler)")]
+        implementation = source[source.index("int ProcessIMAPSyncRequest("):
+                                source.index("static IPTR SendIMAPSyncRequest(")]
+        harness = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef int BOOL;
+typedef long IPTR;
+#define TRUE 1
+#define FALSE 0
+#define SIZE_PATHFILE 256
+#define SIZE_NAME 128
+#define SIZE_HOST 128
+#define SIZE_USERID 128
+#define SFLAG_READ 1
+#define IMAP_SYNC_BUSY 2
+#define SFLAG_NEW 2
+#define FOFL_MODIFY 4
+#define DOSFALSE 0
+#define MUIM_YAMApplication_EnsureIMAPFolder 1
+#define MUIM_NList_InsertSingle 2
+#define MUIV_NList_Insert_Sorted 0
+#define setFlag(flags, flag) ((flags) |= (flag))
+struct Folder { int ID, Flags, Total, Unread, New;
+  unsigned long imapSyncGeneration;
+  BOOL imapEditing;
+  char Fullpath[SIZE_PATHFILE], imapAccountKey[40], imapMailbox[SIZE_PATHFILE]; };
+struct MailServerNode { int unused; };
+struct Mail { unsigned int sflags; int transDate; struct Folder *Folder; char MailFile[64]; };
+struct ExtendedMail { struct Mail Mail; char *messageID; };
+static struct Folder folder = { .ID = 12, .imapAccountKey = "account", .imapMailbox = "INBOX" };
+static struct Folder replacement = { .ID = 12, .imapAccountKey = "account", .imapMailbox = "INBOX" };
+static struct Folder *current = &folder;
+static struct { struct { struct { void *PG_MAILLIST; } GUI; } *MA; void *App, *folders; } global, *G = &global;
+static int fail_copy, fail_update, fail_new, fail_add, delete_count, saves;
+static struct ExtendedMail examined;
+static struct Mail cloned;
+static void *DoMethod(void *obj, int method, ...) { (void)obj; (void)method; return current; }
+static struct Folder *FindFolderByID(void *unused, int id) { (void)unused; return current && current->ID == id ? current : NULL; }
+static void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
+                                 char *key, size_t keysize, char *name, size_t namesize) {
+  (void)msn; (void)mailbox; (void)name; (void)namesize;
+  snprintf(key, keysize, "account");
+}
+'''
+        stubs = r'''
+static BOOL LoadIMAPSyncState(const struct MailServerNode *s, const char *m,
+                              const struct Folder *f, struct IMAPSyncState *state) {
+  (void)s; (void)m; (void)f; memset(state, 0, sizeof(*state)); return TRUE;
+}
+static BOOL SaveIMAPSyncState(const struct IMAPSyncState *s, const struct Folder *f) {
+  (void)s; (void)f; saves++; return TRUE;
+}
+static BOOL MA_GetIndex(struct Folder *f) { (void)f; return TRUE; }
+static BOOL MA_NewMailFile(struct Folder *f, char *path, size_t size) {
+  (void)f; snprintf(path, size, "message"); return !fail_new;
+}
+static BOOL CopyFile(const char *dest, void *out, const char *src, void *in) {
+  (void)dest; (void)out; (void)src; (void)in; return !fail_copy;
+}
+static char *FilePart(char *path) { return path; }
+static struct ExtendedMail *MA_ExamineMail(struct Folder *f, char *path, BOOL deep) {
+  (void)f; (void)deep; memset(&examined, 0, sizeof(examined));
+  strcpy(examined.Mail.MailFile, path); return &examined;
+}
+static struct Mail *FindMailByMsgID(struct Folder *f, const char *id) { (void)f; (void)id; return NULL; }
+static struct Mail *CloneMail(struct Mail *m) { cloned = *m; return &cloned; }
+static void FreeMail(struct Mail *m) { (void)m; }
+static void GetSysTimeUTC(int *time) { *time = 1; }
+static BOOL MA_UpdateMailFile(struct Mail *m) {
+  assert(m->Folder == &folder);
+  if (fail_update) return FALSE;
+  assert(rename(m->MailFile, "message.renamed") == 0);
+  strcpy(m->MailFile, "message.renamed");
+  return TRUE;
+}
+static void AddPath(char *out, const char *dir, const char *name, size_t size) {
+  (void)dir; snprintf(out, size, "%s", name);
+}
+static BOOL AddMailToFolder(struct Mail *m, struct Folder *f) {
+  if (fail_add) return FALSE;
+  f->Total++; if (!(m->sflags & SFLAG_READ)) f->Unread++;
+  if (m->sflags & SFLAG_NEW) f->New++;
+  return TRUE;
+}
+static struct Folder *GetCurrentFolder(void) { return NULL; }
+static void DisplayStatistics(struct Folder *f, BOOL b) { (void)f; (void)b; }
+static void MA_FreeEMailStruct(struct ExtendedMail *m) { (void)m; }
+static int DeleteFile(const char *path) { remove(path); delete_count++; return 1; }
+'''
+        main = r'''
+int main(void) {
+  struct MailServerNode server = {0};
+  struct IMAPSyncRequest req = { .server = &server, .mailbox = "INBOX" };
+  struct IMAPSyncRequest concurrent = { .server = &server, .mailbox = "INBOX" };
+  req.operation = IMAP_SYNC_BEGIN;
+  assert(ProcessIMAPSyncRequest(&req) && req.folderID == 12);
+  assert(IsIMAPFolderSyncing(&folder));
+  concurrent.operation = IMAP_SYNC_BEGIN;
+  assert(ProcessIMAPSyncRequest(&concurrent) == IMAP_SYNC_BUSY);
+  req.operation = IMAP_SYNC_DELIVER; req.tempPath = "temp";
+  req.statusFlags = SFLAG_READ; assert(ProcessIMAPSyncRequest(&req));
+  assert(folder.Total == 1 && folder.Unread == 0 && folder.New == 0);
+  req.statusFlags = 0; assert(ProcessIMAPSyncRequest(&req));
+  assert(folder.Total == 2 && folder.Unread == 1 && folder.New == 0);
+  req.markAsNew = TRUE; req.statusFlags = SFLAG_READ; assert(ProcessIMAPSyncRequest(&req));
+  assert(folder.Total == 3 && folder.Unread == 1 && folder.New == 0);
+  req.statusFlags = 0; assert(ProcessIMAPSyncRequest(&req));
+  assert(folder.Total == 4 && folder.Unread == 2 && folder.New == 1);
+  fail_copy = 1; assert(!ProcessIMAPSyncRequest(&req));
+  assert(folder.Total == 4 && delete_count == 1 && (folder.Flags & FOFL_MODIFY));
+  fail_copy = 0; fail_update = 1; assert(!ProcessIMAPSyncRequest(&req));
+  assert(folder.Total == 4 && delete_count == 2);
+  fail_update = 0; fail_new = 1; assert(!ProcessIMAPSyncRequest(&req));
+  assert(delete_count == 2);
+  fail_new = 0; fail_add = 1; assert(!ProcessIMAPSyncRequest(&req));
+  assert(delete_count == 3 && folder.Total == 4);
+  assert(fopen("message.renamed", "rb") == NULL);
+  req.operation = IMAP_SYNC_SAVE; assert(ProcessIMAPSyncRequest(&req) && saves == 1);
+  current = NULL; assert(!ProcessIMAPSyncRequest(&req));
+  current = &replacement; assert(!ProcessIMAPSyncRequest(&req));
+  assert(ProcessIMAPSyncRequest(&concurrent));
+  concurrent.operation = IMAP_SYNC_END; assert(ProcessIMAPSyncRequest(&concurrent));
+  current = &folder; folder.imapSyncGeneration++;
+  assert(!ProcessIMAPSyncRequest(&req));
+  req.operation = IMAP_SYNC_END; assert(ProcessIMAPSyncRequest(&req));
+  current = &folder; concurrent.operation = IMAP_SYNC_BEGIN; folder.imapEditing = TRUE;
+  assert(ProcessIMAPSyncRequest(&concurrent) == IMAP_SYNC_BUSY);
+  folder.imapEditing = FALSE; assert(ProcessIMAPSyncRequest(&concurrent));
+  concurrent.operation = IMAP_SYNC_END; assert(ProcessIMAPSyncRequest(&concurrent));
+  assert(!IsIMAPFolderSyncing(&folder));
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.c"
+            executable = pathlib.Path(tmp) / "test"
+            path.write_text(harness + state + definitions + stubs + implementation + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], cwd=tmp, check=True)
 
 
 if __name__ == "__main__":

@@ -290,6 +290,40 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
     }
     break;
 
+    case TA_SyncIMAPFolder:
+    {
+      int id = GetTagData(TT_SyncIMAPFolder_ServerID, 0, msg->actionTags);
+      int folderID = GetTagData(TT_SyncIMAPFolder_FolderID, 0, msg->actionTags);
+      char delimiter = (char)GetTagData(TT_SyncIMAPFolder_Delimiter, 0, msg->actionTags);
+      const char *mailbox = (const char *)GetTagData(TT_SyncIMAPFolder_Mailbox, (IPTR)NULL, msg->actionTags);
+      const char *accountKey = (const char *)GetTagData(TT_SyncIMAPFolder_AccountKey, (IPTR)NULL, msg->actionTags);
+      struct MailServerNode *msn;
+      BOOL matched = FALSE;
+
+      result = FALSE;
+      ObtainSemaphoreShared(G->configSemaphore);
+      IterateList(&C->imapServerList, struct MailServerNode *, msn)
+      {
+        if(msn->id == id && isServerActive(msn) && mailbox != NULL && accountKey != NULL)
+        {
+          char key[SIZE_PATHFILE], name[SIZE_NAME];
+          BuildIMAPFolderNames(msn, "", key, sizeof(key), name, sizeof(name));
+          if(strcmp(key, accountKey) == 0)
+          {
+            matched = TRUE;
+            result = SyncIMAPFolder(msn, mailbox, delimiter, folderID);
+            if(result != TRUE && result != IMAP_SYNC_BUSY)
+              ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), msn->hostname);
+          }
+          break;
+        }
+      }
+      ReleaseSemaphore(G->configSemaphore);
+      if(matched == FALSE)
+        W(DBF_THREAD, "skipped IMAP folder synchronization because the account changed or was disabled");
+    }
+    break;
+
     case TA_ImportMails:
     {
       result = ImportMails((const char *)GetTagData(TT_ImportMails_File, (IPTR)NULL, msg->actionTags),

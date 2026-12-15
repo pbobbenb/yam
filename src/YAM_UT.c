@@ -3535,8 +3535,10 @@ BOOL MailExists(const struct Mail *mailptr, struct Folder *folder)
 ///
 /// AddMailToFolder
 //  Adds a message to a folder
-void AddMailToFolder(struct Mail *mail, struct Folder *folder)
+BOOL AddMailToFolder(struct Mail *mail, struct Folder *folder)
 {
+  BOOL success = FALSE;
+
   ENTER();
 
   // make sure we have a valid index as it might have been flushed inbetween
@@ -3544,42 +3546,50 @@ void AddMailToFolder(struct Mail *mail, struct Folder *folder)
   {
     // add the cloned message to the folder
     LockMailList(folder->messages);
-    AddMailToFolderSimple(mail, folder);
+    success = AddMailToFolderSimple(mail, folder);
     UnlockMailList(folder->messages);
 
     // expire the folder's index as we just added a new message
-    MA_ExpireIndex(folder);
+    if(success == TRUE)
+      MA_ExpireIndex(folder);
   }
 
-  LEAVE();
+  RETURN(success);
+  return success;
 }
 
 ///
 /// AddMailToFolderSimple
 //  Adds a message to a folder with already locked mail list
-void AddMailToFolderSimple(struct Mail *mail, struct Folder *folder)
+BOOL AddMailToFolderSimple(struct Mail *mail, struct Folder *folder)
 {
+  BOOL success = FALSE;
+
   ENTER();
 
   mail->Folder = folder;
 
   // let's add the new message to the folder's message list
-  AddNewMailNode(folder->messages, mail);
+  if(AddNewMailNode(folder->messages, mail) != NULL)
+  {
+    folder->Total++;
+    folder->Size += mail->Size;
 
-  // let's summarize the stats
-  folder->Total++;
-  folder->Size += mail->Size;
+    if(hasStatusNew(mail))
+      folder->New++;
 
-  if(hasStatusNew(mail))
-    folder->New++;
+    if(!hasStatusRead(mail))
+      folder->Unread++;
 
-  if(!hasStatusRead(mail))
-    folder->Unread++;
+    if(hasStatusSent(mail))
+      folder->Sent++;
+    success = TRUE;
+  }
+  else
+    E(DBF_MAIL, "failed to add mail to folder '%s'", folder->Name);
 
-  if(hasStatusSent(mail))
-    folder->Sent++;
-
-  LEAVE();
+  RETURN(success);
+  return success;
 }
 
 ///

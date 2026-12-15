@@ -68,6 +68,7 @@
 #include "Requesters.h"
 #include "Signature.h"
 #include "UserIdentity.h"
+#include "tcp/imap.h"
 
 #include "Debug.h"
 
@@ -192,6 +193,13 @@ static BOOL SaveOldFolder(struct IClass *cl, Object *obj)
   struct Folder folder;
 
   ENTER();
+
+  if(IsIMAPFolderSyncing(data->oldFolder))
+  {
+    ER_NewError(tr(MSG_CO_IMAP_SETTINGS_IN_USE));
+    return FALSE;
+  }
+  data->oldFolder->imapEditing = TRUE;
 
   memcpy(&folder, data->oldFolder, sizeof(folder));
   DoMethod(obj, METHOD(GUIToFolder), &folder);
@@ -384,6 +392,11 @@ static BOOL SaveOldFolder(struct IClass *cl, Object *obj)
     }
   }
   while(FALSE);
+
+  data->oldFolder->imapEditing = FALSE;
+  if(data->oldFolder == GetCurrentFolder() &&
+     (data->oldFolder->imapMailbox[0] != '\0' || data->oldFolder->imapAccountDir[0] != '\0'))
+    DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_MainFolderListtree_RefreshIMAPFolder, data->oldFolder);
 
   RETURN(success);
   return success;

@@ -56,6 +56,7 @@
 #include "mui/AddressMatchPopupWindow.h"
 #include "mui/ConfigWindow.h"
 #include "mui/InfoWindow.h"
+#include "mui/MainFolderListtree.h"
 #include "mui/MainMailListGroup.h"
 #include "mui/ReadMailGroup.h"
 #include "mui/SearchMailWindow.h"
@@ -102,6 +103,7 @@ struct Data
 #include "AddressBook.h"
 #include "mui/AddressBookWindow.h"
 #include "mui/PreselectionWindow.h"
+struct IMAPSyncRequest;
 */
 
 /* Private functions */
@@ -1082,7 +1084,23 @@ static struct Folder *FindIMAPMailboxFolder(const struct MailServerNode *msn, st
   char newPath[SIZE_PATHFILE];
   char oldPath[SIZE_PATHFILE];
   char name[SIZE_NAME];
-  struct Folder *folder;
+  struct Folder *folder = NULL;
+  struct FolderNode *node;
+
+  LockFolderListShared(G->folders);
+  ForEachFolderNode(G->folders, node)
+  {
+    if(!isGroupFolder(node->folder) &&
+       strcmp(node->folder->imapAccountKey, account->imapAccountKey) == 0 &&
+       strcmp(node->folder->imapMailbox, mailbox) == 0)
+    {
+      folder = node->folder;
+      break;
+    }
+  }
+  UnlockFolderList(G->folders);
+  if(folder != NULL)
+    return folder;
 
   BuildIMAPMailboxPath(account->imapAccountDir, mailbox, delimiter, newPath, sizeof(newPath));
   if((folder = FO_GetFolderByPath(newPath, NULL)) != NULL)
@@ -1096,6 +1114,8 @@ static struct Folder *FindIMAPMailboxFolder(const struct MailServerNode *msn, st
     char newFullpath[SIZE_PATHFILE];
     enum FType type;
 
+    if(folder->imapEditing)
+      return NULL;
     strlcpy(oldFullpath, folder->Fullpath, sizeof(oldFullpath));
     BuildFolderPath(accountFullpath, account->imapAccountDir, sizeof(accountFullpath));
     BuildFolderPath(newFullpath, newPath, sizeof(newFullpath));
@@ -1133,6 +1153,7 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
   char *cursor;
   char *leaf;
   const char *displayName;
+  BOOL wasUnidentified;
   char delimiter = (char)msg->delimiter;
   IPTR result = 0;
 
@@ -1209,8 +1230,9 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
       folder = FO_GetFolderByPath(diskPath, NULL);
   }
 
-  if(folder == NULL)
+  if(folder == NULL || folder->imapEditing)
     goto out;
+  wasUnidentified = folder->imapMailbox[0] == '\0';
 
   if(folder->ID == 0)
   {
@@ -1289,11 +1311,20 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
 
   FO_SetFolderImage(folder);
   FO_UpdateTreeStatistics(folder, TRUE);
+  if(wasUnidentified && folder == GetCurrentFolder())
+    DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_MainFolderListtree_RefreshIMAPFolder, folder);
   result = (IPTR)folder;
 
 out:
   RETURN(result);
   return result;
+}
+
+///
+/// DECLARE(ProcessIMAPSyncRequest)
+DECLARE(ProcessIMAPSyncRequest) // struct IMAPSyncRequest *request
+{
+  return ProcessIMAPSyncRequest(msg->request);
 }
 
 ///
