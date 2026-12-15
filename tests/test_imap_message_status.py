@@ -62,7 +62,7 @@ int main(void) {
     def test_fetch_streams_complete_message_before_delivery(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         code = source[source.index("struct IMAPFetchData\n"):
-                      source.index("///\n// select one remote mailbox")]
+                      source.index("static BOOL CollectIMAPStatusFlags(")]
         harness = r'''
 #define _GNU_SOURCE
 #include <assert.h>
@@ -170,6 +170,8 @@ typedef long IPTR;
 #define SFLAG_READ 1
 #define IMAP_SYNC_BUSY 2
 #define SFLAG_NEW 2
+#define SFLAG_REPLIED 4
+#define SFLAG_MARKED 8
 #define FOFL_MODIFY 4
 #define DOSFALSE 0
 #define MUIM_YAMApplication_EnsureIMAPFolder 1
@@ -179,9 +181,11 @@ typedef long IPTR;
 struct Folder { int ID, Flags, Total, Unread, New;
   unsigned long imapSyncGeneration;
   BOOL imapEditing;
+  void *messages;
   char Fullpath[SIZE_PATHFILE], imapAccountKey[40], imapMailbox[SIZE_PATHFILE]; };
 struct MailServerNode { int unused; };
 struct Mail { unsigned int sflags; int transDate; struct Folder *Folder; char MailFile[64]; };
+struct MailNode { struct Mail *mail; };
 struct ExtendedMail { struct Mail Mail; char *messageID; };
 static struct Folder folder = { .ID = 12, .imapAccountKey = "account", .imapMailbox = "INBOX" };
 static struct Folder replacement = { .ID = 12, .imapAccountKey = "account", .imapMailbox = "INBOX" };
@@ -190,6 +194,8 @@ static struct { struct { struct { void *PG_MAILLIST; } GUI; } *MA; void *App, *f
 static int fail_copy, fail_update, fail_new, fail_add, delete_count, saves;
 static struct ExtendedMail examined;
 static struct Mail cloned;
+static struct Mail *currentMail;
+static struct MailNode currentMailNode;
 static void *DoMethod(void *obj, int method, ...) { (void)obj; (void)method; return current; }
 static struct Folder *FindFolderByID(void *unused, int id) { (void)unused; return current && current->ID == id ? current : NULL; }
 static void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
@@ -203,8 +209,43 @@ static BOOL LoadIMAPSyncState(const struct MailServerNode *s, const char *m,
                               const struct Folder *f, struct IMAPSyncState *state) {
   (void)s; (void)m; (void)f; memset(state, 0, sizeof(*state)); return TRUE;
 }
+static BOOL LoadIMAPUIDMap(const struct Folder *f, struct IMAPSyncState *state) {
+  (void)f; state->uidMapAvailable = FALSE; return TRUE;
+}
 static BOOL SaveIMAPSyncState(const struct IMAPSyncState *s, const struct Folder *f) {
   (void)s; (void)f; saves++; return TRUE;
+}
+static BOOL SaveIMAPUIDMap(const struct Folder *f, struct IMAPSyncState *state) {
+  (void)f; state->uidMapDirty = FALSE; return TRUE;
+}
+static void FreeIMAPUIDMappings(struct IMAPSyncState *state) { state->uidMappings = NULL; }
+static BOOL SetIMAPUIDMapping(struct IMAPSyncState *state, unsigned long uid,
+                              const char *key, unsigned int flags) {
+  (void)state; (void)uid; (void)key; (void)flags; return TRUE;
+}
+static unsigned int GetIMAPStatusFlags(unsigned int flags) {
+  return ((flags & SFLAG_READ) ? 1 : 0) |
+         ((flags & SFLAG_REPLIED) ? 2 : 0) |
+         ((flags & SFLAG_MARKED) ? 4 : 0);
+}
+static void SetYAMStatusFromIMAPFlags(struct Mail *mail, unsigned int flags) {
+  mail->sflags &= ~(SFLAG_READ | SFLAG_REPLIED | SFLAG_MARKED);
+  if (flags & 1) {
+    mail->sflags |= SFLAG_READ;
+    mail->sflags &= ~SFLAG_NEW;
+  }
+  if (flags & 2) mail->sflags |= SFLAG_REPLIED;
+  if (flags & 4) mail->sflags |= SFLAG_MARKED;
+}
+static void LockMailListShared(void *list) { (void)list; }
+static void UnlockMailList(void *list) { (void)list; }
+static struct MailNode *FindMailByFilename(void *list, const char *filename) {
+  (void)list;
+  if (currentMail != NULL && !strncmp(currentMail->MailFile, filename, 17)) {
+    currentMailNode.mail = currentMail;
+    return &currentMailNode;
+  }
+  return NULL;
 }
 static BOOL MA_GetIndex(struct Folder *f) { (void)f; return TRUE; }
 static BOOL MA_NewMailFile(struct Folder *f, char *path, size_t size) {
@@ -219,6 +260,10 @@ static struct ExtendedMail *MA_ExamineMail(struct Folder *f, char *path, BOOL de
   strcpy(examined.Mail.MailFile, path); return &examined;
 }
 static struct Mail *FindMailByMsgID(struct Folder *f, const char *id) { (void)f; (void)id; return NULL; }
+static size_t strlcpy(char *dst, const char *src, size_t size) {
+  size_t len = strlen(src), n = len < size - 1 ? len : size - 1;
+  memcpy(dst, src, n); dst[n] = 0; return len;
+}
 static struct Mail *CloneMail(struct Mail *m) { cloned = *m; return &cloned; }
 static void FreeMail(struct Mail *m) { (void)m; }
 static void GetSysTimeUTC(int *time) { *time = 1; }
@@ -271,6 +316,20 @@ int main(void) {
   fail_new = 0; fail_add = 1; assert(!ProcessIMAPSyncRequest(&req));
   assert(delete_count == 3 && folder.Total == 4);
   assert(fopen("message.renamed", "rb") == NULL);
+  {
+    struct Mail mail = { .Folder = &folder };
+    strcpy(mail.MailFile, "12345678901234567.eml");
+    currentMail = &mail;
+    req.operation = IMAP_SYNC_RECONCILE;
+    strcpy(req.filenameKey, "12345678901234567");
+    req.baselineFlags = 0; req.serverFlags = 2;
+    assert(ProcessIMAPSyncRequest(&req) && req.foundMail && req.localFlags == 2);
+    mail.sflags = SFLAG_READ;
+    req.serverFlags = 2;
+    assert(ProcessIMAPSyncRequest(&req) && req.foundMail && req.localFlags == 1);
+    currentMail = NULL;
+    assert(ProcessIMAPSyncRequest(&req) && !req.foundMail);
+  }
   req.operation = IMAP_SYNC_SAVE; assert(ProcessIMAPSyncRequest(&req) && saves == 1);
   current = NULL; assert(!ProcessIMAPSyncRequest(&req));
   current = &replacement; assert(!ProcessIMAPSyncRequest(&req));

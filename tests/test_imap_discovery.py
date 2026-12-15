@@ -58,6 +58,8 @@ int main(void) {
         source = (ROOT / "src/tcp/imap.c").read_text()
         code = section(source, "static int SynchronizeIMAPMailbox(",
                        "///\n// discover or synchronize all selectable")
+        reconcile = section(source, "static BOOL ReconcileIMAPStatus(",
+                            "///\n// select one remote mailbox and synchronize")
         harness = r'''
 #include <assert.h>
 #include <stdio.h>
@@ -70,26 +72,61 @@ typedef long IPTR;
 #define IMAP_UID_BATCH_SIZE 100
 #define IMAP_SYNC_BUSY 2
 #define IMAP_MAILBOX_OTHER 5
-enum IMAPSyncOperation { IMAP_SYNC_BEGIN, IMAP_SYNC_SAVE, IMAP_SYNC_DELIVER, IMAP_SYNC_END };
+enum IMAPSyncOperation { IMAP_SYNC_BEGIN, IMAP_SYNC_SAVE, IMAP_SYNC_DELIVER,
+  IMAP_SYNC_RECONCILE, IMAP_SYNC_SAVE_UID_MAP, IMAP_SYNC_END };
 struct MailServerNode { int unused; };
 struct Connection { int unused; };
 struct IMAPSelection { unsigned long uidValidity, uidNext; };
-struct IMAPSyncState { unsigned long uidValidity, lastUID; char mailbox[SIZE_PATHFILE]; };
+struct IMAPUIDMapping { struct IMAPUIDMapping *next; unsigned long uid; unsigned int flags; char filenameKey[18]; };
+struct IMAPStatusFetchResult { unsigned long uid; unsigned int statusFlags; };
+struct IMAPStatusFetchBatch { struct IMAPStatusFetchResult results[IMAP_UID_BATCH_SIZE]; size_t count; };
+struct IMAPSyncState { unsigned long uidValidity, lastUID; char mailbox[SIZE_PATHFILE];
+  struct IMAPUIDMapping *uidMappings; BOOL uidMapAvailable, uidMapDirty; };
 struct IMAPSearchResult { unsigned long uids[IMAP_UID_BATCH_SIZE]; size_t count; };
 struct IMAPSyncRequest {
   enum IMAPSyncOperation operation; const struct MailServerNode *server; const char *mailbox;
   int kind; char delimiter; int folderID; struct IMAPSyncState state;
+  unsigned long uid; unsigned int baselineFlags, serverFlags, localFlags; BOOL foundMail;
+  char filenameKey[18]; unsigned int statusFlags;
 };
-static int begins, saves, ends, fetches, closes, fail_uid, fail_end, begin_status = TRUE;
-static unsigned long saved_uid, initial_validity;
+static int begins, saves, map_saves, ends, fetches, searches, closes, fail_uid, fail_end, begin_status = TRUE;
+static unsigned long saved_uid, initial_validity, initial_last_uid;
+static BOOL initial_map_available;
 static BOOL marked_new;
+static void FreeIMAPUIDMappings(struct IMAPSyncState *state) { state->uidMappings = NULL; }
+static struct IMAPUIDMapping *FindIMAPUIDMapping(const struct IMAPSyncState *state, unsigned long uid) {
+  (void)state; (void)uid; return NULL;
+}
+static BOOL SetIMAPUIDMapping(struct IMAPSyncState *state, unsigned long uid, const char *key, unsigned int flags) {
+  (void)state; (void)uid; (void)key; (void)flags; return TRUE;
+}
+static unsigned int GetIMAPStatusFlags(unsigned int flags) { return flags & 7; }
+static BOOL FetchIMAPStatusBatch(struct Connection *c, int *n, struct IMAPUIDMapping *const mappings[],
+                                size_t count, struct IMAPStatusFetchBatch *batch) {
+  (void)c; (void)n; (void)mappings; (void)count; batch->count = 0; return TRUE;
+}
+static const struct IMAPStatusFetchResult *FindIMAPStatusFetchResult(
+    const struct IMAPStatusFetchBatch *batch, unsigned long uid) {
+  (void)batch; (void)uid; return NULL;
+}
+static BOOL StoreIMAPStatusFlags(struct Connection *c, int *n, unsigned long uid,
+                                 unsigned int add, unsigned int remove) {
+  (void)c; (void)n; (void)uid; (void)add; (void)remove; return TRUE;
+}
+static size_t strlcpy(char *dst, const char *src, size_t size) {
+  size_t len = strlen(src), n = len < size - 1 ? len : size - 1;
+  memcpy(dst, src, n); dst[n] = 0; return len;
+}
 static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *r, enum IMAPSyncOperation op) {
   if (op == IMAP_SYNC_BEGIN) {
     begins++; assert(r->folderID == 42 && !strcmp(r->mailbox, "INBOX"));
     r->state.uidValidity = initial_validity;
+    r->state.lastUID = initial_last_uid;
+    r->state.uidMapAvailable = initial_map_available;
     return begin_status;
   }
   if (op == IMAP_SYNC_SAVE) { saves++; saved_uid = r->state.lastUID; return TRUE; }
+  if (op == IMAP_SYNC_SAVE_UID_MAP) { map_saves++; r->state.uidMapAvailable = TRUE; return TRUE; }
   assert(op == IMAP_SYNC_END); ends++; return !fail_end;
 }
 static BOOL AppendQuotedString(char **p, size_t *remaining, const char *s, BOOL space) {
@@ -107,7 +144,13 @@ static BOOL SendIMAPCommand(struct Connection *c, int *n, const char *cmd, BOOL 
     assert(!strcmp(cmd, "SELECT \"INBOX\"")); sel->uidValidity = 123; sel->uidNext = 5;
   } else if (!strncmp(cmd, "UID SEARCH ", 11)) {
     struct IMAPSearchResult *search = data;
-    search->uids[0] = 2; search->uids[1] = 4; search->count = 2;
+    unsigned long low, high, candidates[] = {2, 4};
+    size_t i;
+    assert(sscanf(cmd, "UID SEARCH UID %lu:%lu", &low, &high) == 2);
+    searches++;
+    for (i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++)
+      if (candidates[i] >= low && candidates[i] <= high)
+        search->uids[search->count++] = candidates[i];
   } else assert(!strcmp(cmd, "LOGOUT"));
   return TRUE;
 }
@@ -127,10 +170,10 @@ int main(void) {
   struct MailServerNode server = {0};
   initial_validity = 123; fail_uid = 4;
   assert(!SyncIMAPFolder(&server, "INBOX", '/', 42));
-  assert(begins == 1 && ends == 1 && fetches == 2 && saves == 1 && saved_uid == 2 && marked_new);
+  assert(begins == 1 && ends == 1 && fetches == 2 && saves == 0 && saved_uid == 0 && marked_new);
   fail_uid = 0; initial_validity = 0;
   assert(SyncIMAPFolder(&server, "INBOX", '/', 42) == TRUE);
-  assert(ends == 2 && saved_uid == 4 && !marked_new && closes == 2);
+  assert(ends == 2 && saved_uid == 4 && !marked_new && closes == 2 && map_saves == 2 && saves == 2);
   begin_status = IMAP_SYNC_BUSY;
   assert(SyncIMAPFolder(&server, "INBOX", '/', 42) == IMAP_SYNC_BUSY);
   assert(ends == 2 && fetches == 4);
@@ -140,10 +183,13 @@ int main(void) {
   begin_status = TRUE; fail_end = 1;
   assert(!SyncIMAPFolder(&server, "INBOX", '/', 42));
   assert(ends == 3 && closes == 5);
+  fail_end = 0; initial_validity = 123; initial_map_available = TRUE; initial_last_uid = 2;
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(searches == 4 && fetches == 7 && marked_new && saved_uid == 4 && ends == 4);
   return 0;
 }
 '''
-        run_c(harness + code + main)
+        run_c(harness + reconcile + code + main)
 
     def test_selecting_a_mailbox_schedules_only_its_account(self):
         source = (ROOT / "src/mui/MainFolderListtree.c").read_text()

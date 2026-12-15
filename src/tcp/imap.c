@@ -51,6 +51,14 @@ struct IMAPMailbox
   int sortOrder;
 };
 
+struct IMAPUIDMapping
+{
+  struct IMAPUIDMapping *next;
+  unsigned long uid;
+  unsigned int flags;
+  char filenameKey[18];
+};
+
 struct IMAPSyncState
 {
   unsigned long uidValidity;
@@ -58,6 +66,9 @@ struct IMAPSyncState
   char mailbox[SIZE_PATHFILE];
   char hostname[SIZE_HOST];
   char username[SIZE_USERID];
+  struct IMAPUIDMapping *uidMappings;
+  BOOL uidMapAvailable;
+  BOOL uidMapDirty;
 };
 
 struct IMAPSelection
@@ -72,11 +83,27 @@ struct IMAPSearchResult
   size_t count;
 };
 
+struct IMAPStatusFetchResult
+{
+  unsigned long uid;
+  unsigned int statusFlags;
+};
+
+struct IMAPStatusFetchBatch
+{
+  struct IMAPStatusFetchResult results[IMAP_UID_BATCH_SIZE];
+  struct IMAPUIDMapping *const *requested;
+  size_t requestedCount;
+  size_t count;
+};
+
 enum IMAPSyncOperation
 {
   IMAP_SYNC_BEGIN,
   IMAP_SYNC_SAVE,
   IMAP_SYNC_DELIVER,
+  IMAP_SYNC_RECONCILE,
+  IMAP_SYNC_SAVE_UID_MAP,
   IMAP_SYNC_END
 };
 
@@ -98,6 +125,12 @@ struct IMAPSyncRequest
   unsigned long folderGeneration;
   struct IMAPSyncLock *lock;
   struct IMAPSyncState state;
+  unsigned long uid;
+  unsigned int baselineFlags;
+  unsigned int serverFlags;
+  unsigned int localFlags;
+  BOOL foundMail;
+  char filenameKey[18];
   const char *tempPath;
   unsigned int statusFlags;
   BOOL markAsNew;
@@ -739,7 +772,10 @@ static BOOL LoadIMAPSyncState(const struct MailServerNode *msn, const char *mail
 
   AddPath(filename, folder->Fullpath, IMAP_STATE_FILE, sizeof(filename));
   if((fh = fopen(filename, "r")) == NULL)
+  {
+    state->uidMapAvailable = FALSE;
     return errno == ENOENT;
+  }
 
   if(fgets(line, sizeof(line), fh) == NULL)
   {
@@ -785,7 +821,7 @@ static BOOL LoadIMAPSyncState(const struct MailServerNode *msn, const char *mail
 }
 
 ///
-// persist the UID checkpoint after each successfully handled message
+// persist the UID checkpoint after a successfully handled UID batch
 static BOOL SaveIMAPSyncState(const struct IMAPSyncState *state, const struct Folder *folder)
 {
   char filename[SIZE_PATHFILE];
@@ -835,6 +871,223 @@ static BOOL SaveIMAPSyncState(const struct IMAPSyncState *state, const struct Fo
   return FALSE;
 }
 
+static struct IMAPUIDMapping *FindIMAPUIDMapping(const struct IMAPSyncState *state, unsigned long uid)
+{
+  struct IMAPUIDMapping *mapping;
+  for(mapping = state->uidMappings; mapping != NULL; mapping = mapping->next)
+    if(mapping->uid == uid)
+      return mapping;
+  return NULL;
+}
+
+static unsigned int GetIMAPStatusFlags(const unsigned int yamFlags)
+{
+  unsigned int flags = 0;
+  if((yamFlags & SFLAG_READ) != 0)    flags |= 1;
+  if((yamFlags & SFLAG_REPLIED) != 0) flags |= 2;
+  if((yamFlags & SFLAG_MARKED) != 0)  flags |= 4;
+  return flags;
+}
+
+static void SetYAMStatusFromIMAPFlags(struct Mail *mail, const unsigned int flags)
+{
+  int addflags = 0;
+  int clearflags = 0;
+
+  if(flags & 1)
+  {
+    addflags |= SFLAG_READ;
+    clearflags |= SFLAG_NEW;
+  }
+  else clearflags |= SFLAG_READ;
+  if(flags & 2) addflags |= SFLAG_REPLIED;
+  else clearflags |= SFLAG_REPLIED;
+  if(flags & 4) addflags |= SFLAG_MARKED;
+  else clearflags |= SFLAG_MARKED;
+  MA_ChangeMailStatus(mail, addflags, clearflags);
+}
+
+static void FreeIMAPUIDMappings(struct IMAPSyncState *state)
+{
+  struct IMAPUIDMapping *mapping = state->uidMappings;
+  while(mapping != NULL)
+  {
+    struct IMAPUIDMapping *next = mapping->next;
+    free(mapping);
+    mapping = next;
+  }
+  state->uidMappings = NULL;
+}
+
+static BOOL SetIMAPUIDMapping(struct IMAPSyncState *state, const unsigned long uid,
+                              const char *filenameKey, const unsigned int flags)
+{
+  struct IMAPUIDMapping *mapping;
+
+  if(uid == 0 || strlen(filenameKey) != 17 || flags > 7)
+    return FALSE;
+
+  if((mapping = FindIMAPUIDMapping(state, uid)) == NULL)
+  {
+    if((mapping = calloc(1, sizeof(*mapping))) == NULL)
+      return FALSE;
+    mapping->uid = uid;
+    mapping->next = state->uidMappings;
+    state->uidMappings = mapping;
+  }
+  else if(mapping->flags == flags && strcmp(mapping->filenameKey, filenameKey) == 0)
+    return TRUE;
+
+  strlcpy(mapping->filenameKey, filenameKey, sizeof(mapping->filenameKey));
+  mapping->flags = flags;
+  state->uidMapDirty = TRUE;
+  return TRUE;
+}
+
+static BOOL RestoreIMAPUIDMap(const struct Folder *folder)
+{
+  char filename[SIZE_PATHFILE];
+  char backup[SIZE_PATHFILE];
+
+  AddPath(filename, folder->Fullpath, IMAP_UID_MAP_FILE, sizeof(filename));
+  AddPath(backup, folder->Fullpath, IMAP_UID_MAP_BACKUP, sizeof(backup));
+  if(FileExists(filename) == FALSE && FileExists(backup) == TRUE)
+    return Rename(backup, filename) != DOSFALSE;
+  return TRUE;
+}
+
+static BOOL LoadIMAPUIDMap(const struct Folder *folder, struct IMAPSyncState *state)
+{
+  char filename[SIZE_PATHFILE];
+  char line[128];
+  FILE *fh;
+  BOOL valid = TRUE;
+
+  state->uidMapAvailable = FALSE;
+  if(RestoreIMAPUIDMap(folder) == FALSE)
+    return FALSE;
+  AddPath(filename, folder->Fullpath, IMAP_UID_MAP_FILE, sizeof(filename));
+  if((fh = fopen(filename, "r")) == NULL)
+    return errno == ENOENT;
+
+  if(fgets(line, sizeof(line), fh) == NULL ||
+     strcmp(line, "YAM-IMAP-UID-MAP 1\n") != 0)
+    valid = FALSE;
+
+  while(valid == TRUE && fgets(line, sizeof(line), fh) != NULL)
+  {
+    unsigned long uid;
+    unsigned long flags;
+    char filenameKey[18];
+    char *fileStart;
+    char *flagsStart;
+    char *end;
+
+    if(strchr(line, '\n') == NULL && feof(fh) == 0)
+    {
+      valid = FALSE;
+      break;
+    }
+    line[strcspn(line, "\r\n")] = '\0';
+    if(strncmp(line, "UID=", 4) != 0 || !isdigit((unsigned char)line[4]))
+    {
+      valid = FALSE;
+      break;
+    }
+
+    errno = 0;
+    uid = strtoul(line + 4, &end, 10);
+    if(errno == ERANGE || end == line + 4 || strncmp(end, ",File=", 6) != 0)
+    {
+      valid = FALSE;
+      break;
+    }
+
+    fileStart = end + 6;
+    flagsStart = strstr(fileStart, ",Flags=");
+    if(flagsStart == NULL || flagsStart - fileStart != 17 ||
+       !isdigit((unsigned char)flagsStart[7]))
+    {
+      valid = FALSE;
+      break;
+    }
+
+    memcpy(filenameKey, fileStart, 17);
+    filenameKey[17] = '\0';
+    errno = 0;
+    flags = strtoul(flagsStart + 7, &end, 10);
+    if(errno == ERANGE || *end != '\0' || flags > 7 ||
+       FindIMAPUIDMapping(state, uid) != NULL ||
+       SetIMAPUIDMapping(state, uid, filenameKey, flags) == FALSE)
+      valid = FALSE;
+  }
+
+  if(ferror(fh) != 0)
+    valid = FALSE;
+  if(fclose(fh) != 0)
+    valid = FALSE;
+
+  if(valid == FALSE)
+  {
+    FreeIMAPUIDMappings(state);
+    state->uidMapDirty = FALSE;
+    return FALSE;
+  }
+
+  state->uidMapDirty = FALSE;
+  state->uidMapAvailable = TRUE;
+  return TRUE;
+}
+
+static BOOL SaveIMAPUIDMap(const struct Folder *folder, struct IMAPSyncState *state)
+{
+  char filename[SIZE_PATHFILE];
+  char temporary[SIZE_PATHFILE];
+  char backup[SIZE_PATHFILE];
+  struct IMAPUIDMapping *mapping;
+  FILE *fh;
+  BOOL success;
+
+  if(RestoreIMAPUIDMap(folder) == FALSE)
+    return FALSE;
+  AddPath(filename, folder->Fullpath, IMAP_UID_MAP_FILE, sizeof(filename));
+  AddPath(backup, folder->Fullpath, IMAP_UID_MAP_BACKUP, sizeof(backup));
+  if(snprintf(temporary, sizeof(temporary), "%s", filename) >= (int)sizeof(temporary) - 4)
+    return FALSE;
+  strcat(temporary, ".tmp");
+  if((fh = fopen(temporary, "w")) == NULL)
+    return FALSE;
+
+  fprintf(fh, "YAM-IMAP-UID-MAP 1\n");
+  for(mapping = state->uidMappings; mapping != NULL; mapping = mapping->next)
+    fprintf(fh, "UID=%lu,File=%s,Flags=%u\n", mapping->uid, mapping->filenameKey, mapping->flags);
+  success = ferror(fh) == 0;
+  if(fclose(fh) != 0)
+    success = FALSE;
+
+  if(success == TRUE)
+  {
+    if(FileExists(filename) == TRUE)
+    {
+      if((FileExists(backup) == TRUE && DeleteFile(backup) == DOSFALSE) ||
+         Rename(filename, backup) == DOSFALSE)
+        success = FALSE;
+    }
+
+    if(success == TRUE && Rename(temporary, filename) != DOSFALSE)
+    {
+      state->uidMapDirty = FALSE;
+      state->uidMapAvailable = TRUE;
+      return TRUE;
+    }
+
+    RestoreIMAPUIDMap(folder);
+  }
+
+  remove(temporary);
+  return FALSE;
+}
+
 ///
 // create or find the local folder for one IMAP mailbox
 static struct Folder *EnsureIMAPLocalFolder(const struct MailServerNode *msn, const char *mailbox,
@@ -864,6 +1117,7 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
         *link = lock->next;
         free(lock);
         request->lock = NULL;
+        FreeIMAPUIDMappings(&request->state);
         return TRUE;
       }
     }
@@ -901,8 +1155,12 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
         return IMAP_SYNC_BUSY;
 
     if(LoadIMAPSyncState(request->server, request->mailbox, folder, &request->state) == FALSE ||
+       LoadIMAPUIDMap(folder, &request->state) == FALSE ||
        (lock = malloc(sizeof(*lock))) == NULL)
+    {
+      FreeIMAPUIDMappings(&request->state);
       return FALSE;
+    }
 
     request->folderID = folder->ID;
     request->folderGeneration = folder->imapSyncGeneration;
@@ -919,6 +1177,35 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
 
   if(request->operation == IMAP_SYNC_SAVE)
     return SaveIMAPSyncState(&request->state, folder);
+
+  if(request->operation == IMAP_SYNC_SAVE_UID_MAP)
+    return request->state.uidMapDirty ? SaveIMAPUIDMap(folder, &request->state) : TRUE;
+
+  if(request->operation == IMAP_SYNC_RECONCILE)
+  {
+    struct MailNode *node;
+    struct Mail *mail = NULL;
+
+    LockMailListShared(folder->messages);
+    node = FindMailByFilename(folder->messages, request->filenameKey);
+    if(node != NULL)
+      mail = node->mail;
+    UnlockMailList(folder->messages);
+
+    request->foundMail = mail != NULL;
+    if(mail == NULL)
+      return TRUE;
+
+    request->localFlags = GetIMAPStatusFlags(mail->sflags);
+    // Only copy server changes when the local status still matches the last sync.
+    if(request->localFlags == request->baselineFlags)
+    {
+      if(request->serverFlags != request->baselineFlags)
+        SetYAMStatusFromIMAPFlags(mail, request->serverFlags);
+      request->localFlags = GetIMAPStatusFlags(mail->sflags);
+    }
+    return TRUE;
+  }
 
   if(request->operation == IMAP_SYNC_DELIVER)
   {
@@ -941,11 +1228,17 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     if(copied == FALSE || (email = MA_ExamineMail(folder, FilePart(mailPath), FALSE)) == NULL)
       goto deliveryCleanup;
 
-    if(email->messageID != NULL && email->messageID[0] != '\0' &&
-       FindMailByMsgID(folder, email->messageID) != NULL)
+    if(email->messageID != NULL && email->messageID[0] != '\0')
     {
-      result = TRUE;
-      goto deliveryCleanup;
+      struct Mail *existing = FindMailByMsgID(folder, email->messageID);
+      if(existing != NULL)
+      {
+        strlcpy(request->filenameKey, existing->MailFile, sizeof(request->filenameKey));
+        request->filenameKey[17] = '\0';
+        result = SetIMAPUIDMapping(&request->state, request->uid, request->filenameKey,
+                                   GetIMAPStatusFlags(request->statusFlags));
+        goto deliveryCleanup;
+      }
     }
 
     {
@@ -971,6 +1264,14 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
       if(folder == GetCurrentFolder())
         DoMethod(G->MA->GUI.PG_MAILLIST, MUIM_NList_InsertSingle, mail, MUIV_NList_Insert_Sorted);
       DisplayStatistics(folder, TRUE);
+      strlcpy(request->filenameKey, mail->MailFile, sizeof(request->filenameKey));
+      request->filenameKey[17] = '\0';
+      if(SetIMAPUIDMapping(&request->state, request->uid, request->filenameKey,
+                           GetIMAPStatusFlags(request->statusFlags)) == FALSE)
+      {
+        fileCreated = FALSE;
+        goto deliveryCleanup;
+      }
       fileCreated = FALSE;
       result = TRUE;
     }
@@ -1074,8 +1375,10 @@ static BOOL StoreIMAPFetchLiteral(const char *line, void *data)
   char *end;
   unsigned long literalSize;
 
+  if(line[0] != '*' || strstr(line, " FETCH ") == NULL)
+    return TRUE;
   ReadIMAPMessageFlags(line, fetch);
-  if(strstr(line, "FETCH") == NULL || fetch->foundLiteral == TRUE)
+  if(fetch->foundLiteral == TRUE)
     return TRUE;
 
   open = strrchr(line, '{');
@@ -1142,8 +1445,172 @@ cleanup:
   return result;
 }
 
+static BOOL CollectIMAPStatusFlags(const char *line, void *data)
+{
+  struct IMAPStatusFetchBatch *batch = data;
+  struct IMAPFetchData fetch = { 0 };
+  const char *uidText;
+  char *end;
+  unsigned long uid;
+  size_t i;
+  BOOL requested = FALSE;
+
+  if(line[0] != '*' || strstr(line, " FETCH ") == NULL)
+    return TRUE;
+  if((uidText = strcasestr(line, "UID ")) == NULL ||
+     !isdigit((unsigned char)uidText[4]))
+    return FALSE;
+
+  errno = 0;
+  uid = strtoul(uidText + 4, &end, 10);
+  if(errno == ERANGE || end == uidText + 4)
+    return FALSE;
+  for(i = 0; i < batch->requestedCount; i++)
+    if(batch->requested[i]->uid == uid)
+    {
+      requested = TRUE;
+      break;
+    }
+  if(requested == FALSE)
+    return TRUE;
+  if(batch->count >= IMAP_UID_BATCH_SIZE)
+    return FALSE;
+
+  for(i = 0; i < batch->count; i++)
+    if(batch->results[i].uid == uid)
+      return FALSE;
+
+  ReadIMAPMessageFlags(line, &fetch);
+  batch->results[batch->count].uid = uid;
+  batch->results[batch->count].statusFlags = fetch.statusFlags;
+  batch->count++;
+  return TRUE;
+}
+
+static BOOL FetchIMAPStatusBatch(struct Connection *conn, int *commandNumber,
+                                 struct IMAPUIDMapping *const mappings[],
+                                 const size_t count, struct IMAPStatusFetchBatch *batch)
+{
+  char tag[16];
+  char command[IMAP_UID_BATCH_SIZE * (sizeof(unsigned long) * 3 + 1) + 64];
+  size_t used;
+  size_t i;
+  int length;
+
+  if(count == 0 || count > IMAP_UID_BATCH_SIZE)
+    return FALSE;
+  snprintf(tag, sizeof(tag), "A%03d", *commandNumber);
+  (*commandNumber)++;
+  length = snprintf(command, sizeof(command), "%s UID FETCH ", tag);
+  if(length < 0 || (size_t)length >= sizeof(command))
+    return FALSE;
+  used = (size_t)length;
+
+  for(i = 0; i < count; i++)
+  {
+    length = snprintf(command + used, sizeof(command) - used, "%s%lu",
+                      i == 0 ? "" : ",", mappings[i]->uid);
+    if(length < 0 || (size_t)length >= sizeof(command) - used)
+      return FALSE;
+    used += (size_t)length;
+  }
+
+  length = snprintf(command + used, sizeof(command) - used, " (UID FLAGS)\r\n");
+  if(length < 0 || (size_t)length >= sizeof(command) - used)
+    return FALSE;
+
+  memset(batch, 0, sizeof(*batch));
+  batch->requested = mappings;
+  batch->requestedCount = count;
+  return SendLineToHost(conn, command) > 0 &&
+         ReadIMAPResponse(conn, tag, CollectIMAPStatusFlags, batch) == TRUE;
+}
+
+static const struct IMAPStatusFetchResult *FindIMAPStatusFetchResult(
+    const struct IMAPStatusFetchBatch *batch, const unsigned long uid)
+{
+  size_t i;
+  for(i = 0; i < batch->count; i++)
+    if(batch->results[i].uid == uid)
+      return &batch->results[i];
+  return NULL;
+}
+
+static BOOL StoreIMAPStatusFlags(struct Connection *conn, int *commandNumber,
+                                const unsigned long uid, const unsigned int addFlags,
+                                const unsigned int removeFlags)
+{
+  const unsigned int bits[] = { 1, 2, 4 };
+  const char *names[] = { "\\Seen", "\\Answered", "\\Flagged" };
+  char tag[16];
+  char command[128];
+  size_t i;
+  int length;
+
+  for(i = 0; i < 2; i++)
+  {
+    unsigned int flags = i == 0 ? addFlags : removeFlags;
+    char flagList[48] = "";
+    size_t used = 0;
+    size_t j;
+
+    if(flags == 0)
+      continue;
+
+    for(j = 0; j < sizeof(bits) / sizeof(bits[0]); j++)
+    {
+      if((flags & bits[j]) != 0)
+      {
+        int written = snprintf(flagList + used, sizeof(flagList) - used, "%s%s",
+                               used == 0 ? "" : " ", names[j]);
+        if(written < 0 || (size_t)written >= sizeof(flagList) - used)
+          return FALSE;
+        used += (size_t)written;
+      }
+    }
+
+    snprintf(tag, sizeof(tag), "A%03d", *commandNumber);
+    (*commandNumber)++;
+    length = snprintf(command, sizeof(command), "%s UID STORE %lu %sFLAGS.SILENT (%s)\r\n",
+                      tag, uid, i == 0 ? "+" : "-", flagList);
+    if(length < 0 || (size_t)length >= sizeof(command) ||
+       SendLineToHost(conn, command) <= 0 ||
+       ReadIMAPResponse(conn, tag, NULL, NULL) == FALSE)
+      return FALSE;
+  }
+  return TRUE;
+}
+
+static BOOL ReconcileIMAPStatus(struct Connection *conn, int *commandNumber,
+                                struct IMAPSyncRequest *request,
+                                struct IMAPUIDMapping *mapping,
+                                const unsigned int serverFlags)
+{
+  unsigned int baselineFlags = mapping->flags;
+
+  strlcpy(request->filenameKey, mapping->filenameKey, sizeof(request->filenameKey));
+  request->baselineFlags = baselineFlags;
+  request->serverFlags = GetIMAPStatusFlags(serverFlags);
+  if(SendIMAPSyncRequest(request, IMAP_SYNC_RECONCILE) != TRUE)
+    return FALSE;
+
+  if(request->foundMail == TRUE)
+  {
+    unsigned int desiredFlags = request->localFlags;
+    if(desiredFlags != baselineFlags &&
+       StoreIMAPStatusFlags(conn, commandNumber, request->uid,
+                            desiredFlags & ~request->serverFlags,
+                            request->serverFlags & ~desiredFlags) == FALSE)
+      return FALSE;
+
+    if(SetIMAPUIDMapping(&request->state, request->uid, mapping->filenameKey, desiredFlags) == FALSE)
+      return FALSE;
+  }
+  return TRUE;
+}
+
 ///
-// select one remote mailbox and download messages with new UIDs
+// select one remote mailbox and synchronize its messages and status flags
 static int SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode *msn,
                                    const char *mailbox, char delimiter, int kind, int folderID, int *commandNumber)
 {
@@ -1154,7 +1621,10 @@ static int SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode
   struct IMAPSyncRequest request;
   struct IMAPSyncState *state = &request.state;
   unsigned long lowUID;
+  unsigned long previousLastUID;
   BOOL markAsNew;
+  BOOL sameUIDValidity;
+  BOOL rebuildUIDMap;
   BOOL result = FALSE;
   IPTR beginResult;
   int length;
@@ -1186,23 +1656,59 @@ static int SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode
      selection.uidValidity == 0 || selection.uidNext == 0)
     goto out;
 
-  // Only flag arrivals as new after an initial sync with this UIDVALIDITY.
-  markAsNew = state->uidValidity == selection.uidValidity && state->uidValidity != 0;
+  previousLastUID = state->lastUID;
+  sameUIDValidity = state->uidValidity == selection.uidValidity && state->uidValidity != 0;
+  rebuildUIDMap = state->uidMapAvailable == FALSE;
   if(state->uidValidity != selection.uidValidity)
   {
+    FreeIMAPUIDMappings(state);
+    state->uidMapAvailable = FALSE;
+    state->uidMapDirty = TRUE;
+    rebuildUIDMap = TRUE;
     state->uidValidity = selection.uidValidity;
     state->lastUID = 0;
-    if(SendIMAPSyncRequest(&request, IMAP_SYNC_SAVE) != TRUE)
+    if(SendIMAPSyncRequest(&request, IMAP_SYNC_SAVE_UID_MAP) != TRUE ||
+       SendIMAPSyncRequest(&request, IMAP_SYNC_SAVE) != TRUE)
       goto out;
   }
 
-  if(state->lastUID >= selection.uidNext - 1)
+  if(rebuildUIDMap == FALSE)
   {
-    result = TRUE;
-    goto out;
+    struct IMAPUIDMapping *nextMapping = state->uidMappings;
+    while(nextMapping != NULL)
+    {
+      struct IMAPUIDMapping *mappings[IMAP_UID_BATCH_SIZE];
+      struct IMAPStatusFetchBatch batch;
+      size_t count = 0;
+      size_t i;
+
+      while(nextMapping != NULL && count < IMAP_UID_BATCH_SIZE)
+      {
+        mappings[count++] = nextMapping;
+        nextMapping = nextMapping->next;
+      }
+
+      if(FetchIMAPStatusBatch(conn, commandNumber, mappings, count, &batch) == FALSE)
+        goto out;
+
+      for(i = 0; i < count; i++)
+      {
+        const struct IMAPStatusFetchResult *status = FindIMAPStatusFetchResult(&batch, mappings[i]->uid);
+        if(status != NULL)
+        {
+          request.uid = mappings[i]->uid;
+          if(ReconcileIMAPStatus(conn, commandNumber, &request, mappings[i], status->statusFlags) == FALSE)
+            goto out;
+        }
+      }
+
+      if(SendIMAPSyncRequest(&request, IMAP_SYNC_SAVE_UID_MAP) != TRUE)
+        goto out;
+    }
   }
 
-  lowUID = state->lastUID + 1;
+  lowUID = rebuildUIDMap ? 1 :
+      (previousLastUID >= selection.uidNext - 1 ? selection.uidNext : previousLastUID + 1);
   while(lowUID < selection.uidNext)
   {
     struct IMAPSearchResult search;
@@ -1218,15 +1724,28 @@ static int SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode
 
     for(i = 0; i < search.count; i++)
     {
-      if(search.uids[i] < lowUID || search.uids[i] > highUID ||
-         FetchIMAPMessage(conn, commandNumber, &request, search.uids[i], markAsNew) == FALSE)
+      struct IMAPUIDMapping *mapping;
+      unsigned long uid = search.uids[i];
+
+      request.uid = uid;
+      if(uid < lowUID || uid > highUID)
         goto out;
 
-      state->lastUID = search.uids[i];
-      if(SendIMAPSyncRequest(&request, IMAP_SYNC_SAVE) != TRUE)
-        goto out;
+      if((mapping = FindIMAPUIDMapping(state, uid)) == NULL)
+      {
+        markAsNew = sameUIDValidity && uid > previousLastUID;
+        if(FetchIMAPMessage(conn, commandNumber, &request, uid, markAsNew) == FALSE)
+          goto out;
+        if((mapping = FindIMAPUIDMapping(state, uid)) != NULL &&
+           ReconcileIMAPStatus(conn, commandNumber, &request, mapping,
+                               request.statusFlags) == FALSE)
+          goto out;
+      }
+
     }
 
+    if(SendIMAPSyncRequest(&request, IMAP_SYNC_SAVE_UID_MAP) != TRUE)
+      goto out;
     state->lastUID = highUID;
     if(SendIMAPSyncRequest(&request, IMAP_SYNC_SAVE) != TRUE)
       goto out;

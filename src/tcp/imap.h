@@ -33,6 +33,9 @@ enum IMAPMailboxKind
 #define IMAP_STATE_FILE ".imap-sync"
 #define IMAP_STATE_BACKUP ".imap-sync.bak"
 #define IMAP_STATE_TEMP ".imap-sync.tmp"
+#define IMAP_UID_MAP_FILE ".imap-uid-map"
+#define IMAP_UID_MAP_BACKUP ".imap-uid-map.bak"
+#define IMAP_UID_MAP_TEMP ".imap-uid-map.tmp"
 #define IMAP_SYNC_BUSY 2
 
 void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,

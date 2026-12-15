@@ -28,6 +28,9 @@ typedef int BOOL;
 #define IMAP_STATE_FILE ".imap-sync"
 #define IMAP_STATE_BACKUP ".imap-sync.bak"
 #define IMAP_STATE_TEMP ".imap-sync.tmp"
+#define IMAP_UID_MAP_FILE ".imap-uid-map"
+#define IMAP_UID_MAP_BACKUP ".imap-uid-map.bak"
+#define IMAP_UID_MAP_TEMP ".imap-uid-map.tmp"
 #define DOSFALSE 0
 #define W(...) ((void)0)
 struct Folder { const char *Fullpath; };
@@ -56,12 +59,15 @@ int main(void) {
   struct Folder old = { "old" }, new = { "new" };
   assert(!mkdir("old", 0700) && !mkdir("new", 0700));
   put("old/.imap-sync"); put("old/.imap-sync.bak");
+  put("old/.imap-uid-map"); put("old/.imap-uid-map.bak");
   assert(MoveIMAPSyncFiles(&new, &old));
   assert(FileExists("new/.imap-sync") && FileExists("new/.imap-sync.bak"));
+  assert(FileExists("new/.imap-uid-map") && FileExists("new/.imap-uid-map.bak"));
   assert(!FileExists("old/.imap-sync"));
-  fail_rename = 1; put("old/.imap-sync.tmp");
+  fail_rename = 1; put("old/.imap-sync.tmp"); put("old/.imap-uid-map.tmp");
   assert(MoveIMAPSyncFiles(&new, &old));
   assert(FileExists("new/.imap-sync.tmp") && !FileExists("old/.imap-sync.tmp"));
+  assert(FileExists("new/.imap-uid-map.tmp") && !FileExists("old/.imap-uid-map.tmp"));
   put("old/.imap-sync");
   assert(!CanMoveIMAPSyncFiles(&new, &old));
   assert(!MoveIMAPSyncFiles(&new, &old) && FileExists("old/.imap-sync"));
@@ -295,7 +301,10 @@ int main(int argc, char **argv) {
         start = source.index("BOOL DeleteMailDir(")
         end = source.index("\n}", start) + 2
         header = (ROOT / "src/tcp/imap.h").read_text()
-        constants = "\n".join(line for line in header.splitlines() if line.startswith("#define IMAP_STATE_"))
+        constants = "\n".join(
+            line for line in header.splitlines()
+            if line.startswith("#define IMAP_STATE_") or line.startswith("#define IMAP_UID_MAP_")
+        )
         harness = r'''
 #include <dirent.h>
 #include <stdio.h>
@@ -365,7 +374,9 @@ int main(int argc, char **argv) {
             )
             mailbox = root / "mailbox"
             mailbox.mkdir()
-            for name in (".imap-sync", ".imap-sync.bak", ".imap-sync.tmp", ".fconfig", ".index", "message"):
+            for name in (".imap-sync", ".imap-sync.bak", ".imap-sync.tmp",
+                         ".imap-uid-map", ".imap-uid-map.bak", ".imap-uid-map.tmp",
+                         ".fconfig", ".index", "message"):
                 (mailbox / name).write_text("data")
             subprocess.run([str(executable), str(mailbox)], check=True)
             self.assertFalse(mailbox.exists())
