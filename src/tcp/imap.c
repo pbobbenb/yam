@@ -16,18 +16,22 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <clib/alib_protos.h>
 #include <mui/NList_mcc.h>
 #include <proto/dos.h>
+#include <proto/intuition.h>
 #include <proto/muimaster.h>
 
 #include "YAM.h"
 #include "YAM_main.h"
 #include "YAM_mainFolder.h"
 #include "YAM_folderconfig.h"
+#include "YAM_read.h"
 #include "YAM_stringsizes.h"
 #include "YAM_utilities.h"
 #include "YAM_write.h"
 
+#include "mui/ClassesExtra.h"
 #include "mui/ReadMailGroup.h"
 #include "mui/YAMApplication.h"
 
@@ -1488,12 +1492,14 @@ cleanup:
 static BOOL CollectIMAPStatusFlags(const char *line, void *data)
 {
   struct IMAPStatusFetchBatch *batch = data;
-  struct IMAPFetchData fetch = { 0 };
+  struct IMAPFetchData fetch;
   const char *uidText;
   char *end;
   unsigned long uid;
   size_t i;
   BOOL requested = FALSE;
+
+  memset(&fetch, 0, sizeof(fetch));
 
   if(line[0] != '*' || strstr(line, " FETCH ") == NULL)
     return TRUE;
