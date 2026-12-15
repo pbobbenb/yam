@@ -12,14 +12,17 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <mui/NList_mcc.h>
 #include <proto/dos.h>
+#include <proto/exec.h>
 
 #include "YAM.h"
+#include "YAM_error.h"
 #include "YAM_mainFolder.h"
 #include "YAM_folderconfig.h"
 #include "YAM_stringsizes.h"
@@ -28,11 +31,13 @@
 #include "mui/YAMApplication.h"
 
 #include "FileInfo.h"
+#include "Locale.h"
 #include "MailList.h"
 #include "MailServers.h"
 #include "MethodStack.h"
 #include "tcp/Connection.h"
 #include "tcp/imap.h"
+#include "tcp/imap_status.h"
 #include "tcp/ssl.h"
 
 #include "Debug.h"
@@ -52,6 +57,7 @@ struct IMAPSyncState
 {
   unsigned long uidValidity;
   unsigned long lastUID;
+  int version;
   char mailbox[SIZE_PATHFILE];
   char hostname[SIZE_HOST];
   char username[SIZE_USERID];
@@ -125,12 +131,14 @@ static BOOL ReadIMAPResponse(struct Connection *conn, const char *tag, IMAPRespo
   char line[IMAP_RESPONSE_LINE_SIZE];
   size_t tagLength = strlen(tag);
   BOOL success = FALSE;
-  BOOL handlerSuccess = TRUE;
   int read;
 
   while((read = ReceiveLineFromHost(conn, line, sizeof(line))) > 0)
   {
     size_t lineLength = strlen(line);
+
+    if(lineLength == 0 || line[lineLength - 1] != '\n')
+      return FALSE;
 
     if(lineLength > tagLength && strncmp(line, tag, tagLength) == 0 && line[tagLength] == ' ')
     {
@@ -142,11 +150,12 @@ static BOOL ReadIMAPResponse(struct Connection *conn, const char *tag, IMAPRespo
       break;
     }
 
+    // The failed handler may have left an IMAP literal unread; close the connection.
     if(handler != NULL && handler(line, data) == FALSE)
-      handlerSuccess = FALSE;
+      return FALSE;
   }
 
-  return success && handlerSuccess;
+  return success;
 }
 
 ///
@@ -485,6 +494,27 @@ static BOOL CollectMailbox(const char *line, void *data)
 }
 
 ///
+// Parse a complete 32-bit IMAP number followed by the expected delimiter.
+static BOOL ParseIMAPNumber(const char *text, char delimiter, unsigned long *number)
+{
+  unsigned long value;
+  char *end;
+
+  if(!isdigit((unsigned char)*text))
+    return FALSE;
+  errno = 0;
+  value = strtoul(text, &end, 10);
+  if(errno == ERANGE || *end != delimiter)
+    return FALSE;
+#if ULONG_MAX > 4294967295UL
+  if(value > 4294967295UL)
+    return FALSE;
+#endif
+  *number = value;
+  return TRUE;
+}
+
+///
 // read UIDVALIDITY and UIDNEXT from SELECT responses
 static BOOL ReadSelectionInfo(const char *line, void *data)
 {
@@ -495,9 +525,21 @@ static BOOL ReadSelectionInfo(const char *line, void *data)
   {
     p++;
     if(strnicmp(p, "UIDVALIDITY ", 12) == 0)
-      selection->uidValidity = strtoul(p + 12, NULL, 10);
+    {
+      unsigned long value;
+      if(!ParseIMAPNumber(p + 12, ']', &value) || value == 0 ||
+         (selection->uidValidity != 0 && selection->uidValidity != value))
+        return FALSE;
+      selection->uidValidity = value;
+    }
     else if(strnicmp(p, "UIDNEXT ", 8) == 0)
-      selection->uidNext = strtoul(p + 8, NULL, 10);
+    {
+      unsigned long value;
+      if(!ParseIMAPNumber(p + 8, ']', &value) || value == 0 ||
+         (selection->uidNext != 0 && selection->uidNext != value))
+        return FALSE;
+      selection->uidNext = value;
+    }
   }
 
   return TRUE;
@@ -524,9 +566,19 @@ static BOOL CollectSearchResults(const char *line, void *data)
     if(*cursor == '\0' || *cursor == '\r' || *cursor == '\n')
       break;
 
-    uid = strtoul(cursor, &end, 10);
-    if(end == cursor || uid == 0 || search->count >= IMAP_UID_BATCH_SIZE)
+    if(!isdigit((unsigned char)*cursor))
       return FALSE;
+    errno = 0;
+    uid = strtoul(cursor, &end, 10);
+    if(errno == ERANGE || uid == 0 ||
+       (*end != ' ' && *end != '\t' && *end != '\r' && *end != '\n' && *end != '\0') ||
+       search->count >= IMAP_UID_BATCH_SIZE ||
+       (search->count != 0 && uid <= search->uids[search->count - 1]))
+      return FALSE;
+#if ULONG_MAX > 4294967295UL
+    if(uid > 4294967295UL)
+      return FALSE;
+#endif
 
     search->uids[search->count++] = uid;
     cursor = end;
@@ -671,9 +723,10 @@ static BOOL LoadIMAPSyncState(const struct MailServerNode *msn, const char *mail
                               const struct Folder *folder, struct IMAPSyncState *state)
 {
   char filename[SIZE_PATHFILE];
-  char line[SIZE_PATHFILE];
+  char line[SIZE_PATHFILE + 32];
   FILE *fh;
-  BOOL success;
+  BOOL success = TRUE;
+  unsigned int fields = 0;
 
   memset(state, 0, sizeof(*state));
   strlcpy(state->mailbox, mailbox, sizeof(state->mailbox));
@@ -693,7 +746,11 @@ static BOOL LoadIMAPSyncState(const struct MailServerNode *msn, const char *mail
     return FALSE;
   }
   line[strcspn(line, "\r\n")] = '\0';
-  if(strcmp(line, "YAM-IMAP-SYNC 1") != 0)
+  if(strcmp(line, "YAM-IMAP-SYNC 1") == 0)
+    state->version = 1;
+  else if(strcmp(line, "YAM-IMAP-SYNC 2") == 0)
+    state->version = 2;
+  else
   {
     fclose(fh);
     return FALSE;
@@ -701,25 +758,65 @@ static BOOL LoadIMAPSyncState(const struct MailServerNode *msn, const char *mail
 
   while(fgets(line, sizeof(line), fh) != NULL)
   {
-    char *value = strchr(line, '=');
-    if(value == NULL)
-      continue;
+    size_t lineLength = strlen(line);
+    char *value;
+    unsigned int field = 0;
 
+    if(lineLength == 0 || line[lineLength - 1] != '\n')
+    {
+      success = FALSE;
+      break;
+    }
+    line[--lineLength] = '\0';
+    if(lineLength > 0 && line[lineLength - 1] == '\r')
+      line[--lineLength] = '\0';
+    value = strchr(line, '=');
+    if(value == NULL || strchr(line, '\r') != NULL)
+    {
+      success = FALSE;
+      break;
+    }
     *value++ = '\0';
-    value[strcspn(value, "\r\n")] = '\0';
     if(strcmp(line, "Mailbox") == 0)
-      strlcpy(state->mailbox, value, sizeof(state->mailbox));
+    {
+      field = 1;
+      if(strlcpy(state->mailbox, value, sizeof(state->mailbox)) >= sizeof(state->mailbox))
+        success = FALSE;
+    }
     else if(strcmp(line, "Server") == 0)
-      strlcpy(state->hostname, value, sizeof(state->hostname));
+    {
+      field = 2;
+      if(strlcpy(state->hostname, value, sizeof(state->hostname)) >= sizeof(state->hostname))
+        success = FALSE;
+    }
     else if(strcmp(line, "User") == 0)
-      strlcpy(state->username, value, sizeof(state->username));
+    {
+      field = 4;
+      if(strlcpy(state->username, value, sizeof(state->username)) >= sizeof(state->username))
+        success = FALSE;
+    }
     else if(strcmp(line, "UIDVALIDITY") == 0)
-      state->uidValidity = strtoul(value, NULL, 10);
+    {
+      field = 8;
+      if(!ParseIMAPNumber(value, '\0', &state->uidValidity) || state->uidValidity == 0)
+        success = FALSE;
+    }
     else if(strcmp(line, "LastUID") == 0)
-      state->lastUID = strtoul(value, NULL, 10);
+    {
+      field = 16;
+      if(!ParseIMAPNumber(value, '\0', &state->lastUID))
+        success = FALSE;
+    }
+    if((fields & field) != 0 || success == FALSE)
+    {
+      success = FALSE;
+      break;
+    }
+    fields |= field;
   }
 
-  success = ferror(fh) == 0;
+  if(ferror(fh) != 0 || fields != 31)
+    success = FALSE;
   if(fclose(fh) != 0)
     success = FALSE;
   if(success == FALSE)
@@ -728,6 +825,47 @@ static BOOL LoadIMAPSyncState(const struct MailServerNode *msn, const char *mail
   return strcmp(state->mailbox, mailbox) == 0 &&
          strcmp(state->hostname, msn->hostname) == 0 &&
          strcmp(state->username, msn->username) == 0;
+}
+
+BOOL IMAPStatusMatchesCheckpoint(const struct Folder *folder, const struct IMAPStatus *status)
+{
+  struct MailServerNode msn;
+  struct IMAPSyncState state;
+
+  // The caller holds G->globalSemaphore while comparing both files.
+  memset(&msn, 0, sizeof(msn));
+  if(strlcpy(msn.hostname, status->hostname, sizeof(msn.hostname)) >= sizeof(msn.hostname) ||
+     strlcpy(msn.username, status->username, sizeof(msn.username)) >= sizeof(msn.username))
+    return FALSE;
+  return LoadIMAPSyncState(&msn, status->mailbox, folder, &state) &&
+         state.version == 2 && state.uidValidity == status->uidValidity;
+}
+
+int IMAPStatusRequired(const struct Folder *folder)
+{
+  char filename[SIZE_PATHFILE];
+  char line[32];
+  FILE *fh;
+  int result = -1;
+
+  // The caller holds G->globalSemaphore.
+  if(RestoreIMAPSyncState(folder) == FALSE)
+    return -1;
+  AddPath(filename, folder->Fullpath, IMAP_STATE_FILE, sizeof(filename));
+  fh = fopen(filename, "r");
+  if(fh == NULL)
+    return errno == ENOENT ? 0 : -1;
+  if(fgets(line, sizeof(line), fh) != NULL)
+  {
+    line[strcspn(line, "\r\n")] = '\0';
+    if(strcmp(line, "YAM-IMAP-SYNC 1") == 0)
+      result = 0;
+    else if(strcmp(line, "YAM-IMAP-SYNC 2") == 0)
+      result = 1;
+  }
+  if(fclose(fh) != 0)
+    result = -1;
+  return result;
 }
 
 ///
@@ -740,6 +878,15 @@ static BOOL SaveIMAPSyncState(const struct IMAPSyncState *state, const struct Fo
   FILE *fh;
   BOOL success;
 
+  if(state->uidValidity == 0 || (state->version != 1 && state->version != 2) ||
+     strpbrk(state->mailbox, "\r\n") != NULL ||
+     strpbrk(state->hostname, "\r\n") != NULL ||
+     strpbrk(state->username, "\r\n") != NULL)
+    return FALSE;
+#if ULONG_MAX > 4294967295UL
+  if(state->uidValidity > 4294967295UL || state->lastUID > 4294967295UL)
+    return FALSE;
+#endif
   if(RestoreIMAPSyncState(folder) == FALSE)
     return FALSE;
 
@@ -751,7 +898,7 @@ static BOOL SaveIMAPSyncState(const struct IMAPSyncState *state, const struct Fo
   if((fh = fopen(temporary, "w")) == NULL)
     return FALSE;
 
-  fprintf(fh, "YAM-IMAP-SYNC 1\n");
+  fprintf(fh, "YAM-IMAP-SYNC %d\n", state->version);
   fprintf(fh, "Mailbox=%s\n", state->mailbox);
   fprintf(fh, "Server=%s\n", state->hostname);
   fprintf(fh, "User=%s\n", state->username);
@@ -781,6 +928,25 @@ static BOOL SaveIMAPSyncState(const struct IMAPSyncState *state, const struct Fo
   return FALSE;
 }
 
+static BOOL LoadIMAPSyncStateLocked(const struct MailServerNode *msn, const char *mailbox,
+                                    const struct Folder *folder, struct IMAPSyncState *state)
+{
+  BOOL success;
+  ObtainSemaphore(G->globalSemaphore);
+  success = LoadIMAPSyncState(msn, mailbox, folder, state);
+  ReleaseSemaphore(G->globalSemaphore);
+  return success;
+}
+
+static BOOL SaveIMAPSyncStateLocked(const struct IMAPSyncState *state, const struct Folder *folder)
+{
+  BOOL success;
+  ObtainSemaphore(G->globalSemaphore);
+  success = SaveIMAPSyncState(state, folder);
+  ReleaseSemaphore(G->globalSemaphore);
+  return success;
+}
+
 ///
 // create or find the local folder for one IMAP mailbox
 static struct Folder *EnsureIMAPLocalFolder(const struct MailServerNode *msn, const char *mailbox,
@@ -797,42 +963,68 @@ struct IMAPFetchData
   char mailPath[SIZE_PATHFILE];
   FILE *fh;
   unsigned int statusFlags;
+  unsigned int responseFlags;
+  unsigned long requestedUID;
+  unsigned long responseUID;
+  int responseDepth;
   BOOL markAsNew;
   BOOL foundLiteral;
+  BOOL foundTarget;
+  BOOL inFetch;
+  BOOL responseHasFlags;
+  BOOL responseHasLiteral;
   BOOL writeSuccess;
 };
 
 ///
-// capture message flags from an untagged FETCH response
-static void ReadIMAPMessageFlags(const char *line, struct IMAPFetchData *fetch)
+// Parse a complete FLAGS list without merging unrelated FETCH responses.
+static BOOL ReadIMAPMessageFlags(const char **line, unsigned int *flags)
 {
-  const char *cursor;
-  const char *end;
+  const char *cursor = *line + 5;
 
-  if((cursor = strcasestr(line, "FLAGS (")) == NULL ||
-     (end = strchr(cursor + 7, ')')) == NULL)
-    return;
-
-  cursor += 7;
-  while(cursor < end)
+  while(*cursor == ' ')
+    cursor++;
+  if(*cursor++ != '(')
+    return FALSE;
+  *flags = 0;
+  while(*cursor != '\0' && *cursor != ')')
   {
     const char *flag;
     size_t flagLength;
 
-    while(cursor < end && isspace((unsigned char)*cursor))
+    while(*cursor == ' ')
       cursor++;
     flag = cursor;
-    while(cursor < end && !isspace((unsigned char)*cursor))
+    while(*cursor != '\0' && *cursor != ')' && *cursor != ' ')
       cursor++;
     flagLength = (size_t)(cursor - flag);
 
     if(flagLength == 5 && strnicmp(flag, "\\Seen", flagLength) == 0)
-      setFlag(fetch->statusFlags, SFLAG_READ);
+      setFlag(*flags, SFLAG_READ);
     else if(flagLength == 9 && strnicmp(flag, "\\Answered", flagLength) == 0)
-      setFlag(fetch->statusFlags, SFLAG_REPLIED);
+      setFlag(*flags, SFLAG_REPLIED);
     else if(flagLength == 8 && strnicmp(flag, "\\Flagged", flagLength) == 0)
-      setFlag(fetch->statusFlags, SFLAG_MARKED);
+      setFlag(*flags, SFLAG_MARKED);
   }
+  if(*cursor != ')')
+    return FALSE;
+  *line = cursor + 1;
+  return TRUE;
+}
+
+static BOOL IMAPHasTrailingLiteral(const char *line)
+{
+  size_t end = strcspn(line, "\r\n");
+  size_t digits;
+
+  if(end == 0 || line[--end] != '}')
+    return FALSE;
+  if(end > 0 && line[end - 1] == '+')
+    end--;
+  digits = end;
+  while(end > 0 && isdigit((unsigned char)line[end - 1]))
+    end--;
+  return digits != end && end > 0 && line[end - 1] == '{';
 }
 
 ///
@@ -863,7 +1055,6 @@ static BOOL ReceiveIMAPLiteral(struct IMAPFetchData *fetch, const unsigned long 
     remaining -= (unsigned long)received;
   }
 
-  fetch->foundLiteral = TRUE;
   return TRUE;
 }
 
@@ -872,23 +1063,142 @@ static BOOL ReceiveIMAPLiteral(struct IMAPFetchData *fetch, const unsigned long 
 static BOOL StoreIMAPFetchLiteral(const char *line, void *data)
 {
   struct IMAPFetchData *fetch = data;
-  const char *open;
-  char *end;
-  unsigned long literalSize;
+  const char *cursor = line;
 
-  ReadIMAPMessageFlags(line, fetch);
-  if(strstr(line, "FETCH") == NULL || fetch->foundLiteral == TRUE)
-    return TRUE;
+  if(fetch->inFetch == FALSE)
+  {
+    char *end;
+    unsigned long sequence;
+    if(cursor[0] != '*' || cursor[1] != ' ' || !isdigit((unsigned char)cursor[2]))
+      return !IMAPHasTrailingLiteral(line);
+    errno = 0;
+    sequence = strtoul(cursor + 2, &end, 10);
+    if(strnicmp(end, " FETCH (", 8) != 0)
+      return !IMAPHasTrailingLiteral(line);
+    if(errno == ERANGE || sequence == 0)
+      return FALSE;
+#if ULONG_MAX > 4294967295UL
+    if(sequence > 4294967295UL)
+      return FALSE;
+#endif
+    cursor = end + 8;
+    fetch->inFetch = TRUE;
+    fetch->responseDepth = 1;
+    fetch->responseUID = 0;
+    fetch->responseFlags = 0;
+    fetch->responseHasFlags = FALSE;
+    fetch->responseHasLiteral = FALSE;
+  }
 
-  open = strrchr(line, '{');
-  if(open == NULL)
-    return TRUE;
+  while(*cursor != '\0' && *cursor != '\r' && *cursor != '\n')
+  {
+    if(*cursor == '"' || *cursor == '[')
+    {
+      char close = *cursor++ == '"' ? '"' : ']';
+      BOOL quoted = FALSE;
+      while(*cursor != '\0' && *cursor != '\r' && *cursor != '\n')
+      {
+        if(*cursor == '\\' && (close == '"' || quoted == TRUE) && cursor[1] != '\0')
+          cursor += 2;
+        else if(close == ']' && *cursor == '"')
+        {
+          quoted = !quoted;
+          cursor++;
+        }
+        else if(*cursor == close && quoted == FALSE)
+          break;
+        else
+          cursor++;
+      }
+      if(*cursor++ != close)
+        return FALSE;
+    }
+    else if(*cursor == '(')
+    {
+      fetch->responseDepth++;
+      cursor++;
+    }
+    else if(*cursor == ')')
+    {
+      cursor++;
+      if(--fetch->responseDepth == 0)
+      {
+        fetch->inFetch = FALSE;
+        if(fetch->responseUID == fetch->requestedUID)
+          fetch->foundTarget = TRUE;
+        if(fetch->responseHasLiteral == TRUE)
+        {
+          if(fetch->responseUID != fetch->requestedUID || fetch->responseHasFlags == FALSE ||
+             fetch->foundLiteral == TRUE)
+            return FALSE;
+          fetch->statusFlags = fetch->responseFlags;
+          fetch->foundLiteral = TRUE;
+        }
+        while(*cursor == ' ' || *cursor == '\r' || *cursor == '\n')
+          cursor++;
+        return *cursor == '\0';
+      }
+    }
+    else if(fetch->responseDepth == 1 &&
+            (cursor == line || cursor[-1] == ' ' || cursor[-1] == '(') &&
+            strnicmp(cursor, "UID ", 4) == 0)
+    {
+      char *end;
+      unsigned long uid;
+      if(!isdigit((unsigned char)cursor[4]) || fetch->responseUID != 0)
+        return FALSE;
+      errno = 0;
+      uid = strtoul(cursor + 4, &end, 10);
+      if(errno == ERANGE || uid == 0 || (*end != ' ' && *end != ')'))
+        return FALSE;
+#if ULONG_MAX > 4294967295UL
+      if(uid > 4294967295UL)
+        return FALSE;
+#endif
+      fetch->responseUID = uid;
+      cursor = end;
+    }
+    else if(fetch->responseDepth == 1 &&
+            (cursor == line || cursor[-1] == ' ' || cursor[-1] == '(') &&
+            strnicmp(cursor, "FLAGS ", 6) == 0)
+    {
+      if(fetch->responseHasFlags == TRUE ||
+         ReadIMAPMessageFlags(&cursor, &fetch->responseFlags) == FALSE)
+        return FALSE;
+      fetch->responseHasFlags = TRUE;
+    }
+    else if(fetch->responseDepth == 1 &&
+            (cursor == line || cursor[-1] == ' ' || cursor[-1] == '(') &&
+            strnicmp(cursor, "BODY[] ", 7) == 0)
+    {
+      char *end;
+      unsigned long literalSize;
 
-  literalSize = strtoul(open + 1, &end, 10);
-  if(end == open + 1 || (*end != '}' && !(*end == '+' && end[1] == '}')))
-    return FALSE;
-
-  return ReceiveIMAPLiteral(fetch, literalSize);
+      cursor += 7;
+      while(*cursor == ' ')
+        cursor++;
+      if(*cursor != '{' || !isdigit((unsigned char)cursor[1]) ||
+         fetch->responseHasLiteral == TRUE || fetch->foundLiteral == TRUE ||
+         (fetch->responseUID != 0 && fetch->responseUID != fetch->requestedUID))
+        return FALSE;
+      errno = 0;
+      literalSize = strtoul(cursor + 1, &end, 10);
+      if(errno == ERANGE || (*end != '}' && !(*end == '+' && end[1] == '}')))
+        return FALSE;
+      cursor = end + (*end == '+' ? 2 : 1);
+      while(*cursor == '\r' || *cursor == '\n')
+        cursor++;
+      if(*cursor != '\0')
+        return FALSE;
+      fetch->responseHasLiteral = TRUE;
+      return ReceiveIMAPLiteral(fetch, literalSize);
+    }
+    else if(*cursor == '{')
+      return FALSE;
+    else
+      cursor++;
+  }
+  return FALSE;
 }
 
 ///
@@ -907,12 +1217,13 @@ static BOOL FetchIMAPMessage(struct Connection *conn, int *commandNumber, struct
   memset(&fetch, 0, sizeof(fetch));
   fetch.connection = conn;
   fetch.folder = folder;
+  fetch.requestedUID = uid;
   fetch.markAsNew = markAsNew;
   fetch.writeSuccess = TRUE;
 
   snprintf(tag, sizeof(tag), "A%03d", *commandNumber);
   (*commandNumber)++;
-  length = snprintf(line, sizeof(line), "%s UID FETCH %lu (FLAGS BODY.PEEK[])\r\n", tag, uid);
+  length = snprintf(line, sizeof(line), "%s UID FETCH %lu (UID FLAGS BODY.PEEK[])\r\n", tag, uid);
   if(length < 0 || (size_t)length >= sizeof(line) || SendLineToHost(conn, line) <= 0)
     return FALSE;
 
@@ -920,13 +1231,13 @@ static BOOL FetchIMAPMessage(struct Connection *conn, int *commandNumber, struct
   if(fetch.fh != NULL && fclose(fetch.fh) != 0)
     fetch.writeSuccess = FALSE;
 
-  if(responseSuccess == FALSE || fetch.writeSuccess == FALSE)
+  if(responseSuccess == FALSE || fetch.writeSuccess == FALSE || fetch.inFetch == TRUE)
     goto cleanup;
 
   // The message may have been expunged after SEARCH returned its UID.
   if(fetch.foundLiteral == FALSE)
   {
-    result = TRUE;
+    result = fetch.foundTarget == FALSE;
     goto cleanup;
   }
 
@@ -1004,16 +1315,31 @@ static BOOL SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNod
      selection.uidValidity == 0 || selection.uidNext == 0)
     return FALSE;
 
-  if(LoadIMAPSyncState(msn, mailbox, folder, &state) == FALSE)
+  if(LoadIMAPSyncStateLocked(msn, mailbox, folder, &state) == FALSE)
     return FALSE;
+
+  if(state.uidValidity != 0 && state.uidValidity != selection.uidValidity)
+  {
+    E(DBF_NET, "IMAP UIDVALIDITY changed for mailbox '%s'; existing local messages were preserved", mailbox);
+    ER_NewError(tr(MSG_CO_IMAP_UIDVALIDITY_CHANGED), mailbox);
+    return FALSE;
+  }
+
+  // Tracked downloads must not use the legacy importer, which cannot record UIDs.
+  if(state.version == 2)
+  {
+    ER_NewError(tr(MSG_CO_IMAP_TRACKING_UNAVAILABLE), mailbox);
+    return FALSE;
+  }
 
   // Only flag arrivals as new after an initial sync with this UIDVALIDITY.
   markAsNew = state.uidValidity == selection.uidValidity && state.uidValidity != 0;
-  if(state.uidValidity != selection.uidValidity)
+  if(state.uidValidity == 0)
   {
+    state.version = 1;
     state.uidValidity = selection.uidValidity;
     state.lastUID = 0;
-    if(SaveIMAPSyncState(&state, folder) == FALSE)
+    if(SaveIMAPSyncStateLocked(&state, folder) == FALSE)
       return FALSE;
   }
 
@@ -1041,12 +1367,12 @@ static BOOL SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNod
         return FALSE;
 
       state.lastUID = search.uids[i];
-      if(SaveIMAPSyncState(&state, folder) == FALSE)
+      if(SaveIMAPSyncStateLocked(&state, folder) == FALSE)
         return FALSE;
     }
 
     state.lastUID = highUID;
-    if(SaveIMAPSyncState(&state, folder) == FALSE)
+    if(SaveIMAPSyncStateLocked(&state, folder) == FALSE)
       return FALSE;
 
     lowUID = highUID + 1;
@@ -1080,7 +1406,8 @@ BOOL SyncIMAPMailboxes(struct MailServerNode *msn)
       }
     }
 
-    SendIMAPCommand(conn, &commandNumber, "LOGOUT", FALSE, NULL, NULL);
+    if(success == TRUE)
+      SendIMAPCommand(conn, &commandNumber, "LOGOUT", FALSE, NULL, NULL);
   }
 
   while(mailboxes != NULL)

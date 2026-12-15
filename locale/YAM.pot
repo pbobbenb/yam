@@ -10079,3 +10079,18 @@ msgstr "Synchronizing IMAP mailboxes on server '%s' failed."
 msgctxt "MSG_CO_IMAP_SETTINGS_IN_USE (2592//)"
 msgid "Please wait until the IMAP operation has finished before changing or closing the settings."
 msgstr "Please wait until the IMAP operation has finished before changing or closing the settings."
+
+#. MAILBOX
+msgctxt "MSG_CO_IMAP_UIDVALIDITY_CHANGED (2593//)"
+msgid "The identity of IMAP mailbox '%s' has changed. Synchronization has stopped and local messages were preserved. Back up your local messages before starting a fresh synchronization."
+msgstr "The identity of IMAP mailbox '%s' has changed. Synchronization has stopped and local messages were preserved. Back up your local messages before starting a fresh synchronization."
+
+#. FOLDER
+msgctxt "MSG_CO_IMAP_STATUS_ERROR (2594//)"
+msgid "YAM could not read or save the IMAP message status for folder '%s'."
+msgstr "YAM could not read or save the IMAP message status for folder '%s'."
+
+#. MAILBOX
+msgctxt "MSG_CO_IMAP_TRACKING_UNAVAILABLE (2595//)"
+msgid "IMAP tracking is not yet available for mailbox '%s'. No local messages were deleted."
+msgstr "IMAP tracking is not yet available for mailbox '%s'. No local messages were deleted."

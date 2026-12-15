@@ -63,6 +63,7 @@
 #include "mui/ReadMailGroup.h"
 #include "mime/base64.h"
 #include "mime/rfc2047.h"
+#include "tcp/imap_status.h"
 
 #include "AppIcon.h"
 #include "Busy.h"
@@ -270,6 +271,7 @@ static void MA_ValidateStatus(struct Folder *folder)
 //  Loads a folder index from disk
 enum LoadedMode MA_LoadIndex(struct Folder *folder, BOOL full)
 {
+  struct IMAPStatus imapStatus = { 0 };
   char indexFileName[SIZE_PATHFILE];
   ULONG indexFileSize;
   enum LoadedMode indexloaded = LM_UNLOAD;
@@ -277,6 +279,12 @@ enum LoadedMode MA_LoadIndex(struct Folder *folder, BOOL full)
   BOOL error = FALSE;
 
   ENTER();
+
+  if(full == TRUE && IMAPStatusLoadFolder(folder, &imapStatus) == IMAP_STATUS_ERROR)
+  {
+    RETURN(LM_UNLOAD);
+    return LM_UNLOAD;
+  }
 
   D(DBF_FOLDER, "Loading index for folder '%s'", folder->Name);
 
@@ -444,6 +452,7 @@ enum LoadedMode MA_LoadIndex(struct Folder *folder, BOOL full)
                 mail->cMsgID = cmail.cMsgID;
                 mail->cIRTMsgID = cmail.cIRTMsgID;
                 mail->Size = cmail.size;
+                IMAPStatusApplyMail(&imapStatus, mail);
 
                 // finally add the new mail structure to the temporary folder
                 // no message list locking or index expiring is necessary here,
@@ -467,6 +476,9 @@ enum LoadedMode MA_LoadIndex(struct Folder *folder, BOOL full)
             }
             while(error == FALSE);
           }
+
+          if(error == FALSE && !IMAPStatusSnapshotCurrent(folder, &imapStatus))
+            error = TRUE;
 
           // if everything went well then move all mails from the temporary folder
           // to the real folder
@@ -536,6 +548,7 @@ enum LoadedMode MA_LoadIndex(struct Folder *folder, BOOL full)
     clearFlag(folder->Flags, FOFL_MODIFY);
   }
 
+  IMAPStatusFree(&imapStatus);
   RETURN(indexloaded);
   return indexloaded;
 }
@@ -3022,11 +3035,18 @@ struct ExtendedMail *MA_ExamineMail(const struct Folder *folder, const char *fil
 //  Scans for message files in a folder directory
 static BOOL MA_ScanMailBox(struct Folder *folder)
 {
+  struct IMAPStatus imapStatus = { 0 };
   long filecount;
   BOOL result = TRUE;
   static BOOL alreadyScanning = FALSE;
 
   ENTER();
+
+  if(IMAPStatusLoadFolder(folder, &imapStatus) == IMAP_STATUS_ERROR)
+  {
+    RETURN(FALSE);
+    return FALSE;
+  }
 
   filecount = FileCount(folder->Fullpath, NULL);
 
@@ -3328,6 +3348,7 @@ static BOOL MA_ScanMailBox(struct Folder *folder)
 
                   if((newMail = CloneMail(&email->Mail)) != NULL)
                   {
+                    IMAPStatusApplyMail(&imapStatus, newMail);
                     // add the mail to the temporary folder
                     AddMailToFolderSimple(newMail, tempFolder);
 
@@ -3391,6 +3412,9 @@ static BOOL MA_ScanMailBox(struct Folder *folder)
           result = FALSE;
         }
 
+        if(result == TRUE && !IMAPStatusSnapshotCurrent(folder, &imapStatus))
+          result = FALSE;
+
         // if everything went well then move all mails from the temporary folder
         // to the real folder
         if(result == TRUE)
@@ -3409,6 +3433,7 @@ static BOOL MA_ScanMailBox(struct Folder *folder)
     }
   }
 
+  IMAPStatusFree(&imapStatus);
   RETURN(result);
   return result;
 }

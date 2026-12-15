@@ -1732,7 +1732,10 @@ BOOL DeleteMailDir(const char *dir, BOOL isroot)
            stricmp(filename, ".index") == 0 ||
            stricmp(filename, IMAP_STATE_FILE) == 0 ||
            stricmp(filename, IMAP_STATE_BACKUP) == 0 ||
-           stricmp(filename, IMAP_STATE_TEMP) == 0)
+           stricmp(filename, IMAP_STATE_TEMP) == 0 ||
+           stricmp(filename, IMAP_STATUS_FILE) == 0 ||
+           stricmp(filename, IMAP_STATUS_BACKUP) == 0 ||
+           stricmp(filename, IMAP_STATUS_TEMP) == 0)
         {
           if(DeleteFile(fname) == 0)
           {

@@ -38,7 +38,8 @@ struct IMAPFetchData {
   char mailPath[128];
   FILE *fh;
   unsigned int statusFlags;
-  BOOL markAsNew, foundLiteral, writeSuccess;
+  unsigned long requestedUID;
+  BOOL markAsNew, foundLiteral, foundTarget, inFetch, writeSuccess;
 };
 static struct { struct { struct { void *PG_MAILLIST; } GUI; } *MA; void *App; } global, *G = &global;
 static struct ExtendedMail examined;

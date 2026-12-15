@@ -666,6 +666,8 @@ TCPOBJS = \
 	Connection.o \
   ssl.o \
 	imap.o \
+	imap_status.o \
+	imap_status_yam.o \
 	pop3.o \
 	smtp.o \
 	http.o

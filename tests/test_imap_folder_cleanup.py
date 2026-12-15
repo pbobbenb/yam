@@ -184,7 +184,10 @@ int main(int argc, char **argv) {
         start = source.index("BOOL DeleteMailDir(")
         end = source.index("\n}", start) + 2
         header = (ROOT / "src/tcp/imap.h").read_text()
-        constants = "\n".join(line for line in header.splitlines() if line.startswith("#define IMAP_STATE_"))
+        constants = "\n".join(
+            line for line in header.splitlines()
+            if line.startswith(("#define IMAP_STATE_", "#define IMAP_STATUS_"))
+        )
         harness = r'''
 #include <dirent.h>
 #include <stdio.h>
@@ -254,13 +257,15 @@ int main(int argc, char **argv) {
             )
             mailbox = root / "mailbox"
             mailbox.mkdir()
-            for name in (".imap-sync", ".imap-sync.bak", ".imap-sync.tmp", ".fconfig", ".index", "message"):
+            for name in (".imap-sync", ".imap-sync.bak", ".imap-sync.tmp",
+                         ".imap-status", ".imap-status.bak", ".imap-status.tmp",
+                         ".fconfig", ".index", "message"):
                 (mailbox / name).write_text("data")
             subprocess.run([str(executable), str(mailbox)], check=True)
             self.assertFalse(mailbox.exists())
 
             mailbox.mkdir()
-            unknown = mailbox / ".imap-sync-extra"
+            unknown = mailbox / ".imap-status-extra"
             unknown.write_text("keep")
             self.assertNotEqual(subprocess.run([str(executable), str(mailbox)]).returncode, 0)
             self.assertTrue(unknown.exists())

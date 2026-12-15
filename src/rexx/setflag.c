@@ -76,9 +76,14 @@ void rx_setflag(UNUSED struct RexxHost *host, struct RexxParams *params, enum Re
           {
             if((unsigned int)value != getPERValue(mail))
             {
-              setPERValue(mail, value);
+              int oldValue = getPERValue(mail);
 
-              MA_UpdateMailFile(mail);
+              setPERValue(mail, value);
+              if(MA_UpdateMailFile(mail) == FALSE)
+              {
+                setPERValue(mail, oldValue);
+                params->rc = RETURN_ERROR;
+              }
             }
           }
           else

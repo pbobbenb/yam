@@ -29,7 +29,7 @@ class IMAPHierarchyTest(unittest.TestCase):
     def test_list_retains_server_hierarchy_delimiter(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         code = section(source, "static char *ParseIMAPString(",
-                       "///\n// read UIDVALIDITY")
+                       "///\n// Parse a complete 32-bit IMAP number")
         harness = r'''
 #include <assert.h>
 #include <ctype.h>
