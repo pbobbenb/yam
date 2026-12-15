@@ -2126,6 +2126,13 @@ void MA_DeleteMessage(BOOL delatonce, BOOL force)
       if(okToDelete == TRUE)
       {
         struct Folder *folder = GetCurrentFolder();
+        struct BusyNode *busy = NULL;
+        char selectedStr[SIZE_SMALL];
+        struct MailNode *mnode;
+        ULONG deleted;
+        BOOL ignoreall = FALSE;
+        ULONG delFlags = (delatonce == TRUE) ? DELF_AT_ONCE|DELF_QUIET|DELF_CLOSE_WINDOWS|DELF_UPDATE_APPICON|DELF_CHECK_CONNECTIONS : DELF_QUIET|DELF_CLOSE_WINDOWS|DELF_UPDATE_APPICON|DELF_CHECK_CONNECTIONS;
+        LONG selectNext = -1;
 
         if(folder != NULL && folder->imapMailbox[0] != '\0')
         {
@@ -2151,14 +2158,6 @@ void MA_DeleteMessage(BOOL delatonce, BOOL force)
           LEAVE();
           return;
         }
-
-        struct BusyNode *busy = NULL;
-        char selectedStr[SIZE_SMALL];
-        struct MailNode *mnode;
-        ULONG deleted;
-        BOOL ignoreall = FALSE;
-        ULONG delFlags = (delatonce == TRUE) ? DELF_AT_ONCE|DELF_QUIET|DELF_CLOSE_WINDOWS|DELF_UPDATE_APPICON|DELF_CHECK_CONNECTIONS : DELF_QUIET|DELF_CLOSE_WINDOWS|DELF_UPDATE_APPICON|DELF_CHECK_CONNECTIONS;
-        LONG selectNext = -1;
 
         D(DBF_MAIL, "going to delete %ld mails from folder '%s'", mlist->count, folder->Name);
 
