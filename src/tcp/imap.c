@@ -1056,8 +1056,8 @@ static BOOL SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNod
 }
 
 ///
-// synchronize all selectable mailboxes for one IMAP account
-BOOL SyncIMAPMailboxes(struct MailServerNode *msn)
+// discover or synchronize all selectable mailboxes for one IMAP account
+static BOOL ProcessIMAPMailboxes(struct MailServerNode *msn, BOOL download)
 {
   struct Connection *conn = NULL;
   struct IMAPMailbox *mailboxes = NULL;
@@ -1073,7 +1073,10 @@ BOOL SyncIMAPMailboxes(struct MailServerNode *msn)
     success = TRUE;
     for(mailbox = mailboxes; mailbox != NULL; mailbox = mailbox->next)
     {
-      if(SynchronizeIMAPMailbox(conn, msn, mailbox->name, mailbox->delimiter, mailbox->sortOrder, &commandNumber) == FALSE)
+      if((download == TRUE &&
+          SynchronizeIMAPMailbox(conn, msn, mailbox->name, mailbox->delimiter, mailbox->sortOrder, &commandNumber) == FALSE) ||
+         (download == FALSE &&
+          EnsureIMAPLocalFolder(msn, mailbox->name, mailbox->delimiter, mailbox->sortOrder) == NULL))
       {
         success = FALSE;
         break;
@@ -1094,10 +1097,21 @@ BOOL SyncIMAPMailboxes(struct MailServerNode *msn)
   if(conn != NULL)
     DeleteConnection(conn);
 
-  D(DBF_NET, "IMAP mailbox synchronization for '%s' %s",
+  D(DBF_NET, "IMAP mailbox %s for '%s' %s", download ? "synchronization" : "discovery",
     msn != NULL ? msn->hostname : "(null)", success == TRUE ? "succeeded" : "failed");
   RETURN(success);
   return success;
+}
+
+///
+BOOL DiscoverIMAPMailboxes(struct MailServerNode *msn)
+{
+  return ProcessIMAPMailboxes(msn, FALSE);
+}
+
+BOOL SyncIMAPMailboxes(struct MailServerNode *msn)
+{
+  return ProcessIMAPMailboxes(msn, TRUE);
 }
 
 ///

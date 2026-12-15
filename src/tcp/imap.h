@@ -38,6 +38,7 @@ void BuildIMAPAccountDirName(const struct MailServerNode *msn, char *dir, size_t
 void BuildIMAPMailboxPath(const char *accountDir, const char *mailbox, char delimiter,
                           char *path, size_t pathSize);
 BOOL TestIMAPConnection(struct MailServerNode *msn);
+BOOL DiscoverIMAPMailboxes(struct MailServerNode *msn);
 BOOL SyncIMAPMailboxes(struct MailServerNode *msn);
 
 #endif /* IMAP_H */

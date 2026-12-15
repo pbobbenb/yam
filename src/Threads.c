@@ -53,15 +53,18 @@
 #endif
 
 #include "YAM.h"
+#include "YAM_error.h"
 #include "YAM_utilities.h"
 
 #include "SDI_stdarg.h"
 
 #include "extrasrc.h"
 
+#include "Config.h"
 #include "Locale.h"
 #include "MailExport.h"
 #include "MailImport.h"
+#include "MailServers.h"
 #include "MethodStack.h"
 #include "Requesters.h"
 #include "Threads.h"
@@ -263,6 +266,27 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
     case TA_SyncIMAPMailboxes:
     {
       result = SyncIMAPMailboxes((struct MailServerNode *)GetTagData(TT_SyncIMAPMailboxes_MailServer, (IPTR)NULL, msg->actionTags));
+    }
+    break;
+
+    case TA_DiscoverIMAPMailboxes:
+    {
+      int id = GetTagData(TT_DiscoverIMAPMailboxes_ServerID, 0, msg->actionTags);
+      struct MailServerNode *msn;
+
+      result = FALSE;
+      ObtainSemaphoreShared(G->configSemaphore);
+      IterateList(&C->imapServerList, struct MailServerNode *, msn)
+      {
+        if(msn->id == id && isServerActive(msn))
+        {
+          result = DiscoverIMAPMailboxes(msn);
+          if(result == FALSE)
+            ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), msn->hostname);
+          break;
+        }
+      }
+      ReleaseSemaphore(G->configSemaphore);
     }
     break;
 

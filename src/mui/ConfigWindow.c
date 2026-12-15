@@ -28,6 +28,8 @@
 
 #include "ConfigWindow_cl.h"
 
+#include <string.h>
+
 #include <proto/muimaster.h>
 #include <libraries/iffparse.h>
 #include <mui/NListview_mcc.h>
@@ -61,6 +63,7 @@
 #include "Locale.h"
 #include "MailServers.h"
 #include "Requesters.h"
+#include "Threads.h"
 
 #include "Debug.h"
 
@@ -106,6 +109,39 @@ static BOOL IMAPSettingsInUse(void)
     }
   }
   return FALSE;
+}
+
+static BOOL IMAPAccountNeedsDiscovery(const struct Config *oldConfig, const struct MailServerNode *msn)
+{
+  struct MailServerNode *old;
+
+  if(isServerActive(msn) == FALSE)
+    return FALSE;
+
+  IterateList(&oldConfig->imapServerList, struct MailServerNode *, old)
+  {
+    if(old->id == msn->id)
+      return !isServerActive(old) || old->port != msn->port ||
+             hasServerSSL(old) != hasServerSSL(msn) ||
+             hasServerTLS(old) != hasServerTLS(msn) ||
+             strcmp(old->hostname, msn->hostname) != 0 ||
+             strcmp(old->username, msn->username) != 0 ||
+             strcmp(old->password, msn->password) != 0;
+  }
+  return TRUE;
+}
+
+static void DiscoverNewIMAPAccounts(const struct Config *oldConfig)
+{
+  struct MailServerNode *msn;
+
+  IterateList(&C->imapServerList, struct MailServerNode *, msn)
+  {
+    if(IMAPAccountNeedsDiscovery(oldConfig, msn) &&
+       DoAction(NULL, TA_DiscoverIMAPMailboxes,
+                TT_DiscoverIMAPMailboxes_ServerID, msn->id, TAG_DONE) == NULL)
+      ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), msn->hostname);
+  }
 }
 
 /// NewPrefsFile
@@ -554,6 +590,7 @@ DECLARE(Close) // ULONG how
     if(msg->how == MUIV_ConfigWindow_Close_Cancel || (gotSemaphore = AttemptSemaphore(G->configSemaphore)) != FALSE)
     {
       BOOL configsEqual;
+      BOOL configSwapped = FALSE;
       BOOL close = TRUE;
 
       // make sure we have the latest state of the config in CE
@@ -585,6 +622,7 @@ DECLARE(Close) // ULONG how
             tmpC = C;
             C = CE;
             CE = tmpC;
+            configSwapped = TRUE;
             // the up to now "current" configuration will be freed below
           }
         }
@@ -602,6 +640,9 @@ DECLARE(Close) // ULONG how
         // has pressed on 'Save' only.
         if(msg->how == MUIV_ConfigWindow_Close_Save)
           SaveConfig(C, G->CO_PrefsFile, TRUE);
+
+        if(configSwapped == TRUE)
+          DiscoverNewIMAPAccounts(CE);
       }
       else if(configsEqual == FALSE)
       {
