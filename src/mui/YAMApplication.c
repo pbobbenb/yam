@@ -1212,6 +1212,25 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
   if(folder == NULL)
     goto out;
 
+  if(folder->ID == 0)
+  {
+    unsigned int id = (unsigned int)GenerateFolderID(folder);
+    unsigned int first = id;
+
+    do
+    {
+      if(id != 0 && IsUniqueFolderID(G->folders, (int)id) == TRUE)
+      {
+        folder->ID = (int)id;
+        break;
+      }
+      id++;
+    }
+    while(id != first);
+    if(folder->ID == 0)
+      goto out;
+  }
+
   {
     enum FolderType iconType = IMAPIconType(msg->kind);
     if(folder->imapMailbox[0] != '\0' &&

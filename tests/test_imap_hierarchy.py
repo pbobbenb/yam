@@ -163,7 +163,7 @@ struct Folder;
 struct FolderNode { struct FolderNode *next; struct Folder *folder; };
 struct MUI_NListtree_TreeNode { struct FolderNode *user; };
 struct Folder {
-  int type, marker, imageUpdates;
+  int ID, type, marker, imageUpdates;
   enum FolderType imapIconType;
   char Name[SIZE_NAME], Path[SIZE_PATHFILE], Fullpath[SIZE_PATHFILE], imapAccountKey[40], imapAccountDir[SIZE_FILE];
   char imapMailbox[SIZE_PATHFILE];
@@ -199,6 +199,13 @@ static struct FolderNode *AddNewFolderNode(struct FolderNode *unused, struct Fol
 static void RemoveFolderNode(struct FolderNode *list, struct FolderNode *n) { (void)list; (void)n; abort(); }
 static void DeleteFolderNode(struct FolderNode *n) { free(n); }
 static void FreeFolder(struct Folder *f) { free(f); }
+static unsigned int generated_id = 100;
+static int GenerateFolderID(const struct Folder *f) { (void)f; return (int)generated_id; }
+static BOOL IsUniqueFolderID(struct FolderNode *list, int id) {
+  struct FolderNode *n;
+  ForEachFolderNode(list, n) if (n->folder->ID == id) return FALSE;
+  return TRUE;
+}
 static IPTR DoMethod(void *obj, int method, ...) {
   va_list ap; struct MUI_NListtree_TreeNode *tn;
   (void)obj; va_start(ap, method);
@@ -263,10 +270,12 @@ int main(void) {
   static struct { struct { void *LT_FOLDERS; } GUI; } main_window;
   G->MA = (void *)&main_window;
   arkiv = (struct Folder *)EnsureIMAPFolder(&msg); assert(arkiv);
+  assert(arkiv->ID == 100);
   arkiv->marker = 123;
   account = FindIMAPGroup("key:"); assert(account && arkiv->parent == account->self);
   msg.mailbox = "Arkiv.FAU";
   fau = (struct Folder *)EnsureIMAPFolder(&msg); assert(fau);
+  assert(fau->ID == 101);
   group = FindIMAPGroup("key:Arkiv");
   assert(group && group->parent == account->self && !strcmp(group->Name, "Arkiv"));
   assert(arkiv->parent == group->self && arkiv->marker == 123);
@@ -279,6 +288,7 @@ int main(void) {
   assert(!strcmp(arkiv->Path, "Account/Arkiv") && !strcmp(account->imapAccountDir, "Account"));
   msg.mailbox = "Arkiv";
   assert((struct Folder *)EnsureIMAPFolder(&msg) == arkiv && arkiv->parent == group->self);
+  assert(arkiv->ID == 100);
   msg.mailbox = "INBOX"; msg.delimiter = 0; msg.kind = IMAP_MAILBOX_INBOX;
   inbox = (struct Folder *)EnsureIMAPFolder(&msg);
   assert(inbox && inbox->parent == account->self && !strcmp(inbox->Name, "Inkorg"));
@@ -359,6 +369,10 @@ int main(void) {
   msg.mailbox = "Regular"; msg.kind = IMAP_MAILBOX_OTHER;
   fau = (struct Folder *)EnsureIMAPFolder(&msg);
   assert(fau && !strcmp(fau->Name, "Regular"));
+  generated_id = 0;
+  msg.mailbox = "Zero ID";
+  fau = (struct Folder *)EnsureIMAPFolder(&msg);
+  assert(fau && fau->ID == 1);
   /* Mailbox ownership metadata must not reserve its account directory twice. */
   account->imapAccountDir[0] = 0;
   assert(EnsureIMAPAccountDir(&server, account));
