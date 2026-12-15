@@ -89,83 +89,6 @@ enum
 
 /* Private Functions */
 
-// Keep ownership of existing mailboxes if their account group is removed first.
-static BOOL RememberIMAPAccountDir(const struct Folder *group)
-{
-  struct FolderNode *node;
-  const char *dir = group->imapAccountDir;
-  size_t len = strlen(dir);
-  BOOL success = TRUE;
-
-  if(len == 0)
-    return TRUE;
-
-  LockFolderListShared(G->folders);
-  ForEachFolderNode(G->folders, node)
-  {
-    struct Folder *folder = node->folder;
-    if(!isGroupFolder(folder) && strnicmp(folder->Path, dir, len) == 0 &&
-       folder->Path[len] == '/' && strcmp(folder->imapAccountDir, dir) != 0)
-    {
-      char oldDir[SIZE_FILE];
-      strlcpy(oldDir, folder->imapAccountDir, sizeof(oldDir));
-      strlcpy(folder->imapAccountDir, dir, sizeof(folder->imapAccountDir));
-      if(FO_SaveConfig(folder) == FALSE)
-      {
-        strlcpy(folder->imapAccountDir, oldDir, sizeof(folder->imapAccountDir));
-        success = FALSE;
-        break;
-      }
-    }
-  }
-  UnlockFolderList(G->folders);
-  return success;
-}
-
-// Delete only the empty account directory, never its remaining contents.
-static void DeleteEmptyIMAPAccountDir(const struct Folder *folder)
-{
-  const char *dir = folder->imapAccountDir;
-  struct FolderNode *node;
-  char path[SIZE_PATHFILE];
-  size_t len;
-
-  // Folders created before account directories were recorded in .fconfig
-  // can still be identified by their account group.
-  if(dir[0] == '\0' && !isGroupFolder(folder))
-  {
-    LockFolderListShared(G->folders);
-    ForEachFolderNode(G->folders, node)
-    {
-      const char *candidate = node->folder->imapAccountDir;
-      len = strlen(candidate);
-      if(isGroupFolder(node->folder) && len > 0 &&
-         strnicmp(folder->Path, candidate, len) == 0 && folder->Path[len] == '/')
-      {
-        dir = candidate;
-        break;
-      }
-    }
-    UnlockFolderList(G->folders);
-  }
-
-  len = strlen(dir);
-  if(len == 0 || strcmp(dir, ".") == 0 || strcmp(dir, "..") == 0 ||
-     strchr(dir, '/') != NULL || strchr(dir, ':') != NULL)
-    return;
-  if(!isGroupFolder(folder) &&
-     (strnicmp(folder->Path, dir, len) != 0 || folder->Path[len] != '/' || folder->Path[len + 1] == '\0'))
-    return;
-
-  BuildFolderPath(path, dir, sizeof(path));
-  if(DeleteFile(path) == DOSFALSE)
-  {
-    LONG error = IoErr();
-    if(error != ERROR_DIRECTORY_NOT_EMPTY && error != ERROR_OBJECT_NOT_FOUND)
-      W(DBF_FOLDER, "failed to delete empty IMAP account directory '%s' (error %ld)", path, error);
-  }
-}
-
 /* Overloaded Methods */
 /// OVERLOAD(OM_NEW)
 OVERLOAD(OM_NEW)
@@ -1084,7 +1007,6 @@ DECLARE(DeleteFolder)
   struct Folder *folder;
   struct FolderNode *fnode;
   BOOL delete_folder = FALSE;
-  BOOL cleanup_account_dir = FALSE;
 
   ENTER();
 
@@ -1118,10 +1040,7 @@ DECLARE(DeleteFolder)
         }
 
         delete_folder = TRUE;
-        if(DeleteMailDir(folder->Fullpath, FALSE) == TRUE)
-          cleanup_account_dir = TRUE;
-        else
-          W(DBF_FOLDER, "failed to delete folder directory '%s'", folder->Fullpath);
+        DeleteMailDir(folder->Fullpath, FALSE);
       }
     }
     break;
@@ -1141,8 +1060,6 @@ DECLARE(DeleteFolder)
         {
           struct MUI_NListtree_TreeNode *tn_sub_next = tn_sub;
 
-          if(RememberIMAPAccountDir(folder) == FALSE)
-            break;
           delete_folder = TRUE;
 
           set(obj, MUIA_NListtree_Quiet, TRUE);
@@ -1161,7 +1078,7 @@ DECLARE(DeleteFolder)
         }
       }
       else
-        delete_folder = RememberIMAPAccountDir(folder);
+        delete_folder = TRUE;
     }
     break;
 
@@ -1173,9 +1090,6 @@ DECLARE(DeleteFolder)
   if(delete_folder == TRUE)
   {
     D(DBF_FOLDER, "deleting folder '%s'", folder->Name);
-
-    if(cleanup_account_dir == TRUE || isGroupFolder(folder))
-      DeleteEmptyIMAPAccountDir(folder);
 
     // remove the entry from the listtree now
     DoMethod(obj, MUIM_NListtree_Remove, MUIV_NListtree_Remove_ListNode_Root, MUIV_NListtree_Remove_TreeNode_Active, MUIF_NONE);
