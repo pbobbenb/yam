@@ -144,6 +144,8 @@ struct IMAPSyncRequest
   const char *tempPath;
   unsigned int statusFlags;
   BOOL markAsNew;
+  BOOL restoreMissing;
+  BOOL delivered;
 };
 
 static struct IMAPSyncLock *imapSyncLocks;
@@ -1112,6 +1114,25 @@ static struct Folder *EnsureIMAPLocalFolder(const struct MailServerNode *msn, co
   return result == (IPTR)-1 ? NULL : (struct Folder *)result;
 }
 
+static BOOL IMAPLocalFileExists(const char *path, BOOL *exists)
+{
+  BPTR lock = Lock(path, ACCESS_READ);
+
+  if(lock != 0)
+  {
+    UnLock(lock);
+    *exists = TRUE;
+    return TRUE;
+  }
+  if(IoErr() == ERROR_OBJECT_NOT_FOUND)
+  {
+    *exists = FALSE;
+    return TRUE;
+  }
+  W(DBF_NET, "failed to check IMAP mail file '%s'", path);
+  return FALSE;
+}
+
 // All operations in this function are performed on the main thread.
 int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
 {
@@ -1234,7 +1255,11 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
   {
     struct MailNode *node;
     struct Mail *mail = NULL;
+    char mailPath[SIZE_PATHFILE];
+    BOOL exists;
 
+    if(MA_GetIndex(folder) == FALSE)
+      return FALSE;
     LockMailListShared(folder->messages);
     node = FindMailByFilename(folder->messages, request->filenameKey);
     if(node != NULL)
@@ -1245,6 +1270,14 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     if(mail == NULL)
       return TRUE;
 
+    GetMailFile(mailPath, sizeof(mailPath), NULL, mail);
+    if(IMAPLocalFileExists(mailPath, &exists) == FALSE)
+      return FALSE;
+    if(exists == FALSE)
+    {
+      request->foundMail = FALSE;
+      return TRUE;
+    }
     request->localFlags = GetIMAPStatusFlags(mail->sflags);
     // Only copy server changes when the local status still matches the last sync.
     if(request->localFlags == request->baselineFlags)
@@ -1264,6 +1297,9 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     BOOL fileCreated = FALSE;
     BOOL copied;
     BOOL result = FALSE;
+    char oldKey[sizeof(request->filenameKey)];
+
+    strlcpy(oldKey, request->filenameKey, sizeof(oldKey));
 
     if(MA_GetIndex(folder) == FALSE ||
        MA_NewMailFile(folder, mailPath, sizeof(mailPath)) == FALSE ||
@@ -1277,6 +1313,30 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     if(copied == FALSE || (email = MA_ExamineMail(folder, FilePart(mailPath), FALSE)) == NULL)
       goto deliveryCleanup;
 
+    if(request->restoreMissing == TRUE)
+    {
+      struct MailNode *node;
+      struct Mail *mail = NULL;
+      char existingPath[SIZE_PATHFILE];
+      BOOL exists;
+
+      LockMailListShared(folder->messages);
+      node = FindMailByFilename(folder->messages, oldKey);
+      if(node != NULL)
+        mail = node->mail;
+      UnlockMailList(folder->messages);
+      if(mail != NULL)
+      {
+        GetMailFile(existingPath, sizeof(existingPath), NULL, mail);
+        if(IMAPLocalFileExists(existingPath, &exists) == FALSE || exists == TRUE ||
+           Rename(mailPath, existingPath) == DOSFALSE)
+          goto deliveryCleanup;
+        fileCreated = FALSE;
+        result = TRUE;
+        goto deliveryCleanup;
+      }
+    }
+
     if(email->messageID != NULL && email->messageID[0] != '\0')
     {
       struct Mail *existing = FindMailByMsgID(folder, email->messageID);
@@ -1285,6 +1345,7 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
         strlcpy(request->filenameKey, existing->MailFile, sizeof(request->filenameKey));
         request->filenameKey[17] = '\0';
         result = SetIMAPUIDMapping(&request->state, request->uid, request->filenameKey,
+                                   request->restoreMissing ? request->baselineFlags :
                                    GetIMAPStatusFlags(request->statusFlags));
         goto deliveryCleanup;
       }
@@ -1316,6 +1377,7 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
       strlcpy(request->filenameKey, mail->MailFile, sizeof(request->filenameKey));
       request->filenameKey[17] = '\0';
       if(SetIMAPUIDMapping(&request->state, request->uid, request->filenameKey,
+                           request->restoreMissing ? request->baselineFlags :
                            GetIMAPStatusFlags(request->statusFlags)) == FALSE)
       {
         fileCreated = FALSE;
@@ -1330,6 +1392,18 @@ deliveryCleanup:
       MA_FreeEMailStruct(email);
     if(fileCreated && DeleteFile(mailPath) == DOSFALSE)
       result = FALSE;
+    if(result == TRUE && request->restoreMissing == TRUE && strcmp(oldKey, request->filenameKey) != 0)
+    {
+      struct IMAPUIDMapping *mapping;
+      for(mapping = request->state.uidMappings; mapping != NULL; mapping = mapping->next)
+      {
+        if(strcmp(mapping->filenameKey, oldKey) == 0)
+        {
+          strlcpy(mapping->filenameKey, request->filenameKey, sizeof(mapping->filenameKey));
+          request->state.uidMapDirty = TRUE;
+        }
+      }
+    }
     if(result == FALSE)
       setFlag(folder->Flags, FOFL_MODIFY);
     return result;
@@ -1456,6 +1530,7 @@ static BOOL FetchIMAPMessage(struct Connection *conn, int *commandNumber, struct
   memset(&fetch, 0, sizeof(fetch));
   fetch.connection = conn;
   fetch.writeSuccess = TRUE;
+  request->delivered = FALSE;
 
   snprintf(tag, sizeof(tag), "A%03d", *commandNumber);
   (*commandNumber)++;
@@ -1485,6 +1560,7 @@ static BOOL FetchIMAPMessage(struct Connection *conn, int *commandNumber, struct
   request->statusFlags = fetch.statusFlags;
   request->markAsNew = markAsNew;
   result = SendIMAPSyncRequest(request, IMAP_SYNC_DELIVER) == TRUE;
+  request->delivered = result;
 
 cleanup:
   if(fetch.temp != NULL)
@@ -1644,6 +1720,24 @@ static BOOL ReconcileIMAPStatus(struct Connection *conn, int *commandNumber,
   request->serverFlags = GetIMAPStatusFlags(serverFlags);
   if(SendIMAPSyncRequest(request, IMAP_SYNC_RECONCILE) != TRUE)
     return FALSE;
+
+  if(request->foundMail == FALSE)
+  {
+    BOOL fetched;
+
+    request->restoreMissing = TRUE;
+    fetched = FetchIMAPMessage(conn, commandNumber, request, request->uid, FALSE);
+    request->restoreMissing = FALSE;
+    if(fetched == FALSE)
+      return FALSE;
+    if(request->delivered == FALSE)
+      return TRUE;
+
+    strlcpy(request->filenameKey, mapping->filenameKey, sizeof(request->filenameKey));
+    request->serverFlags = GetIMAPStatusFlags(request->statusFlags);
+    if(SendIMAPSyncRequest(request, IMAP_SYNC_RECONCILE) != TRUE || request->foundMail == FALSE)
+      return FALSE;
+  }
 
   if(request->foundMail == TRUE)
   {
@@ -1844,6 +1938,21 @@ static int SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode
           mapping->serverPresent = TRUE;
           if(ReconcileIMAPStatus(conn, commandNumber, &request, mapping,
                                  request.statusFlags) == FALSE)
+            goto out;
+        }
+      }
+      else if(rebuildUIDMap == TRUE)
+      {
+        struct IMAPStatusFetchBatch batch;
+        const struct IMAPStatusFetchResult *status;
+
+        if(FetchIMAPStatusBatch(conn, commandNumber, &mapping, 1, &batch) == FALSE)
+          goto out;
+        status = FindIMAPStatusFetchResult(&batch, uid);
+        if(status != NULL)
+        {
+          mapping->serverPresent = TRUE;
+          if(ReconcileIMAPStatus(conn, commandNumber, &request, mapping, status->statusFlags) == FALSE)
             goto out;
         }
       }

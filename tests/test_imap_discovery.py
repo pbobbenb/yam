@@ -88,7 +88,7 @@ struct IMAPSyncRequest {
   enum IMAPSyncOperation operation; const struct MailServerNode *server; const char *mailbox;
   int kind; char delimiter; int folderID; struct IMAPSyncState state;
   unsigned long uid; unsigned int baselineFlags, serverFlags, localFlags; BOOL foundMail;
-  char filenameKey[18]; unsigned int statusFlags;
+  char filenameKey[18]; unsigned int statusFlags; BOOL restoreMissing, delivered;
 };
 static int begins, saves, map_saves, ends, fetches, searches, closes, fail_uid, fail_end, begin_status = TRUE;
 static int fail_status_fetch, status_calls, local_removals, introduce_alias;
@@ -100,6 +100,8 @@ static char removed_key[18];
 static BOOL recovery_test, disk_map_available, disk_map_rebuilding, fail_checkpoint, fail_map_completion;
 static unsigned long disk_uids[100];
 static size_t disk_count;
+static BOOL missing_local, restore_failed, restore_without_literal;
+static int restore_fetches;
 static void FreeIMAPUIDMappings(struct IMAPSyncState *state) {
   while (state->uidMappings) {
     struct IMAPUIDMapping *next = state->uidMappings->next;
@@ -187,7 +189,7 @@ static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *r, enum IMAPSyncOperatio
     }
     r->state.uidMapAvailable = TRUE; return TRUE;
   }
-  if (op == IMAP_SYNC_RECONCILE) { r->foundMail = FALSE; return TRUE; }
+  if (op == IMAP_SYNC_RECONCILE) { r->foundMail = !missing_local; r->localFlags = r->baselineFlags; return TRUE; }
   if (op == IMAP_SYNC_REMOVE_LOCAL) {
     local_removals++; strcpy(removed_key, r->filenameKey); return TRUE;
   }
@@ -221,6 +223,14 @@ static BOOL SendIMAPCommand(struct Connection *c, int *n, const char *cmd, BOOL 
 static BOOL FetchIMAPMessage(struct Connection *c, int *n, struct IMAPSyncRequest *r,
                              unsigned long uid, BOOL mark) {
   (void)c; (void)n; fetches++; marked_new = mark;
+  r->delivered = FALSE;
+  if (r->restoreMissing) {
+    restore_fetches++;
+    if (restore_failed) return FALSE;
+    if (!restore_without_literal) { missing_local = FALSE; r->delivered = TRUE; r->statusFlags = 0; }
+    return TRUE;
+  }
+  r->delivered = uid != (unsigned long)fail_uid;
   if ((introduce_alias && uid == 4) || recovery_test) {
     struct IMAPUIDMapping *mapping = calloc(1, sizeof(*mapping)); assert(mapping);
     mapping->uid = uid; strcpy(mapping->filenameKey, "76543210987654321");
@@ -320,6 +330,23 @@ int main(void) {
   disk_map_available = FALSE; disk_count = 0; initial_last_uid = 0; selection_next = 1;
   assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
   assert(disk_map_available && !disk_map_rebuilding && disk_count == 0 && local_removals == 2);
+  recovery_test = FALSE; initial_map_available = TRUE; initial_last_uid = 4;
+  selection_next = 5; missing_local = TRUE;
+  AddMapping(2, "12345678901234567");
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(restore_fetches == 1 && !missing_local && !marked_new);
+  missing_local = TRUE; restore_failed = TRUE;
+  AddMapping(2, "12345678901234567");
+  assert(!SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(restore_fetches == 2 && missing_local && local_removals == 2);
+  restore_failed = FALSE; restore_without_literal = TRUE;
+  AddMapping(2, "12345678901234567");
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(restore_fetches == 3 && missing_local && local_removals == 2);
+  restore_without_literal = FALSE; recovery_test = TRUE;
+  disk_map_available = TRUE; disk_map_rebuilding = TRUE; disk_count = 1; disk_uids[0] = 2;
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(restore_fetches == 4 && !missing_local && !disk_map_rebuilding);
   return 0;
 }
 '''
