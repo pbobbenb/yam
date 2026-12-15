@@ -10079,3 +10079,8 @@ msgstr "Synchronizing IMAP mailboxes on server '%s' failed."
 msgctxt "MSG_CO_IMAP_SETTINGS_IN_USE (2592//)"
 msgid "Please wait until the IMAP operation has finished before changing or closing the settings."
 msgstr "Please wait until the IMAP operation has finished before changing or closing the settings."
+
+#. PATH
+msgctxt "MSG_ER_DELETE_FOLDER_DIRECTORY (2593//)"
+msgid "Could not completely delete folder directory '%s'. Some files may remain on disk."
+msgstr "Could not completely delete folder directory '%s'. Some files may remain on disk."

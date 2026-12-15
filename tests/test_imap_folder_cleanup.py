@@ -10,6 +10,52 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPFolderCleanupTest(unittest.TestCase):
+    def test_folder_deletion_failure_is_reported(self):
+        source = (ROOT / "src/mui/MainFolderListtree.c").read_text()
+        start = source.index("        if(DeleteMailDir(folder->Fullpath, FALSE) == TRUE)")
+        end = source.index("\n      }\n    }\n    break;", start)
+        harness = r'''
+#include <assert.h>
+#include <string.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+#define DBF_FOLDER 0
+#define MSG_ER_DELETE_FOLDER_DIRECTORY 42
+#define tr(id) (id)
+#define W(...) ((void)0)
+struct Folder { const char *Fullpath; };
+static int delete_result, errors;
+static BOOL DeleteMailDir(const char *path, BOOL root) {
+  assert(!strcmp(path, "account/inbox") && root == FALSE);
+  return delete_result;
+}
+static void ER_NewError(int message, const char *path) {
+  assert(message == 42 && !strcmp(path, "account/inbox"));
+  errors++;
+}
+static int delete_folder(struct Folder *folder) {
+  BOOL cleanup_account_dir = FALSE;
+'''
+        main = r'''
+  return cleanup_account_dir;
+}
+int main(void) {
+  struct Folder folder = { "account/inbox" };
+  delete_result = TRUE;
+  assert(delete_folder(&folder) && errors == 0);
+  delete_result = FALSE;
+  assert(!delete_folder(&folder) && errors == 1);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            cfile, executable = pathlib.Path(tmp) / "check.c", pathlib.Path(tmp) / "check"
+            cfile.write_text(harness + source[start:end] + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(cfile), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_account_directory_is_persisted_in_folder_config(self):
         source = (ROOT / "src/YAM_FO.c").read_text(encoding="latin-1")
         load_start = source.index('else if(stricmp(buf, "IMAPAccountDir")')

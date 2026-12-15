@@ -37,6 +37,7 @@
 #include <mui/NListtree_mcc.h>
 
 #include "YAM.h"
+#include "YAM_error.h"
 #include "YAM_find.h"
 #include "YAM_mainFolder.h"
 
@@ -1121,7 +1122,10 @@ DECLARE(DeleteFolder)
         if(DeleteMailDir(folder->Fullpath, FALSE) == TRUE)
           cleanup_account_dir = TRUE;
         else
+        {
           W(DBF_FOLDER, "failed to delete folder directory '%s'", folder->Fullpath);
+          ER_NewError(tr(MSG_ER_DELETE_FOLDER_DIRECTORY), folder->Fullpath);
+        }
       }
     }
     break;
