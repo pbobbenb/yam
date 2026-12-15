@@ -26,9 +26,12 @@
 #include "YAM_folderconfig.h"
 #include "YAM_stringsizes.h"
 #include "YAM_utilities.h"
+#include "YAM_write.h"
 
+#include "mui/ReadMailGroup.h"
 #include "mui/YAMApplication.h"
 
+#include "Config.h"
 #include "FileInfo.h"
 #include "FolderList.h"
 #include "MailList.h"
@@ -57,6 +60,7 @@ struct IMAPUIDMapping
   unsigned long uid;
   unsigned int flags;
   char filenameKey[18];
+  BOOL serverPresent;
 };
 
 struct IMAPSyncState
@@ -103,6 +107,7 @@ enum IMAPSyncOperation
   IMAP_SYNC_SAVE,
   IMAP_SYNC_DELIVER,
   IMAP_SYNC_RECONCILE,
+  IMAP_SYNC_REMOVE_LOCAL,
   IMAP_SYNC_SAVE_UID_MAP,
   IMAP_SYNC_END
 };
@@ -1181,6 +1186,41 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
   if(request->operation == IMAP_SYNC_SAVE_UID_MAP)
     return request->state.uidMapDirty ? SaveIMAPUIDMap(folder, &request->state) : TRUE;
 
+  if(request->operation == IMAP_SYNC_REMOVE_LOCAL)
+  {
+    struct MailNode *node;
+    struct Mail *mail = NULL;
+    char mailPath[SIZE_PATHFILE];
+
+    if(MA_GetIndex(folder) == FALSE)
+      return FALSE;
+    LockMailListShared(folder->messages);
+    node = FindMailByFilename(folder->messages, request->filenameKey);
+    if(node != NULL)
+      mail = node->mail;
+    UnlockMailList(folder->messages);
+    if(mail == NULL)
+      return TRUE;
+
+    GetMailFile(mailPath, sizeof(mailPath), NULL, mail);
+    if(DeleteFile(mailPath) == DOSFALSE && IoErr() != ERROR_OBJECT_NOT_FOUND)
+    {
+      W(DBF_NET, "failed to remove server-deleted mail '%s'", mailPath);
+      return FALSE;
+    }
+
+    ReferenceMail(mail);
+    if(folder == GetCurrentFolder() && C->EmbeddedReadPane == TRUE)
+      DoMethod(G->MA->GUI.MN_EMBEDDEDREADPANE, MUIM_ReadMailGroup_Clear, MUIF_NONE);
+    SetWriteMailDataMailRef(mail, NULL);
+    RemoveMailFromFolder(mail, TRUE, TRUE);
+    DereferenceMail(mail);
+    DisplayStatistics(folder, TRUE);
+    if(folder == GetCurrentFolder())
+      MA_ChangeSelected(FALSE);
+    return TRUE;
+  }
+
   if(request->operation == IMAP_SYNC_RECONCILE)
   {
     struct MailNode *node;
@@ -1609,6 +1649,48 @@ static BOOL ReconcileIMAPStatus(struct Connection *conn, int *commandNumber,
   return TRUE;
 }
 
+static BOOL RemoveVanishedIMAPMessages(struct IMAPSyncRequest *request)
+{
+  struct IMAPUIDMapping **link = &request->state.uidMappings;
+
+  // Several UIDs can share one local file when their Message-IDs match.
+  while(*link != NULL)
+  {
+    struct IMAPUIDMapping *mapping = *link;
+    struct IMAPUIDMapping *other;
+    BOOL hasOtherAlias = FALSE;
+
+    if(mapping->serverPresent == TRUE)
+    {
+      link = &mapping->next;
+      continue;
+    }
+
+    for(other = request->state.uidMappings; other != NULL; other = other->next)
+    {
+      if(other != mapping &&
+         strcmp(other->filenameKey, mapping->filenameKey) == 0)
+      {
+        hasOtherAlias = TRUE;
+        break;
+      }
+    }
+
+    if(hasOtherAlias == FALSE)
+    {
+      strlcpy(request->filenameKey, mapping->filenameKey, sizeof(request->filenameKey));
+      if(SendIMAPSyncRequest(request, IMAP_SYNC_REMOVE_LOCAL) != TRUE)
+        return FALSE;
+    }
+
+    *link = mapping->next;
+    free(mapping);
+    request->state.uidMapDirty = TRUE;
+  }
+
+  return SendIMAPSyncRequest(request, IMAP_SYNC_SAVE_UID_MAP) == TRUE;
+}
+
 ///
 // select one remote mailbox and synchronize its messages and status flags
 static int SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode *msn,
@@ -1694,6 +1776,7 @@ static int SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode
       for(i = 0; i < count; i++)
       {
         const struct IMAPStatusFetchResult *status = FindIMAPStatusFetchResult(&batch, mappings[i]->uid);
+        mappings[i]->serverPresent = status != NULL;
         if(status != NULL)
         {
           request.uid = mappings[i]->uid;
@@ -1736,10 +1819,13 @@ static int SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode
         markAsNew = sameUIDValidity && uid > previousLastUID;
         if(FetchIMAPMessage(conn, commandNumber, &request, uid, markAsNew) == FALSE)
           goto out;
-        if((mapping = FindIMAPUIDMapping(state, uid)) != NULL &&
-           ReconcileIMAPStatus(conn, commandNumber, &request, mapping,
-                               request.statusFlags) == FALSE)
-          goto out;
+        if((mapping = FindIMAPUIDMapping(state, uid)) != NULL)
+        {
+          mapping->serverPresent = TRUE;
+          if(ReconcileIMAPStatus(conn, commandNumber, &request, mapping,
+                                 request.statusFlags) == FALSE)
+            goto out;
+        }
       }
 
     }
@@ -1753,6 +1839,9 @@ static int SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode
     lowUID = highUID + 1;
   }
 
+  // Defer removal until all mapped UIDs and newly downloaded messages were checked.
+  if(rebuildUIDMap == FALSE && RemoveVanishedIMAPMessages(&request) == FALSE)
+    goto out;
   result = TRUE;
 out:
   if(SendIMAPSyncRequest(&request, IMAP_SYNC_END) != TRUE)

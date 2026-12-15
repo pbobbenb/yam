@@ -63,6 +63,7 @@ int main(void) {
         harness = r'''
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 typedef int BOOL;
 typedef long IPTR;
@@ -73,11 +74,11 @@ typedef long IPTR;
 #define IMAP_SYNC_BUSY 2
 #define IMAP_MAILBOX_OTHER 5
 enum IMAPSyncOperation { IMAP_SYNC_BEGIN, IMAP_SYNC_SAVE, IMAP_SYNC_DELIVER,
-  IMAP_SYNC_RECONCILE, IMAP_SYNC_SAVE_UID_MAP, IMAP_SYNC_END };
+  IMAP_SYNC_RECONCILE, IMAP_SYNC_REMOVE_LOCAL, IMAP_SYNC_SAVE_UID_MAP, IMAP_SYNC_END };
 struct MailServerNode { int unused; };
 struct Connection { int unused; };
 struct IMAPSelection { unsigned long uidValidity, uidNext; };
-struct IMAPUIDMapping { struct IMAPUIDMapping *next; unsigned long uid; unsigned int flags; char filenameKey[18]; };
+struct IMAPUIDMapping { struct IMAPUIDMapping *next; unsigned long uid; unsigned int flags; char filenameKey[18]; BOOL serverPresent; };
 struct IMAPStatusFetchResult { unsigned long uid; unsigned int statusFlags; };
 struct IMAPStatusFetchBatch { struct IMAPStatusFetchResult results[IMAP_UID_BATCH_SIZE]; size_t count; };
 struct IMAPSyncState { unsigned long uidValidity, lastUID; char mailbox[SIZE_PATHFILE];
@@ -90,12 +91,23 @@ struct IMAPSyncRequest {
   char filenameKey[18]; unsigned int statusFlags;
 };
 static int begins, saves, map_saves, ends, fetches, searches, closes, fail_uid, fail_end, begin_status = TRUE;
-static unsigned long saved_uid, initial_validity, initial_last_uid;
+static int fail_status_fetch, status_calls, local_removals, introduce_alias;
+static unsigned long saved_uid, initial_validity, initial_last_uid, selection_next = 5;
 static BOOL initial_map_available;
 static BOOL marked_new;
-static void FreeIMAPUIDMappings(struct IMAPSyncState *state) { state->uidMappings = NULL; }
+static struct IMAPUIDMapping *initial_mappings;
+static char removed_key[18];
+static void FreeIMAPUIDMappings(struct IMAPSyncState *state) {
+  while (state->uidMappings) {
+    struct IMAPUIDMapping *next = state->uidMappings->next;
+    free(state->uidMappings); state->uidMappings = next;
+  }
+}
 static struct IMAPUIDMapping *FindIMAPUIDMapping(const struct IMAPSyncState *state, unsigned long uid) {
-  (void)state; (void)uid; return NULL;
+  struct IMAPUIDMapping *mapping;
+  for (mapping = state->uidMappings; mapping; mapping = mapping->next)
+    if (mapping->uid == uid) return mapping;
+  return NULL;
 }
 static BOOL SetIMAPUIDMapping(struct IMAPSyncState *state, unsigned long uid, const char *key, unsigned int flags) {
   (void)state; (void)uid; (void)key; (void)flags; return TRUE;
@@ -103,11 +115,23 @@ static BOOL SetIMAPUIDMapping(struct IMAPSyncState *state, unsigned long uid, co
 static unsigned int GetIMAPStatusFlags(unsigned int flags) { return flags & 7; }
 static BOOL FetchIMAPStatusBatch(struct Connection *c, int *n, struct IMAPUIDMapping *const mappings[],
                                 size_t count, struct IMAPStatusFetchBatch *batch) {
-  (void)c; (void)n; (void)mappings; (void)count; batch->count = 0; return TRUE;
+  size_t i;
+  (void)c; (void)n; batch->count = 0;
+  status_calls++;
+  if (fail_status_fetch && status_calls == fail_status_fetch) return FALSE;
+  for (i = 0; i < count; i++)
+    if (mappings[i]->uid == 2) {
+      batch->results[batch->count].uid = 2;
+      batch->results[batch->count++].statusFlags = 0;
+    }
+  return TRUE;
 }
 static const struct IMAPStatusFetchResult *FindIMAPStatusFetchResult(
     const struct IMAPStatusFetchBatch *batch, unsigned long uid) {
-  (void)batch; (void)uid; return NULL;
+  size_t i;
+  for (i = 0; i < batch->count; i++)
+    if (batch->results[i].uid == uid) return &batch->results[i];
+  return NULL;
 }
 static BOOL StoreIMAPStatusFlags(struct Connection *c, int *n, unsigned long uid,
                                  unsigned int add, unsigned int remove) {
@@ -123,11 +147,16 @@ static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *r, enum IMAPSyncOperatio
     r->state.uidValidity = initial_validity;
     r->state.lastUID = initial_last_uid;
     r->state.uidMapAvailable = initial_map_available;
+    r->state.uidMappings = initial_mappings; initial_mappings = NULL;
     return begin_status;
   }
   if (op == IMAP_SYNC_SAVE) { saves++; saved_uid = r->state.lastUID; return TRUE; }
   if (op == IMAP_SYNC_SAVE_UID_MAP) { map_saves++; r->state.uidMapAvailable = TRUE; return TRUE; }
-  assert(op == IMAP_SYNC_END); ends++; return !fail_end;
+  if (op == IMAP_SYNC_RECONCILE) { r->foundMail = FALSE; return TRUE; }
+  if (op == IMAP_SYNC_REMOVE_LOCAL) {
+    local_removals++; strcpy(removed_key, r->filenameKey); return TRUE;
+  }
+  assert(op == IMAP_SYNC_END); ends++; FreeIMAPUIDMappings(&r->state); return !fail_end;
 }
 static BOOL AppendQuotedString(char **p, size_t *remaining, const char *s, BOOL space) {
   int n; (void)space; n = snprintf(*p, *remaining, "\"%s\"", s);
@@ -141,7 +170,7 @@ static BOOL SendIMAPCommand(struct Connection *c, int *n, const char *cmd, BOOL 
   (void)c; (void)n; (void)sensitive; (void)handler;
   if (!strncmp(cmd, "SELECT ", 7)) {
     struct IMAPSelection *sel = data;
-    assert(!strcmp(cmd, "SELECT \"INBOX\"")); sel->uidValidity = 123; sel->uidNext = 5;
+    assert(!strcmp(cmd, "SELECT \"INBOX\"")); sel->uidValidity = 123; sel->uidNext = selection_next;
   } else if (!strncmp(cmd, "UID SEARCH ", 11)) {
     struct IMAPSearchResult *search = data;
     unsigned long low, high, candidates[] = {2, 4};
@@ -156,7 +185,12 @@ static BOOL SendIMAPCommand(struct Connection *c, int *n, const char *cmd, BOOL 
 }
 static BOOL FetchIMAPMessage(struct Connection *c, int *n, struct IMAPSyncRequest *r,
                              unsigned long uid, BOOL mark) {
-  (void)c; (void)n; (void)r; fetches++; marked_new = mark;
+  (void)c; (void)n; fetches++; marked_new = mark;
+  if (introduce_alias && uid == 4) {
+    struct IMAPUIDMapping *mapping = calloc(1, sizeof(*mapping)); assert(mapping);
+    mapping->uid = uid; strcpy(mapping->filenameKey, "76543210987654321");
+    mapping->next = r->state.uidMappings; r->state.uidMappings = mapping;
+  }
   return uid != (unsigned long)fail_uid;
 }
 static struct Connection connection;
@@ -164,6 +198,11 @@ static struct Connection *ConnectToIMAPServer(struct MailServerNode *s, int *n) 
   (void)s; (void)n; return &connection;
 }
 static void DeleteConnection(struct Connection *c) { assert(c == &connection); closes++; }
+static void AddMapping(unsigned long uid, const char *key) {
+  struct IMAPUIDMapping *mapping = calloc(1, sizeof(*mapping)); assert(mapping);
+  mapping->uid = uid; strcpy(mapping->filenameKey, key);
+  mapping->next = initial_mappings; initial_mappings = mapping;
+}
 '''
         main = r'''
 int main(void) {
@@ -186,6 +225,43 @@ int main(void) {
   fail_end = 0; initial_validity = 123; initial_map_available = TRUE; initial_last_uid = 2;
   assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
   assert(searches == 4 && fetches == 7 && marked_new && saved_uid == 4 && ends == 4);
+  initial_last_uid = 4;
+  AddMapping(1, "12345678901234567");
+  AddMapping(2, "12345678901234567");
+  AddMapping(3, "76543210987654321");
+  fail_status_fetch = 1;
+  assert(!SyncIMAPFolder(&server, "INBOX", '/', 42) && local_removals == 0);
+  fail_status_fetch = 0; status_calls = 0;
+  AddMapping(1, "12345678901234567");
+  AddMapping(2, "12345678901234567");
+  AddMapping(3, "76543210987654321");
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(local_removals == 1 && !strcmp(removed_key, "76543210987654321"));
+  {
+    unsigned long i;
+    selection_next = 102; initial_last_uid = 101;
+    for (i = 1; i <= 101; i++) AddMapping(i, "33333333333333333");
+    status_calls = 0; fail_status_fetch = 2;
+    assert(!SyncIMAPFolder(&server, "INBOX", '/', 42) && local_removals == 1);
+    fail_status_fetch = 0; status_calls = 0;
+    for (i = 1; i <= 101; i++) AddMapping(i, "33333333333333333");
+    assert(SyncIMAPFolder(&server, "INBOX", '/', 42) && local_removals == 1);
+    selection_next = 5;
+  }
+  initial_last_uid = 0; fail_uid = 4;
+  AddMapping(3, "76543210987654321");
+  assert(!SyncIMAPFolder(&server, "INBOX", '/', 42) && local_removals == 1);
+  fail_uid = 0; initial_last_uid = 4;
+  AddMapping(1, "12345678901234567");
+  AddMapping(3, "12345678901234567");
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42) && local_removals == 2);
+  initial_last_uid = 3; introduce_alias = 1;
+  AddMapping(3, "76543210987654321");
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42) && local_removals == 2);
+  introduce_alias = 0; initial_last_uid = 4;
+  AddMapping(3, "76543210987654321");
+  initial_validity = 122;
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42) && local_removals == 2);
   return 0;
 }
 '''

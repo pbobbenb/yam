@@ -174,10 +174,14 @@ typedef long IPTR;
 #define SFLAG_MARKED 8
 #define FOFL_MODIFY 4
 #define DOSFALSE 0
+#define ERROR_OBJECT_NOT_FOUND 205
 #define MUIM_YAMApplication_EnsureIMAPFolder 1
 #define MUIM_NList_InsertSingle 2
+#define MUIM_ReadMailGroup_Clear 3
+#define MUIF_NONE 0
 #define MUIV_NList_Insert_Sorted 0
 #define setFlag(flags, flag) ((flags) |= (flag))
+#define W(...) ((void)0)
 struct Folder { int ID, Flags, Total, Unread, New;
   unsigned long imapSyncGeneration;
   BOOL imapEditing;
@@ -190,8 +194,11 @@ struct ExtendedMail { struct Mail Mail; char *messageID; };
 static struct Folder folder = { .ID = 12, .imapAccountKey = "account", .imapMailbox = "INBOX" };
 static struct Folder replacement = { .ID = 12, .imapAccountKey = "account", .imapMailbox = "INBOX" };
 static struct Folder *current = &folder;
-static struct { struct { struct { void *PG_MAILLIST; } GUI; } *MA; void *App, *folders; } global, *G = &global;
-static int fail_copy, fail_update, fail_new, fail_add, delete_count, saves;
+static struct { struct { struct { void *PG_MAILLIST, *MN_EMBEDDEDREADPANE; } GUI; } *MA; void *App, *folders; } global, *G = &global;
+static struct { BOOL EmbeddedReadPane; } config, *C = &config;
+static int fail_copy, fail_update, fail_new, fail_add, fail_delete, fail_index, delete_count, saves;
+static int delete_error;
+static int removed_mails, selection_updates;
 static struct ExtendedMail examined;
 static struct Mail cloned;
 static struct Mail *currentMail;
@@ -247,7 +254,20 @@ static struct MailNode *FindMailByFilename(void *list, const char *filename) {
   }
   return NULL;
 }
-static BOOL MA_GetIndex(struct Folder *f) { (void)f; return TRUE; }
+static BOOL MA_GetIndex(struct Folder *f) { (void)f; return !fail_index; }
+static void GetMailFile(char *out, size_t size, const struct Folder *f, const struct Mail *m) {
+  (void)f; snprintf(out, size, "%s", m->MailFile);
+}
+static void ReferenceMail(struct Mail *m) { (void)m; }
+static void DereferenceMail(struct Mail *m) { (void)m; }
+static BOOL SetWriteMailDataMailRef(const struct Mail *m, const struct Mail *newref) {
+  (void)m; (void)newref; return TRUE;
+}
+static void RemoveMailFromFolder(struct Mail *m, BOOL closeWindows, BOOL checkConnections) {
+  assert(m == currentMail && closeWindows && checkConnections);
+  currentMail = NULL; removed_mails++;
+}
+static void MA_ChangeSelected(BOOL force) { assert(!force); selection_updates++; }
 static BOOL MA_NewMailFile(struct Folder *f, char *path, size_t size) {
   (void)f; snprintf(path, size, "message"); return !fail_new;
 }
@@ -286,7 +306,11 @@ static BOOL AddMailToFolder(struct Mail *m, struct Folder *f) {
 static struct Folder *GetCurrentFolder(void) { return NULL; }
 static void DisplayStatistics(struct Folder *f, BOOL b) { (void)f; (void)b; }
 static void MA_FreeEMailStruct(struct ExtendedMail *m) { (void)m; }
-static int DeleteFile(const char *path) { remove(path); delete_count++; return 1; }
+static int DeleteFile(const char *path) {
+  delete_count++; if (fail_delete) { delete_error = fail_delete; return 0; }
+  remove(path); return 1;
+}
+static int IoErr(void) { return delete_error; }
 '''
         main = r'''
 int main(void) {
@@ -329,6 +353,22 @@ int main(void) {
     assert(ProcessIMAPSyncRequest(&req) && req.foundMail && req.localFlags == 1);
     currentMail = NULL;
     assert(ProcessIMAPSyncRequest(&req) && !req.foundMail);
+
+    req.operation = IMAP_SYNC_REMOVE_LOCAL;
+    currentMail = &mail; fail_index = 1;
+    assert(!ProcessIMAPSyncRequest(&req) && currentMail == &mail && removed_mails == 0);
+    {
+      FILE *fh = fopen(mail.MailFile, "wb");
+      assert(fh); fclose(fh);
+    }
+    fail_index = 0; fail_delete = 1;
+    assert(!ProcessIMAPSyncRequest(&req) && currentMail == &mail && removed_mails == 0);
+    fail_delete = 0;
+    assert(ProcessIMAPSyncRequest(&req) && currentMail == NULL && removed_mails == 1);
+    assert(ProcessIMAPSyncRequest(&req) && removed_mails == 1 && selection_updates == 0);
+    currentMail = &mail; fail_delete = ERROR_OBJECT_NOT_FOUND;
+    assert(ProcessIMAPSyncRequest(&req) && currentMail == NULL && removed_mails == 2);
+    fail_delete = 0;
   }
   req.operation = IMAP_SYNC_SAVE; assert(ProcessIMAPSyncRequest(&req) && saves == 1);
   current = NULL; assert(!ProcessIMAPSyncRequest(&req));
