@@ -1138,7 +1138,8 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
 
   ENTER();
 
-  if(strlcpy(prefix, msg->mailbox, sizeof(prefix)) >= sizeof(prefix))
+  if(strlen(msg->mailbox) >= sizeof(folder->imapMailbox) ||
+     strlcpy(prefix, msg->mailbox, sizeof(prefix)) >= sizeof(prefix))
     goto out;
 
   BuildIMAPFolderNames(msg->msn, "", path, sizeof(path), name, sizeof(name));
@@ -1213,17 +1214,35 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
 
   {
     enum FolderType iconType = IMAPIconType(msg->kind);
-    if(folder->imapIconType != iconType || strcmp(folder->imapAccountDir, account->imapAccountDir) != 0)
+    if(folder->imapMailbox[0] != '\0' &&
+       (strcmp(folder->imapMailbox, msg->mailbox) != 0 ||
+        strcmp(folder->imapAccountKey, account->imapAccountKey) != 0))
+      goto out;
+    if(folder->imapIconType != iconType || strcmp(folder->imapAccountDir, account->imapAccountDir) != 0 ||
+       strcmp(folder->imapAccountKey, account->imapAccountKey) != 0 ||
+       strcmp(folder->imapMailbox, msg->mailbox) != 0 ||
+       folder->imapDelimiter != (unsigned char)delimiter)
     {
       enum FolderType oldIconType = folder->imapIconType;
       char oldAccountDir[SIZE_FILE];
+      char oldAccountKey[sizeof(folder->imapAccountKey)];
+      char oldMailbox[sizeof(folder->imapMailbox)];
+      unsigned char oldDelimiter = folder->imapDelimiter;
       strlcpy(oldAccountDir, folder->imapAccountDir, sizeof(oldAccountDir));
+      strlcpy(oldAccountKey, folder->imapAccountKey, sizeof(oldAccountKey));
+      strlcpy(oldMailbox, folder->imapMailbox, sizeof(oldMailbox));
       folder->imapIconType = iconType;
       strlcpy(folder->imapAccountDir, account->imapAccountDir, sizeof(folder->imapAccountDir));
+      strlcpy(folder->imapAccountKey, account->imapAccountKey, sizeof(folder->imapAccountKey));
+      strlcpy(folder->imapMailbox, msg->mailbox, sizeof(folder->imapMailbox));
+      folder->imapDelimiter = (unsigned char)delimiter;
       if(FO_SaveConfig(folder) == FALSE)
       {
         folder->imapIconType = oldIconType;
         strlcpy(folder->imapAccountDir, oldAccountDir, sizeof(folder->imapAccountDir));
+        strlcpy(folder->imapAccountKey, oldAccountKey, sizeof(folder->imapAccountKey));
+        strlcpy(folder->imapMailbox, oldMailbox, sizeof(folder->imapMailbox));
+        folder->imapDelimiter = oldDelimiter;
         goto out;
       }
     }

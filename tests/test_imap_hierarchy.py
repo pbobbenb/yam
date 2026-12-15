@@ -166,6 +166,8 @@ struct Folder {
   int type, marker, imageUpdates;
   enum FolderType imapIconType;
   char Name[SIZE_NAME], Path[SIZE_PATHFILE], Fullpath[SIZE_PATHFILE], imapAccountKey[40], imapAccountDir[SIZE_FILE];
+  char imapMailbox[SIZE_PATHFILE];
+  unsigned char imapDelimiter;
   struct FolderNode *self, *parent;
   struct MUI_NListtree_TreeNode *Treenode;
 };
@@ -283,6 +285,9 @@ int main(void) {
   assert(!strcmp(inbox->Path, "Account/INBOX"));
   assert(inbox->type == FT_CUSTOM && inbox->imapIconType == FT_INCOMING);
   assert(!strcmp(inbox->imapAccountDir, "Account"));
+  assert(!strcmp(inbox->imapAccountKey, "key:") && !strcmp(inbox->imapMailbox, "INBOX"));
+  assert(inbox->imapDelimiter == 0);
+  assert(!strcmp(arkiv->imapMailbox, "Arkiv") && arkiv->imapDelimiter == '.');
   assert(saved_icon_type == FT_INCOMING && inbox->imageUpdates == 1);
   custom = EnsureIMAPGroup("custom", "Custom", account);
   inbox->parent = custom->self;
@@ -343,6 +348,14 @@ int main(void) {
   assert(!EnsureIMAPFolder(&msg) && fau->imapAccountDir[0] == 0);
   fail_save = 0;
   assert(EnsureIMAPFolder(&msg) && !strcmp(fau->imapAccountDir, "Account"));
+  msg.delimiter = '/'; fail_save = 1;
+  assert(!EnsureIMAPFolder(&msg) && fau->imapDelimiter == '.');
+  fail_save = 0;
+  assert(EnsureIMAPFolder(&msg) && fau->imapDelimiter == '/');
+  msg.delimiter = '.';
+  strcpy(fau->imapMailbox, "Another");
+  assert(!EnsureIMAPFolder(&msg) && !strcmp(fau->imapMailbox, "Another"));
+  strcpy(fau->imapMailbox, "Bulk");
   msg.mailbox = "Regular"; msg.kind = IMAP_MAILBOX_OTHER;
   fau = (struct Folder *)EnsureIMAPFolder(&msg);
   assert(fau && !strcmp(fau->Name, "Regular"));
@@ -354,6 +367,42 @@ int main(void) {
 }
 '''
         run_c(harness + KINDS + code + main)
+
+    def test_mailbox_identity_encoding_round_trip(self):
+        source = (ROOT / "src/YAM_FO.c").read_text(encoding="latin-1")
+        code = section(source, "static BOOL LoadIMAPMailboxName(",
+                       "/// FO_LoadConfig")
+        harness = r'''
+#include <assert.h>
+#include <ctype.h>
+#include <stdio.h>
+#include <string.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+'''
+        main = r'''
+int main(void) {
+  char line[256], decoded[64] = "unchanged";
+  FILE *f = tmpfile();
+  assert(f);
+  SaveIMAPMailboxName(f, " leading space / \xc3\xa5 ");
+  rewind(f);
+  assert(fgets(line, sizeof(line), f));
+  line[strcspn(line, "\n")] = 0;
+  assert(LoadIMAPMailboxName(decoded, sizeof(decoded), line + strlen("IMAPMailbox    = ")));
+  assert(!strcmp(decoded, " leading space / \xc3\xa5 "));
+  strcpy(decoded, "unchanged");
+  assert(!LoadIMAPMailboxName(decoded, sizeof(decoded), "0"));
+  assert(!LoadIMAPMailboxName(decoded, sizeof(decoded), "20ZZ"));
+  assert(!LoadIMAPMailboxName(decoded, sizeof(decoded), "000A"));
+  assert(!LoadIMAPMailboxName(decoded, 1, "20"));
+  assert(!strcmp(decoded, "unchanged"));
+  fclose(f);
+  return 0;
+}
+'''
+        run_c(harness + code + main)
 
     def test_folder_icons_follow_unread_and_respect_custom_images(self):
         source = (ROOT / "src/YAM_FO.c").read_text(encoding="latin-1")
@@ -409,7 +458,7 @@ int main(void) {
         load = section(source, 'else if(stricmp(buf, "IMAPIconType")',
                        '          else if(stricmp(buf, "XPKType")').replace("else if", "if", 1)
         save = section(source, "    if(fo->imapIconType != FT_CUSTOM)",
-                       '    fprintf(fh, "Mode')
+                       "    if(fo->imapMailbox[0]")
         harness = r'''
 #include <assert.h>
 #include <stdio.h>

@@ -385,6 +385,47 @@ int FO_GetFolderPosition(struct Folder *findfo, BOOL withGroups)
 }
 
 ///
+static BOOL LoadIMAPMailboxName(char *dest, size_t size, const char *encoded)
+{
+  size_t length = strlen(encoded);
+  size_t i;
+
+  if((length & 1) != 0 || length / 2 >= size)
+    return FALSE;
+
+  for(i = 0; i < length; i += 2)
+  {
+    unsigned int high, low;
+    char a = encoded[i], b = encoded[i + 1];
+
+    if(!isxdigit((unsigned char)a) || !isxdigit((unsigned char)b))
+      return FALSE;
+    high = isdigit((unsigned char)a) ? a - '0' : toupper((unsigned char)a) - 'A' + 10;
+    low = isdigit((unsigned char)b) ? b - '0' : toupper((unsigned char)b) - 'A' + 10;
+    if((high << 4 | low) < 0x20 || (high << 4 | low) == 0x7f)
+      return FALSE;
+  }
+
+  for(i = 0; i < length; i += 2)
+  {
+    char a = encoded[i], b = encoded[i + 1];
+    unsigned int high = isdigit((unsigned char)a) ? a - '0' : toupper((unsigned char)a) - 'A' + 10;
+    unsigned int low = isdigit((unsigned char)b) ? b - '0' : toupper((unsigned char)b) - 'A' + 10;
+    dest[i / 2] = (char)(high << 4 | low);
+  }
+  dest[length / 2] = '\0';
+  return TRUE;
+}
+
+static void SaveIMAPMailboxName(FILE *fh, const char *mailbox)
+{
+  const unsigned char *p;
+  fprintf(fh, "IMAPMailbox    = ");
+  for(p = (const unsigned char *)mailbox; *p != '\0'; p++)
+    fprintf(fh, "%02X", (unsigned int)*p);
+  fputc('\n', fh);
+}
+
 /// FO_LoadConfig
 //  Loads folder configuration from .fconfig file
 BOOL FO_LoadConfig(struct Folder *fo)
@@ -439,6 +480,13 @@ BOOL FO_LoadConfig(struct Folder *fo)
           else if(stricmp(buf, "Password") == 0)       strlcpy(fo->Password, Decrypt(value), sizeof(fo->Password));
           else if(stricmp(buf, "Type") == 0)           fo->Type = atoi(value);
           else if(stricmp(buf, "IMAPAccountDir") == 0) strlcpy(fo->imapAccountDir, value, sizeof(fo->imapAccountDir));
+          else if(stricmp(buf, "IMAPAccountKey") == 0) strlcpy(fo->imapAccountKey, value, sizeof(fo->imapAccountKey));
+          else if(stricmp(buf, "IMAPMailbox") == 0)
+          {
+            if(LoadIMAPMailboxName(fo->imapMailbox, sizeof(fo->imapMailbox), value) == FALSE)
+              W(DBF_FOLDER, "invalid IMAP mailbox identity in '%s'", fname);
+          }
+          else if(stricmp(buf, "IMAPDelimiter") == 0)  fo->imapDelimiter = (unsigned char)strtoul(value, NULL, 10);
           else if(stricmp(buf, "IMAPIconType") == 0)
           {
             int type = atoi(value);
@@ -539,6 +587,12 @@ BOOL FO_SaveConfig(const struct Folder *fo)
       fprintf(fh, "IMAPAccountDir = %s\n", fo->imapAccountDir);
     if(fo->imapIconType != FT_CUSTOM)
       fprintf(fh, "IMAPIconType   = %d\n", fo->imapIconType);
+    if(fo->imapMailbox[0] != '\0')
+    {
+      fprintf(fh, "IMAPAccountKey = %s\n", fo->imapAccountKey);
+      SaveIMAPMailboxName(fh, fo->imapMailbox);
+      fprintf(fh, "IMAPDelimiter  = %u\n", (unsigned int)fo->imapDelimiter);
+    }
     fprintf(fh, "Mode           = %d\n", fo->Mode);
     fprintf(fh, "Sort1          = %d\n", fo->Sort[0]);
     fprintf(fh, "Sort2          = %d\n", fo->Sort[1]);
@@ -554,14 +608,20 @@ BOOL FO_SaveConfig(const struct Folder *fo)
     fprintf(fh, "MLSignatureID  = %08x\n", fo->MLSignature != NULL ? fo->MLSignature->id : 0);
     fprintf(fh, "WriteIntro     = %s\n", fo->WriteIntro);
     fprintf(fh, "WriteGreetings = %s\n", fo->WriteGreetings);
-    fclose(fh);
+    if(fclose(fh) == 0)
+    {
+      AddPath(fname, fo->Fullpath, ".index", sizeof(fname));
 
-    AddPath(fname, fo->Fullpath, ".index", sizeof(fname));
+      if(!isModified(fo))
+        SetFileDate(fname, DateStamp(&ds));
 
-    if(!isModified(fo))
-      SetFileDate(fname, DateStamp(&ds));
-
-    result = TRUE;
+      result = TRUE;
+    }
+    else
+    {
+      E(DBF_FOLDER, "couldn't write folder config file '%s' (%s)", fname, strerror(errno));
+      ER_NewError(tr(MSG_ER_CantCreateFile), fname);
+    }
   }
   else
   {
