@@ -21,6 +21,7 @@
 #include <proto/dos.h>
 #include <proto/exec.h>
 
+#include "extrasrc.h"
 #include "YAM.h"
 #include "YAM_error.h"
 #include "YAM_mainFolder.h"
@@ -35,6 +36,7 @@
 #include "MailList.h"
 #include "MailServers.h"
 #include "MethodStack.h"
+#include "Threads.h"
 #include "tcp/Connection.h"
 #include "tcp/imap.h"
 #include "tcp/imap_status.h"
@@ -947,6 +949,246 @@ static BOOL SaveIMAPSyncStateLocked(const struct IMAPSyncState *state, const str
   return success;
 }
 
+static BOOL IMAPFolderHasNoMessages(const struct Folder *folder)
+{
+  APTR context;
+  BOOL empty = TRUE;
+  LONG error;
+
+  if(folder->Total != 0)
+    return FALSE;
+  context = ObtainDirContextTags(EX_StringName, (IPTR)folder->Fullpath,
+                                  EX_DataFields, EXF_TYPE|EXF_NAME, TAG_DONE);
+  if(context == NULL)
+    return FALSE;
+  {
+    struct ExamineData *ed;
+    while((ed = ExamineDir(context)) != NULL)
+    {
+      const char *name = (const char *)ed->Name;
+      if(EXD_IS_FILE(ed) &&
+         (isValidMailFile(name) ||
+          strnicmp(name, IMAP_DOWNLOAD_PREFIX, strlen(IMAP_DOWNLOAD_PREFIX)) == 0))
+      {
+        empty = FALSE;
+        break;
+      }
+    }
+  }
+  error = IoErr();
+  if(empty && error != 0 && error != ERROR_NO_MORE_ENTRIES)
+    empty = FALSE;
+  ReleaseDirContext(context);
+  return empty;
+}
+
+static int IMAPPrepareTracking(struct IMAPTrackingRequest *request)
+{
+  struct IMAPSyncState state;
+  struct IMAPStatus status = { 0 };
+  enum IMAPStatusResult loaded;
+  char path[SIZE_PATHFILE];
+  BOOL freshRequired = FALSE;
+  int result = IMAP_TRACK_ERROR;
+
+  if(IsMainThread() == FALSE || !MA_GetIndex(request->folder))
+    return IMAP_TRACK_ERROR;
+  AddPath(path, request->folder->Fullpath, IMAP_STATUS_FILE, sizeof(path));
+  ObtainSemaphore(G->globalSemaphore);
+  if(!LoadIMAPSyncState(request->server, request->mailbox, request->folder, &state))
+    goto out;
+  loaded = IMAPStatusLoad(path, &status);
+  if(loaded == IMAP_STATUS_ERROR)
+    goto out;
+
+  if(state.version == 1)
+  {
+    freshRequired = TRUE;
+    goto out;
+  }
+  if(state.version == 0)
+  {
+    if(!IMAPFolderHasNoMessages(request->folder))
+    {
+      freshRequired = TRUE;
+      goto out;
+    }
+    if(loaded == IMAP_STATUS_MISSING)
+    {
+      status.uidValidity = request->uidValidity;
+      if(strlcpy(status.hostname, request->server->hostname, sizeof(status.hostname)) >= sizeof(status.hostname) ||
+         strlcpy(status.username, request->server->username, sizeof(status.username)) >= sizeof(status.username) ||
+         strlcpy(status.mailbox, request->mailbox, sizeof(status.mailbox)) >= sizeof(status.mailbox) ||
+         !IMAPStatusSave(path, &status))
+        goto out;
+    }
+    else if(!IMAPStatusMatchesMailbox(&status, request->server->hostname,
+                                      request->server->username, request->mailbox,
+                                      request->uidValidity) ||
+            status.count != 0)
+    {
+      freshRequired = TRUE;
+      goto out;
+    }
+    state.version = 2;
+    state.uidValidity = request->uidValidity;
+    state.lastUID = 0;
+    if(!SaveIMAPSyncState(&state, request->folder))
+      goto out;
+  }
+  else if(state.version != 2 || state.uidValidity != request->uidValidity ||
+          loaded != IMAP_STATUS_OK ||
+          !IMAPStatusMatchesMailbox(&status, request->server->hostname,
+                                    request->server->username, request->mailbox,
+                                    request->uidValidity))
+  {
+    goto out;
+  }
+  result = IMAP_TRACK_READY;
+
+out:
+  IMAPStatusFree(&status);
+  ReleaseSemaphore(G->globalSemaphore);
+  if(result == IMAP_TRACK_ERROR)
+    ER_NewError(tr(freshRequired ? MSG_CO_IMAP_TRACKING_UNAVAILABLE : MSG_CO_IMAP_STATUS_ERROR),
+                request->mailbox);
+  return result;
+}
+
+static BOOL IMAPMailIsLoaded(const struct Folder *folder, const char *filename)
+{
+  BOOL found;
+  LockMailList(folder->messages);
+  found = FindMailByFilename(folder->messages, filename) != NULL;
+  UnlockMailList(folder->messages);
+  return found;
+}
+
+static int IMAPCommitTracking(struct IMAPTrackingRequest *request)
+{
+  struct IMAPStatus status = { 0 };
+  struct IMAPStatusEntry *entry;
+  struct ExtendedMail *email = NULL;
+  struct Mail *mail = NULL;
+  char temporaryName[32];
+  char temporaryPath[SIZE_PATHFILE];
+  char finalName[SIZE_MFILE];
+  char finalPath[SIZE_PATHFILE];
+  unsigned int flags = request->flags;
+  int nameLength;
+  int result = IMAP_TRACK_ERROR;
+
+  if(IsMainThread() == FALSE || request->uid == 0 || !MA_GetIndex(request->folder))
+    return IMAP_TRACK_ERROR;
+
+  if(request->markAsNew && (flags & SFLAG_READ) == 0)
+    setFlag(flags, SFLAG_NEW);
+  nameLength = snprintf(temporaryName, sizeof(temporaryName), "%s%lu",
+                        IMAP_DOWNLOAD_PREFIX, request->uid);
+  if(nameLength < 0 || (size_t)nameLength >= sizeof(temporaryName))
+    return IMAP_TRACK_ERROR;
+  AddPath(temporaryPath, request->folder->Fullpath, temporaryName, sizeof(temporaryPath));
+
+  if(IMAPStatusLoadFolder(request->folder, &status) != IMAP_STATUS_OK)
+    goto out;
+  if(request->server == NULL || request->mailbox == NULL ||
+     !IMAPStatusMatchesMailbox(&status, request->server->hostname,
+                               request->server->username, request->mailbox,
+                               request->uidValidity))
+    goto out;
+  entry = IMAPStatusFindUID(&status, request->uid);
+  if(entry != NULL)
+  {
+    if(strlcpy(finalName, entry->filename, sizeof(finalName)) >= sizeof(finalName))
+      goto out;
+  }
+  else
+  {
+    if(MA_NewMailFile(request->folder, finalPath, sizeof(finalPath)) == FALSE ||
+       strlcpy(finalName, FilePart(finalPath), sizeof(finalName)) >= sizeof(finalName) ||
+       !IMAPStatusReserveMail(request->folder, request->uid, flags, finalName,
+                              finalName, sizeof(finalName)))
+      goto out;
+    IMAPStatusFree(&status);
+    if(IMAPStatusLoadFolder(request->folder, &status) != IMAP_STATUS_OK)
+      goto out;
+    entry = IMAPStatusFindUID(&status, request->uid);
+    if(entry == NULL)
+      goto out;
+    strlcpy(finalName, entry->filename, sizeof(finalName));
+  }
+  AddPath(finalPath, request->folder->Fullpath, finalName, sizeof(finalPath));
+
+  if(FileExists(finalPath) == FALSE)
+  {
+    if(FileExists(temporaryPath) == FALSE || Rename(temporaryPath, finalPath) == DOSFALSE)
+      goto out;
+  }
+
+  if(IMAPMailIsLoaded(request->folder, finalName))
+  {
+    if(FileExists(temporaryPath) == TRUE)
+      DeleteFile(temporaryPath);
+    result = IMAP_TRACK_READY;
+    goto out;
+  }
+
+  if((email = MA_ExamineMail(request->folder, finalName, FALSE)) == NULL ||
+     (mail = CloneMail(&email->Mail)) == NULL)
+    goto out;
+  GetSysTimeUTC(&mail->transDate);
+  mail->sflags = entry->localFlags;
+  setPERValue(mail, entry->permanent);
+  if(!AddMailToFolderChecked(mail, request->folder))
+  {
+    FreeMail(mail);
+    mail = NULL;
+    goto out;
+  }
+
+  if(request->folder == GetCurrentFolder())
+    PushMethodOnStack(G->MA->GUI.PG_MAILLIST, 3, MUIM_NList_InsertSingle,
+                      mail, MUIV_NList_Insert_Sorted);
+  PushMethodOnStack(G->App, 3, MUIM_YAMApplication_DisplayStatistics,
+                    request->folder, TRUE);
+  if(FileExists(temporaryPath) == TRUE)
+    DeleteFile(temporaryPath);
+  result = IMAP_TRACK_READY;
+
+out:
+  if(email != NULL)
+    MA_FreeEMailStruct(email);
+  IMAPStatusFree(&status);
+  if(result != IMAP_TRACK_READY)
+    ER_NewError(tr(MSG_CO_IMAP_STATUS_ERROR), request->folder->Name);
+  return result;
+}
+
+int IMAPProcessTracking(struct IMAPTrackingRequest *request)
+{
+  if(request == NULL || IsMainThread() == FALSE)
+    return IMAP_TRACK_ERROR;
+  if(request->action == IMAP_TRACK_PREPARE)
+    return IMAPPrepareTracking(request);
+  if(request->action == IMAP_TRACK_COMMIT)
+    return IMAPCommitTracking(request);
+  return IMAP_TRACK_ERROR;
+}
+
+static BOOL PrepareIMAPLocalTracking(struct Folder *folder, const struct MailServerNode *msn,
+                                     const char *mailbox, unsigned long uidValidity)
+{
+  struct IMAPTrackingRequest request;
+  memset(&request, 0, sizeof(request));
+  request.action = IMAP_TRACK_PREPARE;
+  request.folder = folder;
+  request.server = msn;
+  request.mailbox = mailbox;
+  request.uidValidity = uidValidity;
+  return PushMethodOnStackWait(G->App, 2, MUIM_YAMApplication_ProcessIMAPTracking,
+                               &request) == IMAP_TRACK_READY;
+}
+
 ///
 // create or find the local folder for one IMAP mailbox
 static struct Folder *EnsureIMAPLocalFolder(const struct MailServerNode *msn, const char *mailbox,
@@ -1032,10 +1274,17 @@ static BOOL IMAPHasTrailingLiteral(const char *line)
 static BOOL ReceiveIMAPLiteral(struct IMAPFetchData *fetch, const unsigned long literalSize)
 {
   char buffer[4096];
+  char temporaryName[32];
   unsigned long remaining = literalSize;
+  int nameLength;
 
-  if(MA_NewMailFile(fetch->folder, fetch->mailPath, sizeof(fetch->mailPath)) == TRUE)
+  nameLength = snprintf(temporaryName, sizeof(temporaryName), "%s%lu",
+                        IMAP_DOWNLOAD_PREFIX, fetch->requestedUID);
+  if(nameLength >= 0 && (size_t)nameLength < sizeof(temporaryName))
+  {
+    AddPath(fetch->mailPath, fetch->folder->Fullpath, temporaryName, sizeof(fetch->mailPath));
     fetch->fh = fopen(fetch->mailPath, "wb");
+  }
   if(fetch->fh == NULL)
     fetch->writeSuccess = FALSE;
   else
@@ -1204,12 +1453,14 @@ static BOOL StoreIMAPFetchLiteral(const char *line, void *data)
 ///
 // download and add one message to its local mailbox folder
 static BOOL FetchIMAPMessage(struct Connection *conn, int *commandNumber, struct Folder *folder,
-                             const unsigned long uid, const BOOL markAsNew)
+                             const struct MailServerNode *msn, const char *mailbox,
+                             const unsigned long uidValidity, const unsigned long uid,
+                             const BOOL markAsNew)
 {
   char tag[16];
   char line[128];
   struct IMAPFetchData fetch;
-  struct ExtendedMail *email = NULL;
+  struct IMAPTrackingRequest request;
   BOOL responseSuccess;
   BOOL result = FALSE;
   int length;
@@ -1241,46 +1492,21 @@ static BOOL FetchIMAPMessage(struct Connection *conn, int *commandNumber, struct
     goto cleanup;
   }
 
-  if((email = MA_ExamineMail(folder, FilePart(fetch.mailPath), FALSE)) == NULL)
-    goto cleanup;
-
-  if(email->messageID != NULL && email->messageID[0] != '\0' &&
-     FindMailByMsgID(folder, email->messageID) != NULL)
-  {
-    DeleteFile(fetch.mailPath);
-    result = TRUE;
-    goto cleanup;
-  }
-
-  {
-    struct Mail *mail;
-
-    if((mail = CloneMail(&email->Mail)) == NULL)
-      goto cleanup;
-
-    GetSysTimeUTC(&mail->transDate);
-    mail->sflags = fetch.statusFlags;
-    if(fetch.markAsNew == TRUE && (fetch.statusFlags & SFLAG_READ) == 0)
-      setFlag(mail->sflags, SFLAG_NEW);
-    AddMailToFolder(mail, folder);
-    MA_UpdateMailFile(mail);
-
-    if(folder == GetCurrentFolder())
-      PushMethodOnStack(G->MA->GUI.PG_MAILLIST, 3, MUIM_NList_InsertSingle, mail, MUIV_NList_Insert_Sorted);
-    PushMethodOnStack(G->App, 3, MUIM_YAMApplication_DisplayStatistics, folder, TRUE);
-    result = TRUE;
-  }
+  memset(&request, 0, sizeof(request));
+  request.action = IMAP_TRACK_COMMIT;
+  request.folder = folder;
+  request.server = msn;
+  request.mailbox = mailbox;
+  request.uidValidity = uidValidity;
+  request.uid = uid;
+  request.flags = fetch.statusFlags;
+  request.markAsNew = markAsNew;
+  result = PushMethodOnStackWait(G->App, 2, MUIM_YAMApplication_ProcessIMAPTracking,
+                                 &request) == IMAP_TRACK_READY;
 
 cleanup:
-  if(email != NULL)
-    MA_FreeEMailStruct(email);
   if(result == FALSE)
-  {
-    if(fetch.mailPath[0] != '\0')
-      DeleteFile(fetch.mailPath);
     setFlag(folder->Flags, FOFL_MODIFY);
-  }
-
   return result;
 }
 
@@ -1325,23 +1551,12 @@ static BOOL SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNod
     return FALSE;
   }
 
-  // Tracked downloads must not use the legacy importer, which cannot record UIDs.
-  if(state.version == 2)
-  {
-    ER_NewError(tr(MSG_CO_IMAP_TRACKING_UNAVAILABLE), mailbox);
-    return FALSE;
-  }
-
   // Only flag arrivals as new after an initial sync with this UIDVALIDITY.
   markAsNew = state.uidValidity == selection.uidValidity && state.uidValidity != 0;
-  if(state.uidValidity == 0)
-  {
-    state.version = 1;
-    state.uidValidity = selection.uidValidity;
-    state.lastUID = 0;
-    if(SaveIMAPSyncStateLocked(&state, folder) == FALSE)
-      return FALSE;
-  }
+  if(PrepareIMAPLocalTracking(folder, msn, mailbox, selection.uidValidity) == FALSE ||
+     LoadIMAPSyncStateLocked(msn, mailbox, folder, &state) == FALSE ||
+     state.version != 2 || state.uidValidity != selection.uidValidity)
+    return FALSE;
 
   if(state.lastUID >= selection.uidNext - 1)
     return TRUE;
@@ -1363,7 +1578,8 @@ static BOOL SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNod
     for(i = 0; i < search.count; i++)
     {
       if(search.uids[i] < lowUID || search.uids[i] > highUID ||
-         FetchIMAPMessage(conn, commandNumber, folder, search.uids[i], markAsNew) == FALSE)
+         FetchIMAPMessage(conn, commandNumber, folder, msn, mailbox,
+                          selection.uidValidity, search.uids[i], markAsNew) == FALSE)
         return FALSE;
 
       state.lastUID = search.uids[i];

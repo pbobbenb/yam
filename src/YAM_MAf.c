@@ -63,6 +63,7 @@
 #include "mui/ReadMailGroup.h"
 #include "mime/base64.h"
 #include "mime/rfc2047.h"
+#include "tcp/imap.h"
 #include "tcp/imap_status.h"
 
 #include "AppIcon.h"
@@ -1273,6 +1274,7 @@ BOOL MA_NewMailFile(const struct Folder *folder, char *fullPath, const size_t fu
   char *ptr;
   struct TimeVal curDate;
   int mCounter;
+  int reserved;
   BOOL result;
 
   ENTER();
@@ -1296,14 +1298,22 @@ BOOL MA_NewMailFile(const struct Folder *folder, char *fullPath, const size_t fu
     snprintf(newFileName, sizeof(newFileName), "%s.%03d,N", dateFilePart, ++mCounter);
 
     AddPath(fullPath, folder->Fullpath, newFileName, fullPathSize);
+    reserved = folder->imapAccountDir[0] != '\0' ?
+               IMAPStatusFilenameReserved(folder, newFileName) : 0;
+    if(reserved < 0)
+    {
+      mCounter = 999;
+      break;
+    }
 
     // don't care about duplicate files in the drafts folder
-    if(isDraftsFolder(folder) == TRUE)
+    if(isDraftsFolder(folder) == TRUE && reserved == 0)
       break;
   }
-  while(mCounter < 999 && FileExists(fullPath) == TRUE);
+  while(mCounter < 999 &&
+        (FileExists(fullPath) == TRUE || reserved != 0));
 
-  result = (mCounter < 999);
+  result = (mCounter < 999 && reserved == 0);
 
   free(dateFilePart);
 

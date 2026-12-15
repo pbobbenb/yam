@@ -186,7 +186,7 @@ int main(int argc, char **argv) {
         header = (ROOT / "src/tcp/imap.h").read_text()
         constants = "\n".join(
             line for line in header.splitlines()
-            if line.startswith(("#define IMAP_STATE_", "#define IMAP_STATUS_"))
+            if line.startswith(("#define IMAP_STATE_", "#define IMAP_STATUS_", "#define IMAP_DOWNLOAD_"))
         )
         harness = r'''
 #include <dirent.h>
@@ -259,6 +259,7 @@ int main(int argc, char **argv) {
             mailbox.mkdir()
             for name in (".imap-sync", ".imap-sync.bak", ".imap-sync.tmp",
                          ".imap-status", ".imap-status.bak", ".imap-status.tmp",
+                         ".imap-download-77",
                          ".fconfig", ".index", "message"):
                 (mailbox / name).write_text("data")
             subprocess.run([str(executable), str(mailbox)], check=True)

@@ -25,6 +25,7 @@ class IMAPFetchIdentityTest(unittest.TestCase):
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <stdarg.h>
 typedef int BOOL;
 #define TRUE 1
 #define FALSE 0
@@ -37,23 +38,35 @@ typedef int BOOL;
 #define MUIM_NList_InsertSingle 1
 #define MUIV_NList_Insert_Sorted 0
 #define MUIM_YAMApplication_DisplayStatistics 2
+#define MUIM_YAMApplication_ProcessIMAPTracking 3
+#define IMAP_TRACK_COMMIT 1
+#define IMAP_TRACK_READY 1
 #define strnicmp strncasecmp
 #define setFlag(flags, flag) ((flags) |= (flag))
 struct Connection { int unused; };
+struct MailServerNode { int unused; };
 struct Folder { int Flags, count; };
 struct Mail { unsigned int sflags; int transDate; };
 struct ExtendedMail { struct Mail Mail; char *messageID; };
+struct IMAPTrackingRequest {
+  int action;
+  struct Folder *folder;
+  const void *server;
+  const char *mailbox;
+  unsigned long uidValidity, uid;
+  unsigned int flags;
+  BOOL markAsNew;
+};
 static struct { struct { struct { void *PG_MAILLIST; } GUI; } *MA; void *App; } global, *G = &global;
 '''
         stubs = r'''
 static BOOL ReceiveIMAPLiteral(struct IMAPFetchData *fetch, unsigned long size) {
-  assert(size == 4); strcpy(fetch->mailPath, "message"); return TRUE;
+  assert(size == 4); (void)fetch; return TRUE;
 }
 '''
         app_stubs = r'''
-static int scenario, removed;
-static struct Mail cloned;
-static struct ExtendedMail examined;
+static int scenario, commits, commit_result = IMAP_TRACK_READY;
+static struct IMAPTrackingRequest committed;
 static int SendLineToHost(struct Connection *conn, const char *line) {
   (void)conn; assert(strstr(line, "(UID FLAGS BODY.PEEK[])")); return 1;
 }
@@ -68,44 +81,44 @@ static BOOL ReadIMAPResponse(struct Connection *conn, const char *tag,
   return handler(scenario == 0 ? " UID 42 FLAGS ())\r\n" :
                                 " UID 42 FLAGS (\\Seen))\r\n", data);
 }
-static char *FilePart(char *path) { return path; }
-static struct ExtendedMail *MA_ExamineMail(struct Folder *folder, char *path, BOOL deep) {
-  (void)folder; (void)path; (void)deep; memset(&examined, 0, sizeof(examined)); return &examined;
+static int PushMethodOnStackWait(void *obj, int n, ...) {
+  va_list args;
+  unsigned int method;
+  struct IMAPTrackingRequest *request;
+  (void)obj; assert(n == 2);
+  va_start(args, n);
+  method = va_arg(args, unsigned int);
+  request = va_arg(args, struct IMAPTrackingRequest *);
+  va_end(args);
+  assert(method == MUIM_YAMApplication_ProcessIMAPTracking);
+  committed = *request; commits++;
+  return commit_result;
 }
-static struct Mail *FindMailByMsgID(struct Folder *folder, const char *id) {
-  (void)folder; (void)id; return NULL;
-}
-static int DeleteFile(const char *path) { (void)path; removed++; return 1; }
-static struct Mail *CloneMail(struct Mail *mail) { cloned = *mail; return &cloned; }
-static void GetSysTimeUTC(int *time) { *time = 1; }
-static void AddMailToFolder(struct Mail *mail, struct Folder *folder) {
-  (void)mail; folder->count++;
-}
-static void MA_UpdateMailFile(struct Mail *mail) { (void)mail; }
-static struct Folder *GetCurrentFolder(void) { return NULL; }
-static void PushMethodOnStack(void *obj, int n, ...) { (void)obj; (void)n; }
-static void MA_FreeEMailStruct(struct ExtendedMail *mail) { (void)mail; }
 '''
         main = r'''
 int main(void) {
   struct Connection conn = {0};
   struct Folder folder = {0};
   int number = 1;
+  commits = 0;
   scenario = 0;
-  assert(FetchIMAPMessage(&conn, &number, &folder, 42, TRUE));
-  assert(folder.count == 1 && cloned.sflags == SFLAG_NEW);
+  assert(FetchIMAPMessage(&conn, &number, &folder, NULL, "INBOX", 123, 42, TRUE));
+  assert(commits == 1 && committed.uid == 42 && committed.flags == 0 && committed.markAsNew);
   scenario = 1;
-  assert(FetchIMAPMessage(&conn, &number, &folder, 42, TRUE));
-  assert(folder.count == 2 && cloned.sflags == SFLAG_READ);
+  assert(FetchIMAPMessage(&conn, &number, &folder, NULL, "INBOX", 123, 42, TRUE));
+  assert(commits == 2 && committed.uid == 42 && committed.flags == SFLAG_READ);
   scenario = 2;
-  assert(!FetchIMAPMessage(&conn, &number, &folder, 42, TRUE));
-  assert(folder.count == 2 && removed == 1);
+  assert(!FetchIMAPMessage(&conn, &number, &folder, NULL, "INBOX", 123, 42, TRUE));
+  assert(commits == 2);
   scenario = 3;
-  assert(!FetchIMAPMessage(&conn, &number, &folder, 42, TRUE));
-  assert(folder.count == 2 && removed == 2);
+  assert(!FetchIMAPMessage(&conn, &number, &folder, NULL, "INBOX", 123, 42, TRUE));
+  assert(commits == 2);
   scenario = 4;
-  assert(FetchIMAPMessage(&conn, &number, &folder, 42, TRUE));
-  assert(folder.count == 2 && removed == 2);
+  assert(FetchIMAPMessage(&conn, &number, &folder, NULL, "INBOX", 123, 42, TRUE));
+  assert(commits == 2);
+  scenario = 1; commit_result = 0;
+  assert(!FetchIMAPMessage(&conn, &number, &folder, NULL, "INBOX", 123, 42, TRUE));
+  assert(commits == 3 && committed.uid == 42);
   return 0;
 }
 '''

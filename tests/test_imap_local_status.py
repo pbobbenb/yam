@@ -164,6 +164,19 @@ int main(int argc, char **argv) {
   assert(IMAPStatusSave(path, &status));
   createfile(index); createfile(message);
 
+  {
+    char reserved[SIZE_MFILE];
+    assert(IMAPStatusFilenameReserved(&folder, entry.filename) == 1);
+    assert(IMAPStatusFilenameReserved(&folder, "123456789012.002,N") == 0);
+    assert(IMAPStatusReserveMail(&folder, 43, SFLAG_NEW, "123456789012.002,N",
+                                 reserved, sizeof(reserved)));
+    assert(!strcmp(reserved, "123456789012.002,N"));
+    assert(IMAPStatusFilenameReserved(&folder, reserved) == 1);
+    assert(IMAPStatusReserveMail(&folder, 43, 0, "123456789012.003,N",
+                                 reserved, sizeof(reserved)));
+    assert(!strcmp(reserved, "123456789012.002,N"));
+  }
+
   MA_ChangeMailStatus(&mail, SFLAG_READ, SFLAG_NEW);
   assert(mail.sflags == SFLAG_READ && folder.New == 0 && folder.Unread == 0);
   assert(!rename_calls && access(message, F_OK) == 0 && access(index, F_OK) != 0);
@@ -220,7 +233,7 @@ int main(int argc, char **argv) {
   status_required = 0;
 
   ordinary.Folder = &folder; ordinary.sflags = SFLAG_NEW;
-  strcpy(ordinary.MailFile, "123456789012.002,N");
+  strcpy(ordinary.MailFile, "123456789012.004,N");
   MA_ChangeMailStatus(&ordinary, SFLAG_READ, SFLAG_NEW);
   assert(ordinary.sflags == SFLAG_NEW && rename_calls == 1 && errors == 8);
 

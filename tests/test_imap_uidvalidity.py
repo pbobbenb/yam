@@ -347,11 +347,27 @@ static BOOL LoadIMAPSyncStateLocked(const struct MailServerNode *msn, const char
   (void)msn; (void)mailbox; (void)f; *state = disk; return TRUE;
 }
 static BOOL SaveIMAPSyncStateLocked(const struct IMAPSyncState *state, const struct Folder *f) {
-  (void)f; assert(state->version == 1); disk = *state; save_count++; return TRUE;
+  (void)f; assert(state->version == 2); disk = *state; save_count++; return TRUE;
+}
+static BOOL PrepareIMAPLocalTracking(struct Folder *f, const struct MailServerNode *msn,
+    const char *mailbox, unsigned long validity) {
+  (void)f; (void)msn; assert(!strcmp(mailbox, "INBOX"));
+  if (disk.version == 0) {
+    disk.version = 2; disk.uidValidity = validity; disk.lastUID = 0;
+    save_count++;
+    return TRUE;
+  }
+  if (disk.version == 1) {
+    error_count++;
+    return FALSE;
+  }
+  return disk.version == 2 && disk.uidValidity == validity;
 }
 static BOOL FetchIMAPMessage(struct Connection *conn, int *number, struct Folder *f,
+    const struct MailServerNode *msn, const char *mailbox, unsigned long validity,
     unsigned long uid, BOOL mark) {
-  (void)conn; (void)number; (void)f; (void)uid; (void)mark; assert(0); return FALSE;
+  (void)conn; (void)number; (void)f; (void)msn; (void)mailbox;
+  (void)validity; (void)uid; (void)mark; assert(0); return FALSE;
 }
 '''
         main = r'''
@@ -361,13 +377,13 @@ int main(void) {
   int number = 1;
   server_validity = 123;
   assert(SynchronizeIMAPMailbox(&conn, &msn, "INBOX", '/', 0, &number));
-  assert(disk.uidValidity == 123 && disk.lastUID == 0 && disk.version == 1 && save_count == 1);
+  assert(disk.uidValidity == 123 && disk.lastUID == 0 && disk.version == 2 && save_count == 1);
   assert(SynchronizeIMAPMailbox(&conn, &msn, "INBOX", '/', 0, &number));
   assert(save_count == 1);
-  disk.version = 2;
-  assert(!SynchronizeIMAPMailbox(&conn, &msn, "INBOX", '/', 0, &number));
-  assert(disk.version == 2 && save_count == 1 && error_count == 1);
   disk.version = 1;
+  assert(!SynchronizeIMAPMailbox(&conn, &msn, "INBOX", '/', 0, &number));
+  assert(disk.version == 1 && save_count == 1 && error_count == 1);
+  disk.version = 2;
   disk.lastUID = 42;
   server_validity = 456;
   assert(!SynchronizeIMAPMailbox(&conn, &msn, "INBOX", '/', 0, &number));

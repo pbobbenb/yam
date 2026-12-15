@@ -70,5 +70,8 @@ enum IMAPLocalStatusResult IMAPStatusStoreMail(const struct Mail *mail,
                                                unsigned int flags, unsigned int permanent);
 void IMAPStatusApplyMail(const struct IMAPStatus *status, struct Mail *mail);
 int IMAPStatusSnapshotCurrent(const struct Folder *folder, const struct IMAPStatus *status);
+int IMAPStatusReserveMail(const struct Folder *folder, unsigned long uid,
+                          unsigned int flags, const char *filename,
+                          char *reservedFilename, size_t reservedFilenameSize);
 
 #endif

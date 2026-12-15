@@ -1735,7 +1735,8 @@ BOOL DeleteMailDir(const char *dir, BOOL isroot)
            stricmp(filename, IMAP_STATE_TEMP) == 0 ||
            stricmp(filename, IMAP_STATUS_FILE) == 0 ||
            stricmp(filename, IMAP_STATUS_BACKUP) == 0 ||
-           stricmp(filename, IMAP_STATUS_TEMP) == 0)
+           stricmp(filename, IMAP_STATUS_TEMP) == 0 ||
+           strnicmp(filename, IMAP_DOWNLOAD_PREFIX, strlen(IMAP_DOWNLOAD_PREFIX)) == 0)
         {
           if(DeleteFile(fname) == 0)
           {
@@ -3555,6 +3556,41 @@ void AddMailToFolder(struct Mail *mail, struct Folder *folder)
   }
 
   LEAVE();
+}
+
+///
+/// AddMailToFolderChecked
+// Adds a message only when its mail-list node was allocated successfully.
+BOOL AddMailToFolderChecked(struct Mail *mail, struct Folder *folder)
+{
+  BOOL result = FALSE;
+
+  ENTER();
+
+  if(MA_GetIndex(folder) == TRUE)
+  {
+    LockMailList(folder->messages);
+    mail->Folder = folder;
+    if(AddNewMailNode(folder->messages, mail) != NULL)
+    {
+      folder->Total++;
+      folder->Size += mail->Size;
+      if(hasStatusNew(mail))
+        folder->New++;
+      if(!hasStatusRead(mail))
+        folder->Unread++;
+      if(hasStatusSent(mail))
+        folder->Sent++;
+      result = TRUE;
+    }
+    UnlockMailList(folder->messages);
+
+    if(result == TRUE)
+      MA_ExpireIndex(folder);
+  }
+
+  RETURN(result);
+  return result;
 }
 
 ///

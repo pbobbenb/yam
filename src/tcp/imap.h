@@ -19,6 +19,30 @@ struct MailServerNode;
 struct Folder;
 struct IMAPStatus;
 
+enum IMAPTrackingAction
+{
+  IMAP_TRACK_PREPARE,
+  IMAP_TRACK_COMMIT
+};
+
+enum IMAPTrackingResult
+{
+  IMAP_TRACK_ERROR,
+  IMAP_TRACK_READY
+};
+
+struct IMAPTrackingRequest
+{
+  enum IMAPTrackingAction action;
+  struct Folder *folder;
+  const struct MailServerNode *server;
+  const char *mailbox;
+  unsigned long uidValidity;
+  unsigned long uid;
+  unsigned int flags;
+  BOOL markAsNew;
+};
+
 enum IMAPMailboxKind
 {
   IMAP_MAILBOX_INBOX,
@@ -36,6 +60,7 @@ enum IMAPMailboxKind
 #define IMAP_STATUS_FILE ".imap-status"
 #define IMAP_STATUS_BACKUP ".imap-status.bak"
 #define IMAP_STATUS_TEMP ".imap-status.tmp"
+#define IMAP_DOWNLOAD_PREFIX ".imap-download-"
 
 void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
                           char *path, size_t pathSize, char *name, size_t nameSize);
@@ -46,5 +71,7 @@ BOOL TestIMAPConnection(struct MailServerNode *msn);
 BOOL SyncIMAPMailboxes(struct MailServerNode *msn);
 BOOL IMAPStatusMatchesCheckpoint(const struct Folder *folder, const struct IMAPStatus *status);
 int IMAPStatusRequired(const struct Folder *folder);
+int IMAPStatusFilenameReserved(const struct Folder *folder, const char *filename);
+int IMAPProcessTracking(struct IMAPTrackingRequest *request);
 
 #endif /* IMAP_H */

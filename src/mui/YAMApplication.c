@@ -1271,6 +1271,14 @@ DECLARE(ChangeFolder) // struct Folder *folder, ULONG setActive
 }
 
 ///
+// process IMAP tracking operations on the main thread
+/// DECLARE(ProcessIMAPTracking)
+DECLARE(ProcessIMAPTracking) // struct IMAPTrackingRequest *request
+{
+  return IMAPProcessTracking(msg->request);
+}
+
+///
 /// DECLARE(DisplayStatistics)
 DECLARE(DisplayStatistics) // struct Folder *folder, ULONG updateAppIcon
 {

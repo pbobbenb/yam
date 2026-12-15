@@ -125,3 +125,77 @@ int IMAPStatusSnapshotCurrent(const struct Folder *folder, const struct IMAPStat
     ReportStatusError(folder);
   return same;
 }
+
+int IMAPStatusFilenameReserved(const struct Folder *folder, const char *filename)
+{
+  struct IMAPStatus status = { 0 };
+  char path[SIZE_PATHFILE];
+  enum IMAPStatusResult loaded;
+  int result = -1;
+
+  AddPath(path, folder->Fullpath, IMAP_STATUS_FILE, sizeof(path));
+  ObtainSemaphore(G->globalSemaphore);
+  loaded = IMAPStatusLoad(path, &status);
+  if(loaded == IMAP_STATUS_MISSING && IMAPStatusRequired(folder) == 0)
+    result = 0;
+  else if(loaded == IMAP_STATUS_OK && IMAPStatusMatchesCheckpoint(folder, &status))
+    result = IMAPStatusFindFilename(&status, filename) != NULL;
+  IMAPStatusFree(&status);
+  ReleaseSemaphore(G->globalSemaphore);
+  if(result < 0)
+    ReportStatusError(folder);
+  return result;
+}
+
+int IMAPStatusReserveMail(const struct Folder *folder, unsigned long uid,
+                          unsigned int flags, const char *filename,
+                          char *reservedFilename, size_t reservedFilenameSize)
+{
+  struct IMAPStatus status = { 0 };
+  struct IMAPStatusEntry entry;
+  struct IMAPStatusEntry *existing;
+  char path[SIZE_PATHFILE];
+  char indexPath[SIZE_PATHFILE];
+  char filenameCopy[SIZE_MFILE];
+  enum IMAPStatusResult loaded;
+  int result = 0;
+
+  if(IsMainThread() == FALSE || uid == 0 || filename == NULL ||
+     reservedFilename == NULL || reservedFilenameSize == 0 ||
+     strlcpy(filenameCopy, filename, sizeof(filenameCopy)) >= sizeof(filenameCopy))
+    return 0;
+  AddPath(path, folder->Fullpath, IMAP_STATUS_FILE, sizeof(path));
+  ObtainSemaphore(G->globalSemaphore);
+  loaded = IMAPStatusLoad(path, &status);
+  if(loaded == IMAP_STATUS_OK && IMAPStatusMatchesCheckpoint(folder, &status))
+  {
+    existing = IMAPStatusFindUID(&status, uid);
+    if(existing != NULL)
+    {
+      result = strlcpy(reservedFilename, existing->filename, reservedFilenameSize) < reservedFilenameSize;
+    }
+    else if(strlcpy(entry.filename, filenameCopy, sizeof(entry.filename)) < sizeof(entry.filename) &&
+            strlcpy(reservedFilename, filenameCopy, reservedFilenameSize) < reservedFilenameSize)
+    {
+      entry.uid = uid;
+      entry.localFlags = flags;
+      entry.syncedRead = (flags & SFLAG_READ) != 0;
+      entry.permanent = 0;
+      if(IMAPStatusAddEntry(&status, &entry))
+      {
+        AddPath(indexPath, folder->Fullpath, ".index", sizeof(indexPath));
+        if((DeleteFile(indexPath) != DOSFALSE || IoErr() == ERROR_OBJECT_NOT_FOUND) &&
+           IMAPStatusSave(path, &status))
+        {
+          setFlag(((struct Folder *)folder)->Flags, FOFL_MODIFY);
+          result = 1;
+        }
+      }
+    }
+  }
+  IMAPStatusFree(&status);
+  ReleaseSemaphore(G->globalSemaphore);
+  if(result == 0)
+    ReportStatusError(folder);
+  return result;
+}

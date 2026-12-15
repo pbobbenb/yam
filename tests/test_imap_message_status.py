@@ -16,6 +16,7 @@ class IMAPMessageStatusTest(unittest.TestCase):
         end = source.index("\n///\n// select one remote mailbox", start)
         harness = r'''
 #include <assert.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 typedef int BOOL;
@@ -27,11 +28,22 @@ typedef int BOOL;
 #define MUIM_NList_InsertSingle 1
 #define MUIV_NList_Insert_Sorted 0
 #define MUIM_YAMApplication_DisplayStatistics 2
+#define MUIM_YAMApplication_ProcessIMAPTracking 3
+#define IMAP_TRACK_COMMIT 1
+#define IMAP_TRACK_READY 1
 #define setFlag(flags, flag) ((flags) |= (flag))
 struct Connection { int unused; };
+struct MailServerNode { char hostname[32], username[32]; };
 struct Folder { int Flags, Total, Unread, New; };
-struct Mail { unsigned int sflags; int transDate; };
-struct ExtendedMail { struct Mail Mail; char *messageID; };
+struct IMAPTrackingRequest {
+  int action;
+  struct Folder *folder;
+  const void *server;
+  const char *mailbox;
+  unsigned long uidValidity, uid;
+  unsigned int flags;
+  BOOL markAsNew;
+};
 struct IMAPFetchData {
   struct Connection *connection;
   struct Folder *folder;
@@ -42,9 +54,9 @@ struct IMAPFetchData {
   BOOL markAsNew, foundLiteral, foundTarget, inFetch, writeSuccess;
 };
 static struct { struct { struct { void *PG_MAILLIST; } GUI; } *MA; void *App; } global, *G = &global;
-static struct ExtendedMail examined;
-static struct Mail cloned;
 static unsigned int server_flags;
+static struct IMAPTrackingRequest committed;
+static int commits;
 static int StoreIMAPFetchLiteral(const char *line, void *data) { (void)line; (void)data; return TRUE; }
 static int SendLineToHost(struct Connection *conn, const char *line) { (void)conn; (void)line; return 1; }
 static BOOL ReadIMAPResponse(struct Connection *conn, const char *tag,
@@ -53,22 +65,19 @@ static BOOL ReadIMAPResponse(struct Connection *conn, const char *tag,
   fetch->statusFlags = server_flags; fetch->foundLiteral = TRUE;
   strcpy(fetch->mailPath, "message"); return TRUE;
 }
-static char *FilePart(char *path) { return path; }
-static struct ExtendedMail *MA_ExamineMail(struct Folder *folder, char *path, BOOL b) {
-  (void)folder; (void)path; (void)b; memset(&examined, 0, sizeof(examined)); return &examined;
+static int PushMethodOnStackWait(void *obj, int n, ...) {
+  va_list args;
+  unsigned int method;
+  struct IMAPTrackingRequest *request;
+  (void)obj; assert(n == 2);
+  va_start(args, n);
+  method = va_arg(args, unsigned int);
+  request = va_arg(args, struct IMAPTrackingRequest *);
+  va_end(args);
+  assert(method == MUIM_YAMApplication_ProcessIMAPTracking);
+  committed = *request; commits++;
+  return IMAP_TRACK_READY;
 }
-static struct Mail *FindMailByMsgID(struct Folder *folder, const char *id) { (void)folder; (void)id; return NULL; }
-static int DeleteFile(const char *path) { (void)path; return 1; }
-static struct Mail *CloneMail(struct Mail *mail) { cloned = *mail; return &cloned; }
-static void AddMailToFolder(struct Mail *mail, struct Folder *folder) {
-  folder->Total++; if (!(mail->sflags & SFLAG_READ)) folder->Unread++;
-  if (mail->sflags & SFLAG_NEW) folder->New++;
-}
-static void GetSysTimeUTC(int *time) { *time = 1; }
-static void MA_UpdateMailFile(struct Mail *mail) { (void)mail; }
-static struct Folder *GetCurrentFolder(void) { return NULL; }
-static void PushMethodOnStack(void *obj, int n, ...) { (void)obj; (void)n; }
-static void MA_FreeEMailStruct(struct ExtendedMail *mail) { (void)mail; }
 '''
         main = r'''
 int main(void) {
@@ -76,17 +85,18 @@ int main(void) {
   struct Connection conn = {0};
   int command = 1;
   server_flags = SFLAG_READ;
-  assert(FetchIMAPMessage(&conn, &command, &folder, 1, FALSE));
-  assert(folder.Total == 1 && folder.Unread == 0 && folder.New == 0);
+  assert(FetchIMAPMessage(&conn, &command, &folder, NULL, "INBOX", 123, 1, FALSE));
+  assert(committed.uid == 1 && committed.flags == SFLAG_READ && !committed.markAsNew);
   server_flags = 0;
-  assert(FetchIMAPMessage(&conn, &command, &folder, 2, FALSE));
-  assert(folder.Total == 2 && folder.Unread == 1 && folder.New == 0);
+  assert(FetchIMAPMessage(&conn, &command, &folder, NULL, "INBOX", 123, 2, FALSE));
+  assert(committed.uid == 2 && committed.flags == 0 && !committed.markAsNew);
   server_flags = SFLAG_READ;
-  assert(FetchIMAPMessage(&conn, &command, &folder, 3, TRUE));
-  assert(folder.Total == 3 && folder.Unread == 1 && folder.New == 0);
+  assert(FetchIMAPMessage(&conn, &command, &folder, NULL, "INBOX", 123, 3, TRUE));
+  assert(committed.uid == 3 && committed.flags == SFLAG_READ && committed.markAsNew);
   server_flags = 0;
-  assert(FetchIMAPMessage(&conn, &command, &folder, 4, TRUE));
-  assert(folder.Total == 4 && folder.Unread == 2 && folder.New == 1);
+  assert(FetchIMAPMessage(&conn, &command, &folder, NULL, "INBOX", 123, 4, TRUE));
+  assert(committed.uid == 4 && committed.flags == 0 && committed.markAsNew);
+  assert(commits == 4 && folder.Total == 0);
   return 0;
 }
 '''

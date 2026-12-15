@@ -10092,5 +10092,5 @@ msgstr "YAM could not read or save the IMAP message status for folder '%s'."
 
 #. MAILBOX
 msgctxt "MSG_CO_IMAP_TRACKING_UNAVAILABLE (2595//)"
-msgid "IMAP tracking is not yet available for mailbox '%s'. No local messages were deleted."
-msgstr "IMAP tracking is not yet available for mailbox '%s'. No local messages were deleted."
+msgid "IMAP tracking requires a fresh, empty local folder for mailbox '%s'. Existing messages were preserved."
+msgstr "IMAP tracking requires a fresh, empty local folder for mailbox '%s'. Existing messages were preserved."
