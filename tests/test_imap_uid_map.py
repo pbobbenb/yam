@@ -42,7 +42,7 @@ struct IMAPUIDMapping {
 };
 struct IMAPSyncState {
   struct IMAPUIDMapping *uidMappings;
-  BOOL uidMapAvailable, uidMapDirty;
+  BOOL uidMapAvailable, uidMapDirty, uidMapRebuilding;
 };
 struct Folder { char Fullpath[SIZE_PATHFILE]; };
 struct Mail { unsigned int sflags; };
@@ -76,7 +76,7 @@ int main(void) {
   assert(!SetIMAPUIDMapping(&state, 43, "short", 0));
   assert(!SetIMAPUIDMapping(&state, 43, "12345678901234567", 8));
   assert(SaveIMAPUIDMap(&folder, &state));
-  assert(LoadIMAPUIDMap(&folder, &loaded) && loaded.uidMapAvailable);
+  assert(LoadIMAPUIDMap(&folder, &loaded) && loaded.uidMapAvailable && !loaded.uidMapRebuilding);
   mapping = FindIMAPUIDMapping(&loaded, 42);
   assert(mapping && mapping->flags == 5 && !strcmp(mapping->filenameKey, "12345678901234567"));
   assert(SetIMAPUIDMapping(&loaded, 42, "12345678901234567", 5) && !loaded.uidMapDirty);
@@ -86,6 +86,15 @@ int main(void) {
          !(mail.sflags & SFLAG_REPLIED) && !(mail.sflags & SFLAG_MARKED));
   SetYAMStatusFromIMAPFlags(&mail, 0);
   assert(!(mail.sflags & SFLAG_READ));
+  FreeIMAPUIDMappings(&loaded);
+  state.uidMapRebuilding = TRUE;
+  assert(SaveIMAPUIDMap(&folder, &state));
+  assert(LoadIMAPUIDMap(&folder, &loaded) && loaded.uidMapAvailable && loaded.uidMapRebuilding);
+  assert(FindIMAPUIDMapping(&loaded, 42));
+  FreeIMAPUIDMappings(&loaded);
+  state.uidMapRebuilding = FALSE;
+  assert(SaveIMAPUIDMap(&folder, &state));
+  assert(LoadIMAPUIDMap(&folder, &loaded) && loaded.uidMapAvailable && !loaded.uidMapRebuilding);
   FreeIMAPUIDMappings(&loaded);
   fh = fopen(IMAP_UID_MAP_FILE, "w"); assert(fh);
   fputs("YAM-IMAP-UID-MAP 1\nUID=-1,File=12345678901234567,Flags=0\n", fh);

@@ -82,7 +82,7 @@ struct IMAPUIDMapping { struct IMAPUIDMapping *next; unsigned long uid; unsigned
 struct IMAPStatusFetchResult { unsigned long uid; unsigned int statusFlags; };
 struct IMAPStatusFetchBatch { struct IMAPStatusFetchResult results[IMAP_UID_BATCH_SIZE]; size_t count; };
 struct IMAPSyncState { unsigned long uidValidity, lastUID; char mailbox[SIZE_PATHFILE];
-  struct IMAPUIDMapping *uidMappings; BOOL uidMapAvailable, uidMapDirty; };
+  struct IMAPUIDMapping *uidMappings; BOOL uidMapAvailable, uidMapDirty, uidMapRebuilding; };
 struct IMAPSearchResult { unsigned long uids[IMAP_UID_BATCH_SIZE]; size_t count; };
 struct IMAPSyncRequest {
   enum IMAPSyncOperation operation; const struct MailServerNode *server; const char *mailbox;
@@ -97,6 +97,9 @@ static BOOL initial_map_available;
 static BOOL marked_new;
 static struct IMAPUIDMapping *initial_mappings;
 static char removed_key[18];
+static BOOL recovery_test, disk_map_available, disk_map_rebuilding, fail_checkpoint, fail_map_completion;
+static unsigned long disk_uids[100];
+static size_t disk_count;
 static void FreeIMAPUIDMappings(struct IMAPSyncState *state) {
   while (state->uidMappings) {
     struct IMAPUIDMapping *next = state->uidMappings->next;
@@ -148,10 +151,42 @@ static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *r, enum IMAPSyncOperatio
     r->state.lastUID = initial_last_uid;
     r->state.uidMapAvailable = initial_map_available;
     r->state.uidMappings = initial_mappings; initial_mappings = NULL;
+    if (recovery_test) {
+      size_t i;
+      r->state.uidMapAvailable = disk_map_available;
+      r->state.uidMapRebuilding = disk_map_rebuilding;
+      for (i = 0; i < disk_count; i++) {
+        struct IMAPUIDMapping *m = calloc(1, sizeof(*m)); assert(m);
+        m->uid = disk_uids[i]; strcpy(m->filenameKey, "76543210987654321");
+        m->next = r->state.uidMappings; r->state.uidMappings = m;
+      }
+    }
     return begin_status;
   }
-  if (op == IMAP_SYNC_SAVE) { saves++; saved_uid = r->state.lastUID; return TRUE; }
-  if (op == IMAP_SYNC_SAVE_UID_MAP) { map_saves++; r->state.uidMapAvailable = TRUE; return TRUE; }
+  if (op == IMAP_SYNC_SAVE) {
+    saves++;
+    if (fail_checkpoint) { fail_checkpoint = FALSE; return FALSE; }
+    saved_uid = r->state.lastUID;
+    if (recovery_test) initial_last_uid = r->state.lastUID;
+    return TRUE;
+  }
+  if (op == IMAP_SYNC_SAVE_UID_MAP) {
+    map_saves++;
+    if (recovery_test && r->state.uidMapDirty) {
+      struct IMAPUIDMapping *m;
+      if (fail_map_completion && !r->state.uidMapRebuilding) {
+        fail_map_completion = FALSE; return FALSE;
+      }
+      disk_count = 0;
+      for (m = r->state.uidMappings; m; m = m->next) {
+        assert(disk_count < 100); disk_uids[disk_count++] = m->uid;
+      }
+      disk_map_available = TRUE;
+      disk_map_rebuilding = r->state.uidMapRebuilding;
+      r->state.uidMapDirty = FALSE;
+    }
+    r->state.uidMapAvailable = TRUE; return TRUE;
+  }
   if (op == IMAP_SYNC_RECONCILE) { r->foundMail = FALSE; return TRUE; }
   if (op == IMAP_SYNC_REMOVE_LOCAL) {
     local_removals++; strcpy(removed_key, r->filenameKey); return TRUE;
@@ -173,7 +208,7 @@ static BOOL SendIMAPCommand(struct Connection *c, int *n, const char *cmd, BOOL 
     assert(!strcmp(cmd, "SELECT \"INBOX\"")); sel->uidValidity = 123; sel->uidNext = selection_next;
   } else if (!strncmp(cmd, "UID SEARCH ", 11)) {
     struct IMAPSearchResult *search = data;
-    unsigned long low, high, candidates[] = {2, 4};
+    unsigned long low, high, candidates[] = {2, 4, 400};
     size_t i;
     assert(sscanf(cmd, "UID SEARCH UID %lu:%lu", &low, &high) == 2);
     searches++;
@@ -186,10 +221,11 @@ static BOOL SendIMAPCommand(struct Connection *c, int *n, const char *cmd, BOOL 
 static BOOL FetchIMAPMessage(struct Connection *c, int *n, struct IMAPSyncRequest *r,
                              unsigned long uid, BOOL mark) {
   (void)c; (void)n; fetches++; marked_new = mark;
-  if (introduce_alias && uid == 4) {
+  if ((introduce_alias && uid == 4) || recovery_test) {
     struct IMAPUIDMapping *mapping = calloc(1, sizeof(*mapping)); assert(mapping);
     mapping->uid = uid; strcpy(mapping->filenameKey, "76543210987654321");
     mapping->next = r->state.uidMappings; r->state.uidMappings = mapping;
+    r->state.uidMapDirty = TRUE;
   }
   return uid != (unsigned long)fail_uid;
 }
@@ -212,7 +248,7 @@ int main(void) {
   assert(begins == 1 && ends == 1 && fetches == 2 && saves == 0 && saved_uid == 0 && marked_new);
   fail_uid = 0; initial_validity = 0;
   assert(SyncIMAPFolder(&server, "INBOX", '/', 42) == TRUE);
-  assert(ends == 2 && saved_uid == 4 && !marked_new && closes == 2 && map_saves == 2 && saves == 2);
+  assert(ends == 2 && saved_uid == 4 && !marked_new && closes == 2 && map_saves == 4 && saves == 2);
   begin_status = IMAP_SYNC_BUSY;
   assert(SyncIMAPFolder(&server, "INBOX", '/', 42) == IMAP_SYNC_BUSY);
   assert(ends == 2 && fetches == 4);
@@ -262,6 +298,28 @@ int main(void) {
   AddMapping(3, "76543210987654321");
   initial_validity = 122;
   assert(SyncIMAPFolder(&server, "INBOX", '/', 42) && local_removals == 2);
+  recovery_test = TRUE; initial_validity = 123; initial_last_uid = 1000;
+  selection_next = 1002; disk_map_available = FALSE; disk_count = 0;
+  fail_checkpoint = TRUE;
+  assert(!SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(disk_map_available && disk_map_rebuilding && disk_count == 2 && initial_last_uid == 1000);
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(!disk_map_rebuilding && disk_count == 3 && initial_last_uid == 1001);
+  {
+    size_t i;
+    BOOL found = FALSE;
+    for (i = 0; i < disk_count; i++) if (disk_uids[i] == 400) found = TRUE;
+    assert(found && local_removals == 2);
+  }
+  disk_map_available = FALSE; disk_map_rebuilding = FALSE; disk_count = 0;
+  initial_last_uid = 0; selection_next = 5; fail_map_completion = TRUE;
+  assert(!SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(disk_map_rebuilding && disk_count == 2 && initial_last_uid == 4);
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(!disk_map_rebuilding && disk_count == 2);
+  disk_map_available = FALSE; disk_count = 0; initial_last_uid = 0; selection_next = 1;
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(disk_map_available && !disk_map_rebuilding && disk_count == 0 && local_removals == 2);
   return 0;
 }
 '''

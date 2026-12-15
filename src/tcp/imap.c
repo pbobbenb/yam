@@ -77,6 +77,7 @@ struct IMAPSyncState
   struct IMAPUIDMapping *uidMappings;
   BOOL uidMapAvailable;
   BOOL uidMapDirty;
+  BOOL uidMapRebuilding;
 };
 
 struct IMAPSelection
@@ -973,14 +974,18 @@ static BOOL LoadIMAPUIDMap(const struct Folder *folder, struct IMAPSyncState *st
   BOOL valid = TRUE;
 
   state->uidMapAvailable = FALSE;
+  state->uidMapRebuilding = FALSE;
   if(RestoreIMAPUIDMap(folder) == FALSE)
     return FALSE;
   AddPath(filename, folder->Fullpath, IMAP_UID_MAP_FILE, sizeof(filename));
   if((fh = fopen(filename, "r")) == NULL)
     return errno == ENOENT;
 
-  if(fgets(line, sizeof(line), fh) == NULL ||
-     strcmp(line, "YAM-IMAP-UID-MAP 1\n") != 0)
+  if(fgets(line, sizeof(line), fh) == NULL)
+    valid = FALSE;
+  else if(strcmp(line, "YAM-IMAP-UID-MAP 1 INCOMPLETE\n") == 0)
+    state->uidMapRebuilding = TRUE;
+  else if(strcmp(line, "YAM-IMAP-UID-MAP 1\n") != 0)
     valid = FALSE;
 
   while(valid == TRUE && fgets(line, sizeof(line), fh) != NULL)
@@ -1067,7 +1072,7 @@ static BOOL SaveIMAPUIDMap(const struct Folder *folder, struct IMAPSyncState *st
   if((fh = fopen(temporary, "w")) == NULL)
     return FALSE;
 
-  fprintf(fh, "YAM-IMAP-UID-MAP 1\n");
+  fprintf(fh, "YAM-IMAP-UID-MAP 1%s\n", state->uidMapRebuilding ? " INCOMPLETE" : "");
   for(mapping = state->uidMappings; mapping != NULL; mapping = mapping->next)
     fprintf(fh, "UID=%lu,File=%s,Flags=%u\n", mapping->uid, mapping->filenameKey, mapping->flags);
   success = ferror(fh) == 0;
@@ -1746,17 +1751,26 @@ static int SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode
 
   previousLastUID = state->lastUID;
   sameUIDValidity = state->uidValidity == selection.uidValidity && state->uidValidity != 0;
-  rebuildUIDMap = state->uidMapAvailable == FALSE;
+  rebuildUIDMap = state->uidMapAvailable == FALSE || state->uidMapRebuilding == TRUE;
   if(state->uidValidity != selection.uidValidity)
   {
     FreeIMAPUIDMappings(state);
     state->uidMapAvailable = FALSE;
     state->uidMapDirty = TRUE;
+    state->uidMapRebuilding = TRUE;
     rebuildUIDMap = TRUE;
     state->uidValidity = selection.uidValidity;
     state->lastUID = 0;
     if(SendIMAPSyncRequest(&request, IMAP_SYNC_SAVE_UID_MAP) != TRUE ||
        SendIMAPSyncRequest(&request, IMAP_SYNC_SAVE) != TRUE)
+      goto out;
+  }
+
+  if(rebuildUIDMap == TRUE && state->uidMapRebuilding == FALSE)
+  {
+    state->uidMapRebuilding = TRUE;
+    state->uidMapDirty = TRUE;
+    if(SendIMAPSyncRequest(&request, IMAP_SYNC_SAVE_UID_MAP) != TRUE)
       goto out;
   }
 
@@ -1845,9 +1859,19 @@ static int SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode
     lowUID = highUID + 1;
   }
 
-  // Defer removal until all mapped UIDs and newly downloaded messages were checked.
-  if(rebuildUIDMap == FALSE && RemoveVanishedIMAPMessages(&request) == FALSE)
-    goto out;
+  if(rebuildUIDMap == TRUE)
+  {
+    state->uidMapRebuilding = FALSE;
+    state->uidMapDirty = TRUE;
+    if(SendIMAPSyncRequest(&request, IMAP_SYNC_SAVE_UID_MAP) != TRUE)
+      goto out;
+  }
+  else
+  {
+    // Defer removal until all mapped UIDs and newly downloaded messages were checked.
+    if(RemoveVanishedIMAPMessages(&request) == FALSE)
+      goto out;
+  }
   result = TRUE;
 out:
   if(SendIMAPSyncRequest(&request, IMAP_SYNC_END) != TRUE)
