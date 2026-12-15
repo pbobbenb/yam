@@ -32,6 +32,7 @@ the MUI-based user interface allowed to implement functionality which are common
 * Full POP3 support allowing to check/download mails on startup, on demand or at regular time intervals.
 * Configure an unlimited amount of POP3 accounts.
 * IMAP account configuration, connection testing, and on-demand one-way mailbox synchronization into account-grouped local folders. Server subfolders are represented by groups; selectable parent mailboxes appear inside their corresponding group. Standard mailboxes use YAM's translated names and icons; custom names, images and arrangements are preserved. New folders are initially ordered with common mailboxes first and archives last. On disk, each account gets its own directory below `Folders` with one readable subdirectory per mailbox (e.g. `Folders/<account>/INBOX`); folders of earlier versions are moved there on the next synchronization.
+  Newly downloaded messages retain the server's read/unread status. Existing messages' status changes are not synchronized.
 * Message download pre-selection: browse message headers and select only those mails you want to download.
 * Write or Reply to your mails off-line and send them to the mail server using the built in SMTP support
 * Extract sender information from message headers and create an address book entry with just a simple mouse click.

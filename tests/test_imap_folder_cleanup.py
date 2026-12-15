@@ -10,15 +10,181 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPFolderCleanupTest(unittest.TestCase):
+    def test_account_directory_is_persisted_in_folder_config(self):
+        source = (ROOT / "src/YAM_FO.c").read_text(encoding="latin-1")
+        load_start = source.index('else if(stricmp(buf, "IMAPAccountDir")')
+        load_end = source.index("\n", load_start)
+        load = source[load_start:load_end].replace("else if", "if", 1)
+        save_start = source.index("    if(fo->imapAccountDir[0]")
+        save_end = source.index('    if(fo->imapIconType', save_start)
+        harness = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
+#define stricmp strcasecmp
+struct Folder { char imapAccountDir[108]; };
+static size_t strlcpy(char *dst, const char *src, size_t size) {
+  size_t len = strlen(src), n = len < size - 1 ? len : size - 1;
+  memcpy(dst, src, n); dst[n] = 0; return len;
+}
+static void save(FILE *fh, const struct Folder *fo) {
+'''
+        helpers = "\n}\nstatic void load(struct Folder *fo, const char *buf, const char *value) {\n"
+        main = r'''
+}
+int main(void) {
+  struct Folder a = {""}, b = {""};
+  char line[256], key[128], value[128];
+  FILE *fh = tmpfile(); assert(fh);
+  save(fh, &a); assert(ftell(fh) == 0);
+  strcpy(a.imapAccountDir, "Account name"); save(fh, &a);
+  rewind(fh); assert(fgets(line, sizeof(line), fh));
+  assert(sscanf(line, "%127s = %127[^\n]", key, value) == 2);
+  load(&b, key, value); assert(!strcmp(b.imapAccountDir, "Account name"));
+  fclose(fh); return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            cfile, executable = pathlib.Path(tmp) / "check.c", pathlib.Path(tmp) / "check"
+            cfile.write_text(harness + source[save_start:save_end] + helpers + load + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(cfile), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
+    def test_removing_group_preserves_legacy_mailbox_ownership(self):
+        source = (ROOT / "src/mui/MainFolderListtree.c").read_text()
+        start = source.index("static BOOL RememberIMAPAccountDir(")
+        end = source.index("\n// Delete only the empty account", start)
+        harness = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+#define SIZE_FILE 108
+#define strnicmp strncasecmp
+struct Folder { int group; char Path[256], imapAccountDir[SIZE_FILE]; };
+struct FolderNode { struct FolderNode *next; struct Folder *folder; };
+static struct { struct FolderNode *folders; } global, *G = &global;
+#define isGroupFolder(f) ((f)->group)
+#define ForEachFolderNode(list, node) for ((node) = (list); (node); (node) = (node)->next)
+#define LockFolderListShared(list) ((void)(list))
+#define UnlockFolderList(list) ((void)(list))
+static size_t strlcpy(char *dst, const char *src, size_t size) {
+  size_t len = strlen(src), n = len < size - 1 ? len : size - 1;
+  memcpy(dst, src, n); dst[n] = 0; return len;
+}
+static int fail_save, saves;
+static BOOL FO_SaveConfig(struct Folder *folder) {
+  (void)folder; saves++; return !fail_save;
+}
+'''
+        main = r'''
+int main(void) {
+  struct Folder group = {1, "", "Account"}, a = {0, "Account/INBOX", ""};
+  struct Folder b = {0, "Account2/INBOX", ""};
+  struct FolderNode second = {NULL, &b}, first = {&second, &a};
+  G->folders = &first;
+  fail_save = 1;
+  assert(!RememberIMAPAccountDir(&group) && !a.imapAccountDir[0]);
+  fail_save = 0;
+  assert(RememberIMAPAccountDir(&group));
+  assert(!strcmp(a.imapAccountDir, "Account") && !b.imapAccountDir[0] && saves == 2);
+  assert(RememberIMAPAccountDir(&group) && saves == 2);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            cfile, executable = pathlib.Path(tmp) / "check.c", pathlib.Path(tmp) / "check"
+            cfile.write_text(harness + source[start:end] + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(cfile), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
+    def test_removes_only_empty_account_directories(self):
+        source = (ROOT / "src/mui/MainFolderListtree.c").read_text()
+        start = source.index("static void DeleteEmptyIMAPAccountDir(")
+        end = source.index("\n/* Overloaded Methods */", start)
+        harness = r'''
+#include <assert.h>
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
+#include <unistd.h>
+typedef long LONG;
+#define SIZE_PATHFILE 4096
+#define DOSFALSE 0
+#define ERROR_DIRECTORY_NOT_EMPTY ENOTEMPTY
+#define ERROR_OBJECT_NOT_FOUND ENOENT
+#define DBF_FOLDER 0
+#define W(...) ((void)0)
+#define strnicmp strncasecmp
+struct Folder { int group; char Path[256], imapAccountDir[108]; };
+struct FolderNode { struct FolderNode *next; struct Folder *folder; };
+static struct { struct FolderNode *folders; } global, *G = &global;
+static const char *root;
+#define isGroupFolder(f) ((f)->group)
+#define ForEachFolderNode(list, node) for ((node) = (list); (node); (node) = (node)->next)
+#define LockFolderListShared(list) ((void)(list))
+#define UnlockFolderList(list) ((void)(list))
+static void BuildFolderPath(char *out, const char *dir, size_t size) {
+  snprintf(out, size, "%s/%s", root, dir);
+}
+static int DeleteFile(const char *path) { return rmdir(path) == 0; }
+static LONG IoErr(void) { return errno; }
+'''
+        main = r'''
+int main(int argc, char **argv) {
+  struct Folder folder = {0}, group = {0};
+  struct FolderNode node = { NULL, &group };
+  assert(argc == 4); root = argv[1];
+  if (!strcmp(argv[2], "group")) {
+    folder.group = 1;
+    strcpy(folder.imapAccountDir, argv[3]);
+  } else {
+    snprintf(folder.Path, sizeof(folder.Path), "%s/INBOX", argv[3]);
+    if (!strcmp(argv[2], "saved")) strcpy(folder.imapAccountDir, argv[3]);
+    else if (!strcmp(argv[2], "legacy")) {
+      group.group = 1; strcpy(group.imapAccountDir, argv[3]); G->folders = &node;
+    } else if (!strcmp(argv[2], "mismatch")) strcpy(folder.imapAccountDir, "other");
+  }
+  DeleteEmptyIMAPAccountDir(&folder);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            cfile, executable = root / "check.c", root / "check"
+            cfile.write_text(harness + source[start:end] + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(cfile), "-o", str(executable)], check=True)
+            account = root / "Account"
+            for mode in ("saved", "legacy", "group"):
+                account.mkdir()
+                subprocess.run([str(executable), tmp, mode, "Account"], check=True)
+                self.assertFalse(account.exists(), mode)
+            account.mkdir()
+            keep = account / "unknown"
+            keep.write_text("keep")
+            for mode in ("saved", "legacy", "group"):
+                subprocess.run([str(executable), tmp, mode, "Account"], check=True)
+                self.assertTrue(keep.exists(), mode)
+            keep.unlink()
+            subprocess.run([str(executable), tmp, "mismatch", "Account"], check=True)
+            self.assertTrue(account.exists())
+            subprocess.run([str(executable), tmp, "group", ".."], check=True)
+            self.assertTrue(root.exists())
+
     def test_removes_checkpoints_but_preserves_unknown_files(self):
         source = (ROOT / "src/YAM_UT.c").read_text()
         start = source.index("BOOL DeleteMailDir(")
         end = source.index("\n}", start) + 2
         header = (ROOT / "src/tcp/imap.h").read_text()
-        constants = "\n".join(
-            line for line in header.splitlines()
-            if line.startswith(("#define IMAP_STATE_", "#define IMAP_STATUS_", "#define IMAP_DOWNLOAD_"))
-        )
+        constants = "\n".join(line for line in header.splitlines() if line.startswith("#define IMAP_STATE_"))
         harness = r'''
 #include <dirent.h>
 #include <stdio.h>
@@ -88,16 +254,13 @@ int main(int argc, char **argv) {
             )
             mailbox = root / "mailbox"
             mailbox.mkdir()
-            for name in (".imap-sync", ".imap-sync.bak", ".imap-sync.tmp",
-                         ".imap-status", ".imap-status.bak", ".imap-status.tmp",
-                         ".imap-download-77",
-                         ".fconfig", ".index", "message"):
+            for name in (".imap-sync", ".imap-sync.bak", ".imap-sync.tmp", ".fconfig", ".index", "message"):
                 (mailbox / name).write_text("data")
             subprocess.run([str(executable), str(mailbox)], check=True)
             self.assertFalse(mailbox.exists())
 
             mailbox.mkdir()
-            unknown = mailbox / ".imap-status-extra"
+            unknown = mailbox / ".imap-sync-extra"
             unknown.write_text("keep")
             self.assertNotEqual(subprocess.run([str(executable), str(mailbox)]).returncode, 0)
             self.assertTrue(unknown.exists())

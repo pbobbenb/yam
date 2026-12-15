@@ -29,7 +29,7 @@ class IMAPHierarchyTest(unittest.TestCase):
     def test_list_retains_server_hierarchy_delimiter(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         code = section(source, "static char *ParseIMAPString(",
-                       "///\n// Parse a complete 32-bit IMAP number")
+                       "///\n// read UIDVALIDITY")
         harness = r'''
 #include <assert.h>
 #include <ctype.h>
@@ -282,6 +282,7 @@ int main(void) {
   assert(inbox && inbox->parent == account->self && !strcmp(inbox->Name, "Inkorg"));
   assert(!strcmp(inbox->Path, "Account/INBOX"));
   assert(inbox->type == FT_CUSTOM && inbox->imapIconType == FT_INCOMING);
+  assert(!strcmp(inbox->imapAccountDir, "Account"));
   assert(saved_icon_type == FT_INCOMING && inbox->imageUpdates == 1);
   custom = EnsureIMAPGroup("custom", "Custom", account);
   inbox->parent = custom->self;
@@ -338,9 +339,17 @@ int main(void) {
   fail_save = 0;
   assert((struct Folder *)EnsureIMAPFolder(&msg) == fau);
   assert(fau->imapIconType == FT_CUSTOM && saved_icon_type == FT_CUSTOM);
+  fau->imapAccountDir[0] = 0; fail_save = 1;
+  assert(!EnsureIMAPFolder(&msg) && fau->imapAccountDir[0] == 0);
+  fail_save = 0;
+  assert(EnsureIMAPFolder(&msg) && !strcmp(fau->imapAccountDir, "Account"));
   msg.mailbox = "Regular"; msg.kind = IMAP_MAILBOX_OTHER;
   fau = (struct Folder *)EnsureIMAPFolder(&msg);
   assert(fau && !strcmp(fau->Name, "Regular"));
+  /* Mailbox ownership metadata must not reserve its account directory twice. */
+  account->imapAccountDir[0] = 0;
+  assert(EnsureIMAPAccountDir(&server, account));
+  assert(!strcmp(account->imapAccountDir, "Account"));
   return 0;
 }
 '''

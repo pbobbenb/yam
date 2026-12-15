@@ -78,7 +78,6 @@
 #include "mui/WriteWindow.h"
 #include "mui/YAMApplication.h"
 #include "mime/base64.h"
-#include "tcp/imap_status.h"
 #include "tcp/pop3.h"
 #include "tcp/smtp.h"
 
@@ -414,14 +413,6 @@ void MA_ChangeMailStatus(struct Mail *mail, int addflags, int clearflags)
     if(IsMainThread() == TRUE)
     {
       struct Folder *folder = mail->Folder;
-      enum IMAPLocalStatusResult imapStatus;
-
-      imapStatus = IMAPStatusStoreMail(mail, newstatus, getPERValue(mail));
-      if(imapStatus == IMAP_LOCAL_ERROR)
-      {
-        LEAVE();
-        return;
-      }
 
       // first substract the mail's old status from the folder's stats
       if(hasStatusNew(mail))
@@ -447,8 +438,7 @@ void MA_ChangeMailStatus(struct Mail *mail, int addflags, int clearflags)
         folder->Sent++;
 
       // set the comment to the Mailfile
-      if(imapStatus == IMAP_LOCAL_UNTRACKED)
-        MA_UpdateMailFile(mail);
+      MA_UpdateMailFile(mail);
 
       // flag the index as expired
       MA_ExpireIndex(mail->Folder);
@@ -484,16 +474,6 @@ BOOL MA_UpdateMailFile(struct Mail *mail)
   int mcounter;
 
   ENTER();
-
-  {
-    enum IMAPLocalStatusResult imapStatus = IMAPStatusStoreMail(mail, mail->sflags, getPERValue(mail));
-    if(imapStatus != IMAP_LOCAL_UNTRACKED)
-    {
-      success = imapStatus == IMAP_LOCAL_TRACKED;
-      RETURN(success);
-      return success;
-    }
-  }
 
   // modify the transferDate part
   base64encode(&dateFilePart, (char *)&mail->transDate, sizeof(mail->transDate));

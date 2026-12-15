@@ -947,11 +947,11 @@ static BOOL FetchIMAPMessage(struct Connection *conn, int *commandNumber, struct
     if((mail = CloneMail(&email->Mail)) == NULL)
       goto cleanup;
 
-    AddMailToFolder(mail, folder);
     GetSysTimeUTC(&mail->transDate);
     mail->sflags = fetch.statusFlags;
-    if(fetch.markAsNew == TRUE)
+    if(fetch.markAsNew == TRUE && (fetch.statusFlags & SFLAG_READ) == 0)
       setFlag(mail->sflags, SFLAG_NEW);
+    AddMailToFolder(mail, folder);
     MA_UpdateMailFile(mail);
 
     if(folder == GetCurrentFolder())
