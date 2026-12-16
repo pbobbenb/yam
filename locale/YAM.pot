@@ -10119,3 +10119,11 @@ msgstr "The message was sent, but its copy in the IMAP 'Sent' folder could not b
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_RETRY_CONFIRM (2599//)"
 msgid "The previous IMAP 'Sent' upload may have succeeded. Check the server's 'Sent' folder first, and retry only if you confirmed no copy is present. Retry now?"
 msgstr "The previous IMAP 'Sent' upload may have succeeded. Check the server's 'Sent' folder first, and retry only if you confirmed no copy is present. Retry now?"
+
+msgctxt "MSG_CO_IMAP_SENT_UPLOAD_ACTION (2600//)"
+msgid "Upload/Retry this message to IMAP 'Sent'"
+msgstr "Upload/Retry this message to IMAP 'Sent'"
+
+msgctxt "MSG_CO_IMAP_SENT_UPLOAD_MANUAL_CONFIRM (2601//)"
+msgid "This message may already be present in the server's IMAP 'Sent' folder. Check the server first, and continue only if you confirmed no copy is present. Upload now?"
+msgstr "This message may already be present in the server's IMAP 'Sent' folder. Check the server first, and continue only if you confirmed no copy is present. Upload now?"

@@ -340,7 +340,7 @@ struct IMAPUploadRecord { struct IMAPUploadRecord *next; char filenameKey[18]; i
 struct IMAPUploadQueue { struct IMAPUploadRecord *records; };
 struct Mail { unsigned int sflags; int transDate; struct Folder *Folder; char MailFile[64]; };
 struct TempFile { int unused; };
-enum IMAPUploadPhase { IMAP_UPLOAD_PENDING };
+enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED };
 struct MailNode { struct Mail *mail; };
 struct IMAPDeleteItem { unsigned long uid; char mailFile[30]; };
 struct IMAPDeleteBatch {
@@ -704,6 +704,7 @@ int main(void) {
   }
   {
     struct Mail mail = { .Folder = &folder };
+    int deletes = delete_count;
     strcpy(mail.MailFile, "12345678901234567.eml");
     currentMail = &mail;
     req.operation = IMAP_SYNC_RECONCILE;
@@ -727,9 +728,16 @@ int main(void) {
     req.operation = IMAP_SYNC_REMOVE_LOCAL;
     currentMail = &mail; fail_index = 1;
     assert(!ProcessIMAPSyncRequest(&req) && currentMail == &mail && removed_mails == 0);
-    fail_index = 0; fail_delete = 1;
+    fail_index = 0;
+    strcpy(uploadRecord.filenameKey, "12345678901234567");
+    uploadRecord.phase = IMAP_UPLOAD_UNCERTAIN;
+    has_upload_record = 1;
+    assert(ProcessIMAPSyncRequest(&req) && currentMail == &mail &&
+           removed_mails == 0 && delete_count == deletes);
+    uploadRecord.phase = IMAP_UPLOAD_CONFIRMED;
+    fail_delete = 1;
     assert(!ProcessIMAPSyncRequest(&req) && currentMail == &mail && removed_mails == 0);
-    fail_delete = 0;
+    fail_delete = 0; has_upload_record = 0;
     assert(ProcessIMAPSyncRequest(&req) && currentMail == NULL && removed_mails == 1);
     assert(ProcessIMAPSyncRequest(&req) && removed_mails == 1 && selection_updates == 0);
     currentMail = &mail; fail_delete = ERROR_OBJECT_NOT_FOUND;

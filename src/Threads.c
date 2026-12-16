@@ -62,6 +62,7 @@
 
 #include "Config.h"
 #include "Locale.h"
+#include "MailList.h"
 #include "MailExport.h"
 #include "MailImport.h"
 #include "MailServers.h"
@@ -359,6 +360,51 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
         }
         free(batch);
       }
+    }
+    break;
+
+    case TA_RetryIMAPSentUpload:
+    {
+      struct Mail *mail = (struct Mail *)GetTagData(TT_RetryIMAPSentUpload_Mail, (IPTR)NULL, msg->actionTags);
+      int folderID = GetTagData(TT_RetryIMAPSentUpload_FolderID, 0, msg->actionTags);
+      const char *mailbox = (const char *)GetTagData(TT_RetryIMAPSentUpload_Mailbox, (IPTR)NULL, msg->actionTags);
+      const char *accountKey = (const char *)GetTagData(TT_RetryIMAPSentUpload_AccountKey, (IPTR)NULL, msg->actionTags);
+      struct MailServerNode *msn;
+      struct IMAPAppendResult appendResult;
+      enum IMAPUploadExecutionStatus execution = IMAP_UPLOAD_EXECUTION_ERROR;
+      BOOL cleanupSucceeded = TRUE;
+      BOOL matched = FALSE;
+
+      result = FALSE;
+      if(mail != NULL && mailbox != NULL && accountKey != NULL && folderID != 0)
+      {
+        ObtainSemaphoreShared(G->configSemaphore);
+        IterateList(&C->imapServerList, struct MailServerNode *, msn)
+        {
+          if(isServerActive(msn))
+          {
+            char key[SIZE_PATHFILE], name[SIZE_NAME];
+            BuildIMAPFolderNames(msn, "", key, sizeof(key), name, sizeof(name));
+            if(strcmp(key, accountKey) == 0)
+            {
+              matched = TRUE;
+              execution = RetryIMAPSentMail(msn, mailbox, folderID, mail,
+                                            &appendResult, &cleanupSucceeded);
+              result = execution == IMAP_UPLOAD_EXECUTION_FINISHED &&
+                       appendResult.status == IMAP_APPEND_CONFIRMED && cleanupSucceeded;
+              if(result == FALSE)
+                ER_NewError(tr(MSG_CO_IMAP_SENT_UPLOAD_WARNING));
+              break;
+            }
+          }
+        }
+        ReleaseSemaphore(G->configSemaphore);
+        if(matched == FALSE)
+          ER_NewError(tr(MSG_CO_IMAP_SENT_UPLOAD_WARNING));
+      }
+
+      if(mail != NULL)
+        DereferenceMail(mail);
     }
     break;
 

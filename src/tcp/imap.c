@@ -174,6 +174,7 @@ struct IMAPSyncRequest
   BOOL markAsNew;
   BOOL restoreMissing;
   BOOL delivered;
+  BOOL allowRecordedRetry;
 };
 
 static struct IMAPSyncLock *imapSyncLocks;
@@ -1013,8 +1014,12 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPSentUpload(
   {
     if(strcmp(record->filenameKey, request->filenameKey) == 0)
     {
-      execution = IMAP_UPLOAD_ALREADY_RECORDED;
-      goto out;
+      if(request->allowRecordedRetry == FALSE)
+      {
+        execution = IMAP_UPLOAD_ALREADY_RECORDED;
+        goto out;
+      }
+      break;
     }
   }
 
@@ -2277,7 +2282,10 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
   {
     struct MailNode *node;
     struct Mail *mail = NULL;
+    struct IMAPUploadQueue queue;
+    struct IMAPUploadRecord *record;
     char mailPath[SIZE_PATHFILE];
+    BOOL unresolvedUpload = FALSE;
 
     if(MA_GetIndex(folder) == FALSE)
       return FALSE;
@@ -2287,6 +2295,21 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
       mail = node->mail;
     UnlockMailList(folder->messages);
     if(mail == NULL)
+      return TRUE;
+
+    if(LoadIMAPUploadQueue(folder, request->server, request->mailbox, &queue) == FALSE)
+      return FALSE;
+    for(record = queue.records; record != NULL; record = record->next)
+    {
+      if(strcmp(record->filenameKey, request->filenameKey) == 0 &&
+         record->phase != IMAP_UPLOAD_CONFIRMED)
+      {
+        unresolvedUpload = TRUE;
+        break;
+      }
+    }
+    FreeIMAPUploadQueue(&queue);
+    if(unresolvedUpload == TRUE)
       return TRUE;
 
     GetMailFile(mailPath, sizeof(mailPath), NULL, mail);
@@ -2496,9 +2519,10 @@ static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *request, enum IMAPSyncOp
 }
 
 // The caller must retain the mail and keep the server configuration stable.
-enum IMAPUploadExecutionStatus UploadIMAPSentMail(
+static enum IMAPUploadExecutionStatus UploadIMAPSentMailInternal(
     struct MailServerNode *server, const char *mailbox, int folderID,
-    const struct Mail *mail, struct IMAPAppendResult *result, BOOL *cleanupSucceeded)
+    const struct Mail *mail, struct IMAPAppendResult *result, BOOL *cleanupSucceeded,
+    BOOL allowRecordedRetry)
 {
   struct IMAPSyncRequest request;
   enum IMAPUploadExecutionStatus execution = IMAP_UPLOAD_EXECUTION_ERROR;
@@ -2518,6 +2542,7 @@ enum IMAPUploadExecutionStatus UploadIMAPSentMail(
   request.mailbox = mailbox;
   request.folderID = folderID;
   request.sentMail = mail;
+  request.allowRecordedRetry = allowRecordedRetry;
   beginResult = SendIMAPSyncRequest(&request, IMAP_SYNC_BEGIN);
   if(beginResult == IMAP_SYNC_BUSY)
     return IMAP_UPLOAD_FOLDER_BUSY;
@@ -2531,6 +2556,22 @@ enum IMAPUploadExecutionStatus UploadIMAPSentMail(
 
   *cleanupSucceeded = SendIMAPSyncRequest(&request, IMAP_SYNC_END) == TRUE;
   return execution;
+}
+
+enum IMAPUploadExecutionStatus UploadIMAPSentMail(
+    struct MailServerNode *server, const char *mailbox, int folderID,
+    const struct Mail *mail, struct IMAPAppendResult *result, BOOL *cleanupSucceeded)
+{
+  return UploadIMAPSentMailInternal(server, mailbox, folderID, mail, result,
+                                    cleanupSucceeded, FALSE);
+}
+
+enum IMAPUploadExecutionStatus RetryIMAPSentMail(
+    struct MailServerNode *server, const char *mailbox, int folderID,
+    const struct Mail *mail, struct IMAPAppendResult *result, BOOL *cleanupSucceeded)
+{
+  return UploadIMAPSentMailInternal(server, mailbox, folderID, mail, result,
+                                    cleanupSucceeded, TRUE);
 }
 
 static BOOL

@@ -44,6 +44,7 @@ enum ThreadAction
   TA_DiscoverIMAPMailboxes,
   TA_SyncIMAPFolder,
   TA_MoveIMAPMessagesToTrash,
+  TA_RetryIMAPSentUpload,
   TA_ImportMails,
   TA_ExportMails,
   TA_DownloadURL,
@@ -73,6 +74,10 @@ enum ThreadAction
 #define TT_SyncIMAPFolder_Mailbox     (TAG_STRING | (TAG_USER + 4))
 #define TT_SyncIMAPFolder_AccountKey  (TAG_STRING | (TAG_USER + 5))
 #define TT_MoveIMAPMessagesToTrash_Batch             (TAG_USER + 1)
+#define TT_RetryIMAPSentUpload_Mail                  (TAG_USER + 1)
+#define TT_RetryIMAPSentUpload_FolderID              (TAG_USER + 2)
+#define TT_RetryIMAPSentUpload_Mailbox  (TAG_STRING | (TAG_USER + 3))
+#define TT_RetryIMAPSentUpload_AccountKey (TAG_STRING | (TAG_USER + 4))
 
 #define TT_ImportMails_File          (TAG_STRING | (TAG_USER + 1))
 #define TT_ImportMails_Folder                      (TAG_USER + 2)

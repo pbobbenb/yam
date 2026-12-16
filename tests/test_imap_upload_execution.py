@@ -12,7 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class IMAPUploadExecutionTest(unittest.TestCase):
     def test_worker_serializes_preparation_upload_and_cleanup(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
-        code = source[source.index("enum IMAPUploadExecutionStatus UploadIMAPSentMail("):
+        code = source[source.index("static enum IMAPUploadExecutionStatus UploadIMAPSentMailInternal("):
                       source.index("static BOOL\nReconcileIMAPStatus(")]
         harness = r'''
 #include <assert.h>
@@ -38,7 +38,7 @@ struct TempFile { FILE *FP; };
 struct IMAPSyncRequest {
   struct MailServerNode *server; const char *mailbox; int folderID;
   const struct Mail *sentMail; struct Folder *lockedFolder; struct TempFile *sentFile;
-  char filenameKey[18];
+  char filenameKey[18]; BOOL allowRecordedRetry;
 };
 static struct Folder folder;
 static struct TempFile temp;
@@ -67,6 +67,7 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPSentUpload(
     struct IMAPAppendResult *result) {
   assert(locked && request->lockedFolder == &folder && server && !strcmp(mailbox, "Sent"));
   assert(!strcmp(request->filenameKey, "abcdefghijkl.001,") && request->sentFile == &temp);
+  assert(request->allowRecordedRetry == FALSE);
   executions++; result->status = append_status;
   return execution_result;
 }
@@ -157,6 +158,7 @@ struct IMAPSyncRequest {
   struct TempFile *sentFile;
   char filenameKey[18];
   unsigned long uid, uidValidity, selectedUidValidity;
+  BOOL allowRecordedRetry;
 };
 struct IMAPSelection { unsigned long uidValidity, uidNext; };
 static struct IMAPUploadRecord disk;
@@ -304,7 +306,7 @@ int main(void) {
   assert(selections > 0 && !appends);
   fail_selection = 0;
 
-  exists = saves = appends = connections = closes = 0;
+  exists = saves = appends = connections = closes = fail_save = 0;
   response.status = IMAP_APPEND_UNKNOWN; response.uidValidity = response.uid = 0;
   status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
   assert(status == IMAP_UPLOAD_EXECUTION_FINISHED && result.status == IMAP_APPEND_UNKNOWN);
@@ -354,6 +356,42 @@ int main(void) {
   status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
   assert(status == IMAP_UPLOAD_FINAL_STATE_ERROR && result.status == IMAP_APPEND_NOT_ATTEMPTED);
   assert(disk.phase == IMAP_UPLOAD_UNCERTAIN && appends == 1);
+  exists = saves = appends = connections = closes = fail_save = 0;
+  memset(&disk, 0, sizeof(disk));
+  strcpy(disk.filenameKey, key);
+  disk.phase = IMAP_UPLOAD_UNCERTAIN;
+  exists = 1;
+  request.allowRecordedRetry = TRUE;
+  response.status = IMAP_APPEND_CONFIRMED;
+  response.uidValidity = 7; response.uid = 44;
+  status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
+  assert(status == IMAP_UPLOAD_EXECUTION_FINISHED && result.status == IMAP_APPEND_CONFIRMED);
+  assert(disk.phase == IMAP_UPLOAD_CONFIRMED && disk.uid == 44 && appends == 1);
+  request.allowRecordedRetry = FALSE;
+  status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
+  assert(status == IMAP_UPLOAD_ALREADY_RECORDED && appends == 1);
+
+  exists = saves = appends = connections = closes = 0;
+  memset(&disk, 0, sizeof(disk));
+  strcpy(disk.filenameKey, key);
+  disk.phase = IMAP_UPLOAD_CONFIRMED;
+  exists = 1;
+  request.allowRecordedRetry = TRUE;
+  response.uid = 45;
+  status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
+  assert(status == IMAP_UPLOAD_EXECUTION_FINISHED && disk.phase == IMAP_UPLOAD_CONFIRMED);
+  assert(disk.uid == 45 && appends == 1);
+
+  exists = saves = appends = connections = closes = 0;
+  memset(&disk, 0, sizeof(disk));
+  strcpy(disk.filenameKey, key);
+  disk.phase = IMAP_UPLOAD_PENDING;
+  exists = 1;
+  response.uid = 46;
+  status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
+  assert(status == IMAP_UPLOAD_EXECUTION_FINISHED && result.status == IMAP_APPEND_CONFIRMED);
+  assert(disk.phase == IMAP_UPLOAD_CONFIRMED && disk.uid == 46 && appends == 1);
+
   exists = saves = appends = 0; load_error = 1;
   status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
   assert(status == IMAP_UPLOAD_EXECUTION_ERROR && !appends && !saves);
@@ -369,6 +407,28 @@ int main(void) {
                             "-Wdeclaration-after-statement", "-Werror",
                             str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
+
+    def test_manual_retry_requires_confirmation_and_releases_retained_mail(self):
+        ui = (ROOT / "src/mui/MainMailList.c").read_text()
+        handler = ui[ui.index("case MMEN_IMAP_SENT_UPLOAD:"):
+                     ui.index("default:", ui.index("case MMEN_IMAP_SENT_UPLOAD:"))]
+        self.assertLess(handler.index("MUI_Request("), handler.index("ReferenceMail(mail)"))
+        self.assertLess(handler.index("ReferenceMail(mail)"), handler.index("DoAction("))
+        self.assertIn("DereferenceMail(mail);", handler)
+        self.assertIn("TA_RetryIMAPSentUpload", handler)
+        threads = (ROOT / "src/Threads.c").read_text()
+        worker = threads[threads.index("case TA_RetryIMAPSentUpload:"):
+                         threads.index("case TA_ImportMails:", threads.index("case TA_RetryIMAPSentUpload:"))]
+        self.assertIn("RetryIMAPSentMail(", worker)
+        self.assertIn("DereferenceMail(mail);", worker)
+        source = (ROOT / "src/tcp/imap.c").read_text()
+        remove_local = source[source.index("if(request->operation == IMAP_SYNC_REMOVE_LOCAL)"):
+                              source.index("if(request->operation == IMAP_SYNC_RECONCILE)",
+                                           source.index("if(request->operation == IMAP_SYNC_REMOVE_LOCAL)"))]
+        self.assertIn("LoadIMAPUploadQueue(", remove_local)
+        self.assertIn("record->phase != IMAP_UPLOAD_CONFIRMED", remove_local)
+        pot = (ROOT / "locale/YAM.pot").read_text()
+        self.assertIn("MSG_CO_IMAP_SENT_UPLOAD_MANUAL_CONFIRM (2601//)", pot)
 
 
 if __name__ == "__main__":

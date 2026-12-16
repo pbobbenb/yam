@@ -141,6 +141,10 @@ void RemoveIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameK
 enum IMAPUploadExecutionStatus UploadIMAPSentMail(
     struct MailServerNode *server, const char *mailbox, int folderID,
     const struct Mail *mail, struct IMAPAppendResult *result, BOOL *cleanupSucceeded);
+// Call only after the user confirms that no server copy is present.
+enum IMAPUploadExecutionStatus RetryIMAPSentMail(
+    struct MailServerNode *server, const char *mailbox, int folderID,
+    const struct Mail *mail, struct IMAPAppendResult *result, BOOL *cleanupSucceeded);
 BOOL DiscoverIMAPMailboxes(struct MailServerNode *msn);
 BOOL SyncIMAPMailboxes(struct MailServerNode *msn);
 int SyncIMAPFolder(struct MailServerNode *msn, const char *mailbox, char delimiter, int folderID);

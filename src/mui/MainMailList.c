@@ -39,6 +39,7 @@
 #include "timeval.h"
 
 #include "YAM.h"
+#include "YAM_error.h"
 #include "YAM_find.h"
 #include "YAM_mainFolder.h"
 
@@ -51,7 +52,9 @@
 #include "Locale.h"
 #include "MailList.h"
 #include "MUIObjects.h"
+#include "Requesters.h"
 #include "Themes.h"
+#include "Threads.h"
 
 #include "Debug.h"
 
@@ -704,6 +707,11 @@ OVERLOAD(MUIM_NList_ContextMenuBuild)
       {
         BOOL isSentMail = isSentMailFolder(fo);
         BOOL isArchive = isArchiveFolder(fo);
+        BOOL canUploadToIMAP = mail->Folder != NULL &&
+                               mail->Folder->ID != 0 &&
+                               isSentMailFolder(mail->Folder) &&
+                               mail->Folder->imapMailbox[0] != '\0' &&
+                               mail->Folder->imapAccountKey[0] != '\0';
         BOOL hasattach = FALSE;
         ULONG numSelected = 0;
         struct Person *pers = isSentMail ? &mail->To : &mail->From;
@@ -778,6 +786,7 @@ OVERLOAD(MUIM_NList_ContextMenuBuild)
             MenuChild, Menuitem(tr(MSG_MA_ChangeSubj), NULL, TRUE, FALSE, MMEN_CHSUBJ),
             MenuChild, MenuBarLabel,
             MenuChild, Menuitem(tr(MSG_MA_MSend), NULL, isOutgoingFolder(fo), FALSE, MMEN_SEND),
+            MenuChild, Menuitem(tr(MSG_CO_IMAP_SENT_UPLOAD_ACTION), NULL, canUploadToIMAP, FALSE, MMEN_IMAP_SENT_UPLOAD),
           End,
         End;
 
@@ -884,6 +893,36 @@ OVERLOAD(MUIM_ContextMenuChoice)
     case MMEN_SELALL:         DoMethod(obj, MUIM_NList_Select, MUIV_NList_Select_All, MUIV_NList_Select_On,     NULL); break;
     case MMEN_SELNONE:        DoMethod(obj, MUIM_NList_Select, MUIV_NList_Select_All, MUIV_NList_Select_Off,    NULL); break;
     case MMEN_SELTOGG:        DoMethod(obj, MUIM_NList_Select, MUIV_NList_Select_All, MUIV_NList_Select_Toggle, NULL); break;
+    case MMEN_IMAP_SENT_UPLOAD:
+    {
+      LONG active = xget(obj, MUIA_NList_Active);
+      struct Mail *mail = NULL;
+
+      if(active != MUIV_NList_Active_Off)
+        DoMethod(obj, MUIM_NList_GetEntry, active, &mail);
+
+      if(mail != NULL && mail->Folder != NULL &&
+         mail->Folder->ID != 0 &&
+         isSentMailFolder(mail->Folder) &&
+         mail->Folder->imapMailbox[0] != '\0' &&
+         mail->Folder->imapAccountKey[0] != '\0' &&
+         MUI_Request(_app(obj), _win(obj), MUIF_NONE, tr(MSG_MA_ConfirmReq),
+                     tr(MSG_YesNoReq), tr(MSG_CO_IMAP_SENT_UPLOAD_MANUAL_CONFIRM)) == 0)
+      {
+        ReferenceMail(mail);
+        if(DoAction(NULL, TA_RetryIMAPSentUpload,
+                    TT_RetryIMAPSentUpload_Mail, mail,
+                    TT_RetryIMAPSentUpload_FolderID, mail->Folder->ID,
+                    TT_RetryIMAPSentUpload_Mailbox, mail->Folder->imapMailbox,
+                    TT_RetryIMAPSentUpload_AccountKey, mail->Folder->imapAccountKey,
+                    TAG_DONE) == NULL)
+        {
+          DereferenceMail(mail);
+          ER_NewError(tr(MSG_CO_IMAP_SENT_UPLOAD_WARNING));
+        }
+      }
+    }
+    break;
 
     default:
       result = DoSuperMethodA(cl, obj, msg);
