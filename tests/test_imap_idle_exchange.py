@@ -31,6 +31,7 @@ typedef unsigned long ULONG;
 #define W(...) ((void)0)
 #define strnicmp strncasecmp
 struct Connection { int unused; };
+struct MailServerNode;
 struct timeval { long tv_sec, tv_usec; };
 enum IdleReadResult {
   IDLE_READ_LINE, IDLE_READ_PROGRESS, IDLE_READ_TIMEOUT, IDLE_READ_SIGNAL,

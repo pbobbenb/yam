@@ -170,6 +170,18 @@ enum IMAPIdleExchangeResult AdvanceIMAPIdleExchange(struct IMAPIdleExchange *exc
     struct Connection *conn, const struct timeval *timeout, ULONG signalMask,
     ULONG *receivedSignals);
 
+enum IMAPIdleConnectResult
+{
+  IMAP_IDLE_CONNECT_READY,
+  IMAP_IDLE_CONNECT_UNSUPPORTED,
+  IMAP_IDLE_CONNECT_ERROR
+};
+
+// Keep server and its configuration stable until the returned connection is
+// deleted; certificate decisions and network logging use the server pointer.
+enum IMAPIdleConnectResult ConnectIMAPIdleInbox(struct MailServerNode *server,
+    struct Connection **connection, int *commandNumber);
+
 #define IMAP_STATE_FILE ".imap-sync"
 #define IMAP_STATE_BACKUP ".imap-sync.bak"
 #define IMAP_STATE_TEMP ".imap-sync.tmp"

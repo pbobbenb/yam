@@ -3700,3 +3700,40 @@ BOOL TestIMAPConnection(struct MailServerNode *msn)
   RETURN(success);
   return success;
 }
+
+enum IMAPIdleConnectResult ConnectIMAPIdleInbox(struct MailServerNode *server,
+    struct Connection **connection, int *commandNumber)
+{
+  struct Connection *conn;
+  struct IMAPCapabilityData capabilities = { 0 };
+  enum IMAPIdleConnectResult result = IMAP_IDLE_CONNECT_ERROR;
+
+  if(connection != NULL)
+    *connection = NULL;
+  if(server == NULL || connection == NULL || commandNumber == NULL)
+    return result;
+
+  *commandNumber = 1;
+  conn = ConnectToIMAPServer(server, commandNumber);
+  if(conn == NULL)
+  {
+    W(DBF_NET, "could not connect to IMAP server for IDLE");
+    return result;
+  }
+
+  if(SendIMAPCommand(conn, commandNumber, "CAPABILITY", FALSE,
+                     CollectIMAPCapabilities, &capabilities) == FALSE)
+    W(DBF_NET, "could not query IMAP IDLE capability");
+  else if(capabilities.idleSupported == FALSE)
+    result = IMAP_IDLE_CONNECT_UNSUPPORTED;
+  else if(SendIMAPCommand(conn, commandNumber, "SELECT INBOX", FALSE, NULL, NULL) == FALSE)
+    W(DBF_NET, "could not select IMAP Inbox for IDLE");
+  else
+  {
+    *connection = conn;
+    return IMAP_IDLE_CONNECT_READY;
+  }
+
+  DeleteConnection(conn);
+  return result;
+}
