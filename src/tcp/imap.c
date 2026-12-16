@@ -477,6 +477,17 @@ void RemoveIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameK
   }
 }
 
+static struct IMAPUIDMapping *FindIMAPFilenameMapping(const struct IMAPSyncState *state,
+                                                       const char *filenameKey)
+{
+  struct IMAPUIDMapping *mapping;
+
+  for(mapping = state->uidMappings; mapping != NULL; mapping = mapping->next)
+    if(strncmp(mapping->filenameKey, filenameKey, 17) == 0)
+      return mapping;
+  return NULL;
+}
+
 static void WriteIMAPUploadHex(FILE *fh, const char *value)
 {
   const unsigned char *p;
@@ -730,6 +741,36 @@ BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
   }
   remove(temporary);
   return FALSE;
+}
+
+static BOOL PruneMappedIMAPUploads(struct IMAPSyncRequest *request,
+                                   struct IMAPUploadQueue *queue)
+{
+  struct IMAPUploadRecord *record;
+  BOOL changed = FALSE;
+
+  if(request->state.uidMapAvailable == FALSE || request->state.uidMapDirty == TRUE ||
+     request->state.uidValidity == 0)
+    return TRUE;
+
+  record = queue->records;
+  while(record != NULL)
+  {
+    struct IMAPUploadRecord *next = record->next;
+    struct IMAPUIDMapping *mapping = FindIMAPFilenameMapping(&request->state, record->filenameKey);
+
+    if(record->phase == IMAP_UPLOAD_CONFIRMED && record->uid != 0 &&
+       record->uidValidity == request->state.uidValidity &&
+       mapping != NULL && mapping->uid == record->uid)
+    {
+      RemoveIMAPUploadRecord(queue, record->filenameKey);
+      changed = TRUE;
+    }
+    record = next;
+  }
+
+  return changed == FALSE ||
+         SaveIMAPUploadQueue(request->lockedFolder, request->server, queue);
 }
 
 // Copy an unpacked message to an empty binary stream, retaining Bcc but excluding local-only headers.
@@ -1073,6 +1114,8 @@ connectForAppend:
         execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
         goto out;
       }
+      if(PruneMappedIMAPUploads(request, &queue) == FALSE)
+        W(DBF_NET, "could not clean up confirmed IMAP upload records");
     }
   }
   else if(result->status == IMAP_APPEND_UNKNOWN && retryConfirmed == FALSE)
@@ -2438,8 +2481,9 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
         }
         FreeIMAPUploadQueue(&queue);
 
-        // Message-ID is not proof that a queued sent copy is this server message.
-        if(uploadCopy == FALSE)
+        // Message-ID alone cannot identify a queued, mapped, or unverified local copy.
+        if(uploadCopy == FALSE && request->state.uidMapRebuilding == FALSE &&
+           FindIMAPFilenameMapping(&request->state, existing->MailFile) == NULL)
         {
           strlcpy(request->filenameKey, existing->MailFile, sizeof(request->filenameKey));
           request->filenameKey[17] = '\0';
@@ -2552,7 +2596,13 @@ static enum IMAPUploadExecutionStatus UploadIMAPSentMailInternal(
   execution = IMAP_UPLOAD_PREPARATION_ERROR;
   if(SendIMAPSyncRequest(&request, IMAP_SYNC_PREPARE_SENT) == TRUE &&
      request.lockedFolder != NULL && request.sentFile != NULL)
-    execution = ExecuteIMAPSentUpload(&request, server, mailbox, result);
+  {
+    if(allowRecordedRetry == FALSE && request.state.uidMapAvailable == TRUE &&
+       FindIMAPFilenameMapping(&request.state, request.filenameKey) != NULL)
+      execution = IMAP_UPLOAD_ALREADY_RECORDED;
+    else
+      execution = ExecuteIMAPSentUpload(&request, server, mailbox, result);
+  }
 
   *cleanupSucceeded = SendIMAPSyncRequest(&request, IMAP_SYNC_END) == TRUE;
   return execution;
@@ -3327,6 +3377,19 @@ static int SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode
     // Defer removal until all mapped UIDs and newly downloaded messages were checked.
     if(RemoveVanishedIMAPMessages(&request) == FALSE)
       goto out;
+  }
+
+  {
+    struct IMAPUploadQueue queue;
+
+    if(LoadIMAPUploadQueue(request.lockedFolder, request.server, request.mailbox, &queue) == FALSE)
+      W(DBF_NET, "could not load IMAP upload records for cleanup");
+    else
+    {
+      if(PruneMappedIMAPUploads(&request, &queue) == FALSE)
+        W(DBF_NET, "could not clean up confirmed IMAP upload records");
+      FreeIMAPUploadQueue(&queue);
+    }
   }
   result = TRUE;
 out:

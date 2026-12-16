@@ -73,9 +73,12 @@ typedef long IPTR;
 #define IMAP_UID_BATCH_SIZE 100
 #define IMAP_SYNC_BUSY 2
 #define IMAP_MAILBOX_OTHER 5
+#define W(...) ((void)0)
 enum IMAPSyncOperation { IMAP_SYNC_BEGIN, IMAP_SYNC_SAVE, IMAP_SYNC_DELIVER,
   IMAP_SYNC_RECONCILE, IMAP_SYNC_REMOVE_LOCAL, IMAP_SYNC_SAVE_UID_MAP, IMAP_SYNC_END };
 struct MailServerNode { int unused; };
+struct Folder { int unused; };
+struct IMAPUploadQueue { int unused; };
 struct Connection { int unused; };
 struct IMAPSelection { unsigned long uidValidity, uidNext; };
 struct IMAPUIDMapping { struct IMAPUIDMapping *next; unsigned long uid; unsigned int flags; char filenameKey[18]; BOOL serverPresent; };
@@ -86,7 +89,7 @@ struct IMAPSyncState { unsigned long uidValidity, lastUID; char mailbox[SIZE_PAT
 struct IMAPSearchResult { unsigned long uids[IMAP_UID_BATCH_SIZE]; size_t count; };
 struct IMAPSyncRequest {
   enum IMAPSyncOperation operation; const struct MailServerNode *server; const char *mailbox;
-  int kind; char delimiter; int folderID; struct IMAPSyncState state;
+  int kind; char delimiter; int folderID; struct Folder *lockedFolder; struct IMAPSyncState state;
   unsigned long uid; unsigned int baselineFlags, serverFlags, localFlags; BOOL foundMail;
   char filenameKey[18]; unsigned int statusFlags; BOOL restoreMissing, delivered;
 };
@@ -102,6 +105,17 @@ static unsigned long disk_uids[100];
 static size_t disk_count;
 static BOOL missing_local, restore_failed, restore_without_literal;
 static int restore_fetches;
+static struct Folder folder;
+static int cleanup_calls;
+static BOOL LoadIMAPUploadQueue(const struct Folder *f, const struct MailServerNode *s,
+                                const char *mailbox, struct IMAPUploadQueue *queue) {
+  assert(f == &folder && s && !strcmp(mailbox, "INBOX") && queue);
+  return TRUE;
+}
+static BOOL PruneMappedIMAPUploads(struct IMAPSyncRequest *r, struct IMAPUploadQueue *queue) {
+  assert(r->lockedFolder == &folder && queue); cleanup_calls++; return TRUE;
+}
+static void FreeIMAPUploadQueue(struct IMAPUploadQueue *queue) { assert(queue); }
 static void FreeIMAPUIDMappings(struct IMAPSyncState *state) {
   while (state->uidMappings) {
     struct IMAPUIDMapping *next = state->uidMappings->next;
@@ -149,6 +163,7 @@ static size_t strlcpy(char *dst, const char *src, size_t size) {
 static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *r, enum IMAPSyncOperation op) {
   if (op == IMAP_SYNC_BEGIN) {
     begins++; assert(r->folderID == 42 && !strcmp(r->mailbox, "INBOX"));
+    r->lockedFolder = &folder;
     r->state.uidValidity = initial_validity;
     r->state.lastUID = initial_last_uid;
     r->state.uidMapAvailable = initial_map_available;
@@ -255,10 +270,10 @@ int main(void) {
   struct MailServerNode server = {0};
   initial_validity = 123; fail_uid = 4;
   assert(!SyncIMAPFolder(&server, "INBOX", '/', 42));
-  assert(begins == 1 && ends == 1 && fetches == 2 && saves == 0 && saved_uid == 0 && marked_new);
+  assert(begins == 1 && ends == 1 && fetches == 2 && saves == 0 && saved_uid == 0 && marked_new && !cleanup_calls);
   fail_uid = 0; initial_validity = 0;
   assert(SyncIMAPFolder(&server, "INBOX", '/', 42) == TRUE);
-  assert(ends == 2 && saved_uid == 4 && !marked_new && closes == 2 && map_saves == 4 && saves == 2);
+  assert(ends == 2 && saved_uid == 4 && !marked_new && closes == 2 && map_saves == 4 && saves == 2 && cleanup_calls == 1);
   begin_status = IMAP_SYNC_BUSY;
   assert(SyncIMAPFolder(&server, "INBOX", '/', 42) == IMAP_SYNC_BUSY);
   assert(ends == 2 && fetches == 4);

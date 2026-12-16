@@ -46,6 +46,14 @@ struct IMAPUploadQueue {
 };
 struct Folder { const char *Fullpath; char imapAccountKey[80], imapMailbox[SIZE_PATHFILE]; };
 struct MailServerNode { int id; char hostname[SIZE_HOST], username[SIZE_USERID]; };
+struct IMAPUIDMapping { struct IMAPUIDMapping *next; unsigned long uid; char filenameKey[18]; };
+struct IMAPSyncState {
+  struct IMAPUIDMapping *uidMappings; unsigned long uidValidity;
+  BOOL uidMapAvailable, uidMapDirty;
+};
+struct IMAPSyncRequest {
+  struct Folder *lockedFolder; const struct MailServerNode *server; struct IMAPSyncState state;
+};
 static int fail_install;
 static size_t strlcpy(char *dst, const char *src, size_t size) {
   size_t len = strlen(src), n = len < size - 1 ? len : size - 1;
@@ -72,10 +80,14 @@ static void BuildIMAPFolderNames(const struct MailServerNode *server, const char
         main = r'''
 int main(void) {
   const char *one = "abcdefghijkl.001,", *two = "mnopqrstuvwx.002,";
+  const char *three = "ABCDEFGHIJKL.003,", *four = "MNOPQRSTUVWX.004,";
   struct Folder folder = {".", "17:imap.example:alice", "Sent/\"Work\""};
   struct MailServerNode server = {17, "imap.example", "alice"};
   struct IMAPUploadQueue queue, loaded;
   struct IMAPUploadRecord *record;
+  struct IMAPUIDMapping first = {0}, second = {0};
+  struct IMAPSyncRequest request = {0};
+  int count, saw_one, saw_two, saw_three, saw_four;
   FILE *fh;
 
   server.username[0] = '\0';
@@ -136,6 +148,40 @@ int main(void) {
   fclose(fh);
   assert(!LoadIMAPUploadQueue(&folder, &server, "Sent/\"Work\"", &loaded));
   assert(!loaded.records);
+
+  assert(SetIMAPUploadRecord(&queue, three, IMAP_UPLOAD_CONFIRMED, 7, 43));
+  assert(SetIMAPUploadRecord(&queue, four, IMAP_UPLOAD_CONFIRMED, 0, 0));
+  assert(SaveIMAPUploadQueue(&folder, &server, &queue));
+  strcpy(first.filenameKey, two); first.uid = 42; first.next = &second;
+  strcpy(second.filenameKey, three); second.uid = 44;
+  request.lockedFolder = &folder; request.server = &server;
+  request.state.uidMappings = &first; request.state.uidMapAvailable = TRUE;
+  request.state.uidValidity = 8;
+  assert(PruneMappedIMAPUploads(&request, &queue));
+  request.state.uidValidity = 7; request.state.uidMapDirty = TRUE;
+  assert(PruneMappedIMAPUploads(&request, &queue));
+  request.state.uidMapDirty = FALSE; fail_install = 1;
+  assert(!PruneMappedIMAPUploads(&request, &queue));
+  FreeIMAPUploadQueue(&queue);
+  fail_install = 0;
+  assert(LoadIMAPUploadQueue(&folder, &server, "Sent/\"Work\"", &queue));
+  count = 0; saw_two = 0;
+  for (record = queue.records; record; record = record->next) {
+    count++; if (!strcmp(record->filenameKey, two)) saw_two = 1;
+  }
+  assert(count == 4 && saw_two);
+  assert(PruneMappedIMAPUploads(&request, &queue));
+  assert(LoadIMAPUploadQueue(&folder, &server, "Sent/\"Work\"", &loaded));
+  count = saw_one = saw_two = saw_three = saw_four = 0;
+  for (record = loaded.records; record; record = record->next) {
+    count++;
+    if (!strcmp(record->filenameKey, one)) saw_one = record->phase == IMAP_UPLOAD_UNCERTAIN;
+    if (!strcmp(record->filenameKey, two)) saw_two = 1;
+    if (!strcmp(record->filenameKey, three)) saw_three = record->uid == 43;
+    if (!strcmp(record->filenameKey, four)) saw_four = record->uid == 0;
+  }
+  assert(count == 3 && saw_one && !saw_two && saw_three && saw_four);
+  FreeIMAPUploadQueue(&loaded);
   FreeIMAPUploadQueue(&queue);
   return 0;
 }

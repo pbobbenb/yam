@@ -478,6 +478,13 @@ static struct IMAPUIDMapping *FindIMAPUIDMapping(const struct IMAPSyncState *sta
     if (mapping->uid == uid) return mapping;
   return NULL;
 }
+static struct IMAPUIDMapping *FindIMAPFilenameMapping(const struct IMAPSyncState *state,
+                                                       const char *key) {
+  struct IMAPUIDMapping *mapping;
+  for (mapping = state->uidMappings; mapping; mapping = mapping->next)
+    if (!strncmp(mapping->filenameKey, key, 17)) return mapping;
+  return NULL;
+}
 static BOOL IMAPSentMailIsPresent(const struct Mail *mail, const struct Folder *f) {
   return mail && mail->Folder == f && mail == currentMail;
 }
@@ -683,11 +690,14 @@ int main(void) {
   assert(fopen("message.renamed", "rb") == NULL);
   {
     struct Mail sent = { .Folder = &folder };
+    struct IMAPUIDMapping mapped = { .uid = 11 };
     int phase;
     strcpy(sent.MailFile, "12345678901234567.eml");
     strcpy(uploadRecord.filenameKey, "12345678901234567");
+    req.state.uidMapRebuilding = FALSE; req.state.uidMappings = NULL;
     messageIDMatch = &sent; fail_add = 0; req.uid = 42;
     assert(ProcessIMAPSyncRequest(&req) && folder.Total == 4);
+    req.state.uidMappings = NULL;
     has_upload_record = 1;
     strcpy(uploadRecord.filenameKey, "76543210987654321");
     assert(ProcessIMAPSyncRequest(&req) && folder.Total == 4);
@@ -700,6 +710,15 @@ int main(void) {
     fail_upload_load = 1;
     assert(!ProcessIMAPSyncRequest(&req) && folder.Total == 7);
     fail_upload_load = has_upload_record = 0;
+    req.state.uidMappings = NULL; req.state.uidMapRebuilding = TRUE;
+    assert(ProcessIMAPSyncRequest(&req) && folder.Total == 8);
+    assert(remove("message.renamed") == 0);
+    req.state.uidMapRebuilding = FALSE;
+    strcpy(mapped.filenameKey, "12345678901234567");
+    req.state.uidMappings = &mapped;
+    assert(ProcessIMAPSyncRequest(&req) && folder.Total == 9);
+    assert(remove("message.renamed") == 0);
+    req.state.uidMappings = NULL;
     messageIDMatch = NULL;
   }
   {
