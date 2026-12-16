@@ -83,6 +83,8 @@ void StopPOP3Timers(void);
 void RestartIMAPTimers(void);
 void StopIMAPTimers(void);
 void FinishIMAPPoll(int serverID, unsigned long token, int result, BOOL discovery);
+// Called on the main thread; stale listener generations are ignored.
+BOOL RequestIMAPIdleSync(int serverID, unsigned long listenerToken);
 
 BOOL CreateTRequest(struct TRequest *timer, const int id, struct MailServerNode *msn);
 void DeleteTRequest(struct TRequest *timer);

@@ -825,6 +825,12 @@ static void ScheduleIMAPPoll(struct MailServerNode *msn)
   char key[SIZE_PATHFILE], name[SIZE_NAME];
   unsigned long token;
 
+  if(msn->imapPollToken != 0)
+    return;
+
+  msn->imapSyncIncludesIdle = msn->imapSyncPending;
+  msn->imapSyncPending = FALSE;
+  msn->imapSyncRetry = FALSE;
   if(++imapPollSequence == 0)
     ++imapPollSequence;
   token = imapPollSequence;
@@ -859,9 +865,43 @@ static void ScheduleIMAPPoll(struct MailServerNode *msn)
   {
     W(DBF_TIMER, "could not schedule automatic IMAP check for '%s'", msn->hostname);
     msn->imapPollToken = 0;
-    PrepareTRequest(&msn->downloadTimer, msn->downloadInterval * 60, 0, FALSE);
+    if(msn->imapSyncIncludesIdle)
+      msn->imapSyncPending = TRUE;
+    msn->imapSyncIncludesIdle = FALSE;
+    msn->imapSyncRetry = msn->imapSyncPending;
+    PrepareTRequest(&msn->downloadTimer,
+                    msn->imapSyncPending ? 10 : msn->downloadInterval * 60, 0, FALSE);
     StartTRequest(&msn->downloadTimer);
   }
+}
+
+BOOL RequestIMAPIdleSync(int serverID, unsigned long listenerToken)
+{
+  struct MailServerNode *msn;
+  BOOL accepted = FALSE;
+
+  if(listenerToken == 0 || G->Terminating)
+    return FALSE;
+
+  ObtainSemaphoreShared(G->configSemaphore);
+  IterateList(&C->imapServerList, struct MailServerNode *, msn)
+  {
+    if(msn->id == serverID && isServerActive(msn) && msn->imapIdleToken == listenerToken)
+    {
+      msn->imapSyncPending = TRUE;
+      if(msn->imapPollToken == 0 && msn->imapSyncRetry == FALSE)
+      {
+        if(msn->downloadTimer.isRunning)
+          StopTRequest(&msn->downloadTimer);
+        msn->downloadTimer.isPrepared = FALSE;
+        ScheduleIMAPPoll(msn);
+      }
+      accepted = TRUE;
+      break;
+    }
+  }
+  ReleaseSemaphore(G->configSemaphore);
+  return accepted;
 }
 
 void FinishIMAPPoll(int serverID, unsigned long token, int result, BOOL discovery)
@@ -876,17 +916,47 @@ void FinishIMAPPoll(int serverID, unsigned long token, int result, BOOL discover
   {
     if(msn->id == serverID && msn->imapPollToken == token)
     {
+      BOOL includedIdle = msn->imapSyncIncludesIdle;
+
       msn->imapPollToken = 0;
-      if(!G->Terminating && isServerActive(msn) && hasServerDownloadPeriodically(msn))
+      msn->imapSyncIncludesIdle = FALSE;
+      if(!G->Terminating && isServerActive(msn))
       {
-        ULONG seconds = msn->downloadInterval * 60;
+        ULONG seconds = 0;
+
         if(result == IMAP_SYNC_BUSY)
+        {
+          if(includedIdle)
+            msn->imapSyncPending = TRUE;
           seconds = 10;
+        }
         else if(discovery && result == TRUE && HasIMAPInbox(msn))
+        {
+          if(includedIdle)
+            msn->imapSyncPending = TRUE;
           seconds = 1;
-        PrepareTRequest(&msn->downloadTimer, seconds, 0, FALSE);
-        StartTRequest(&msn->downloadTimer);
+        }
+        else if(result != TRUE || discovery)
+        {
+          if(includedIdle)
+            msn->imapSyncPending = TRUE;
+          if(msn->imapSyncPending)
+            seconds = 60;
+        }
+        else if(msn->imapSyncPending)
+          seconds = 1;
+
+        if(seconds == 0 && hasServerDownloadPeriodically(msn))
+          seconds = msn->downloadInterval * 60;
+        if(seconds != 0 && (hasServerDownloadPeriodically(msn) || msn->imapSyncPending))
+        {
+          msn->imapSyncRetry = msn->imapSyncPending;
+          PrepareTRequest(&msn->downloadTimer, seconds, 0, FALSE);
+          StartTRequest(&msn->downloadTimer);
+        }
       }
+      else
+        msn->imapSyncPending = FALSE;
       break;
     }
   }
@@ -990,7 +1060,8 @@ BOOL ProcessTimerEvent(void)
           timer->isPrepared = FALSE;
           processedAny = TRUE;
           processedThis = TRUE;
-          if(isServerActive(msn) && hasServerDownloadPeriodically(msn))
+          msn->imapSyncRetry = FALSE;
+          if(isServerActive(msn) && (hasServerDownloadPeriodically(msn) || msn->imapSyncPending))
             ScheduleIMAPPoll(msn);
           break;
         }
@@ -1143,6 +1214,10 @@ void StopIMAPTimers(void)
   IterateList(&C->imapServerList, struct MailServerNode *, msn)
   {
     msn->imapPollToken = 0;
+    msn->imapIdleToken = 0;
+    msn->imapSyncPending = FALSE;
+    msn->imapSyncIncludesIdle = FALSE;
+    msn->imapSyncRetry = FALSE;
     StopTRequest(&msn->downloadTimer);
   }
   ReleaseSemaphore(G->configSemaphore);
@@ -1156,6 +1231,10 @@ void RestartIMAPTimers(void)
   IterateList(&C->imapServerList, struct MailServerNode *, msn)
   {
     msn->imapPollToken = 0;
+    msn->imapIdleToken = 0;
+    msn->imapSyncPending = FALSE;
+    msn->imapSyncIncludesIdle = FALSE;
+    msn->imapSyncRetry = FALSE;
     StopTRequest(&msn->downloadTimer);
     if(isServerActive(msn) && hasServerDownloadPeriodically(msn))
     {

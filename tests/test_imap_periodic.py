@@ -15,6 +15,9 @@ class IMAPPeriodicTest(unittest.TestCase):
         start = source.index("static unsigned long imapPollSequence;")
         end = source.index("/// ProcessTimerEvent", start)
         implementation = source[start:end]
+        threads = (ROOT / "src/Threads.c").read_text()
+        start = threads.index("static BOOL IsCurrentIMAPPoll(")
+        validation = threads[start:threads.index("/// DoThreadMessage", start)]
         harness = r'''
 #include <assert.h>
 #include <stdarg.h>
@@ -43,7 +46,7 @@ typedef void *APTR;
 #define DBF_TIMER 0
 #define W(...) ((void)0)
 #define stricmp strcasecmp
-struct TRequest { unsigned long seconds; int running; };
+struct TRequest { unsigned long seconds; int running, isRunning, isPrepared; };
 struct Folder {
   int ID, group;
   unsigned char imapDelimiter;
@@ -53,7 +56,8 @@ struct FolderNode { struct FolderNode *next; struct Folder *folder; };
 struct MailServerNode {
   struct MailServerNode *next;
   int id, active, periodic, downloadInterval;
-  unsigned long imapPollToken;
+  unsigned long imapPollToken, imapIdleToken;
+  BOOL imapSyncPending, imapSyncIncludesIdle, imapSyncRetry;
   char hostname[32];
   struct TRequest downloadTimer;
 };
@@ -69,7 +73,7 @@ static struct { int Terminating; void *configSemaphore; struct FolderNode *folde
 #define isGroupFolder(f) ((f)->group)
 #define isServerActive(s) ((s)->active)
 #define hasServerDownloadPeriodically(s) ((s)->periodic)
-static int actionType, failAction;
+static int actionType, failAction, actionCount;
 static unsigned long actionToken;
 static char actionMailbox[128];
 static void BuildIMAPFolderNames(const struct MailServerNode *s, const char *mailbox,
@@ -80,6 +84,7 @@ static void BuildIMAPFolderNames(const struct MailServerNode *s, const char *mai
 static APTR DoAction(void *obj, int action, ...) {
   va_list ap; int tag;
   (void)obj;
+  actionCount++;
   actionType = action;
   va_start(ap, action);
   while ((tag = va_arg(ap, int)) != TAG_DONE) {
@@ -98,7 +103,8 @@ static APTR DoAction(void *obj, int action, ...) {
 static void PrepareTRequest(struct TRequest *timer, ULONG seconds, ULONG micros, BOOL absolute) {
   (void)micros; (void)absolute; timer->seconds = seconds;
 }
-static void StartTRequest(struct TRequest *timer) { timer->running = 1; }
+static void StartTRequest(struct TRequest *timer) { timer->running = timer->isRunning = 1; }
+static void StopTRequest(struct TRequest *timer) { timer->running = timer->isRunning = timer->isPrepared = 0; }
 '''
         main = r'''
 int main(void) {
@@ -115,6 +121,7 @@ int main(void) {
   assert(account.imapPollToken == 0 && account.downloadTimer.seconds == 10);
   ScheduleIMAPPoll(&account);
   oldToken = actionToken;
+  FinishIMAPPoll(7, oldToken, TRUE, FALSE);
   ScheduleIMAPPoll(&account);
   account.downloadTimer.seconds = 0;
   FinishIMAPPoll(7, oldToken, TRUE, FALSE);
@@ -147,12 +154,77 @@ int main(void) {
   G->Terminating = 1;
   FinishIMAPPoll(7, actionToken, TRUE, TRUE);
   assert(account.downloadTimer.seconds == 0);
+
+  G->Terminating = 0;
+  account.periodic = 0;
+  account.imapPollToken = 0;
+  account.imapIdleToken = 55;
+  account.downloadTimer.isRunning = 0;
+  strcpy(folder.imapAccountKey, "account-7");
+  assert(!RequestIMAPIdleSync(7, 54) && !RequestIMAPIdleSync(7, 0));
+  assert(RequestIMAPIdleSync(7, 55));
+  assert(account.imapPollToken && account.imapSyncIncludesIdle && !account.imapSyncPending);
+  assert(IsCurrentIMAPPoll(&account, account.imapPollToken));
+  assert(!IsCurrentIMAPPoll(&account, account.imapPollToken + 1));
+  assert(IsCurrentIMAPPoll(&account, 0));
+  oldToken = actionToken;
+  assert(RequestIMAPIdleSync(7, 55) && RequestIMAPIdleSync(7, 55));
+  assert(account.imapPollToken == oldToken && account.imapSyncPending);
+  FinishIMAPPoll(7, oldToken, TRUE, FALSE);
+  assert(!account.imapPollToken && account.imapSyncPending && account.imapSyncRetry);
+  assert(account.downloadTimer.seconds == 1);
+  account.downloadTimer.isRunning = 0;
+  ScheduleIMAPPoll(&account);
+  assert(account.imapSyncIncludesIdle && !account.imapSyncPending);
+  FinishIMAPPoll(7, actionToken, IMAP_SYNC_BUSY, FALSE);
+  assert(account.imapSyncPending && account.imapSyncRetry && account.downloadTimer.seconds == 10);
+  { int count = actionCount;
+    assert(RequestIMAPIdleSync(7, 55) && actionCount == count);
+  }
+  account.downloadTimer.isRunning = 0;
+  ScheduleIMAPPoll(&account);
+  FinishIMAPPoll(7, actionToken, TRUE, FALSE);
+  assert(!account.imapSyncPending && !account.imapSyncRetry && !account.imapPollToken);
+  assert(!IsCurrentIMAPPoll(&account, oldToken));
+
+  failAction = 1; account.downloadTimer.isRunning = 0;
+  assert(RequestIMAPIdleSync(7, 55));
+  assert(account.imapSyncPending && account.imapSyncRetry && account.downloadTimer.seconds == 10);
+  failAction = 0; account.downloadTimer.isRunning = 0;
+  G->folders = NULL;
+  ScheduleIMAPPoll(&account);
+  assert(actionType == TA_DiscoverIMAPMailboxes);
+  G->folders = &node;
+  FinishIMAPPoll(7, actionToken, TRUE, TRUE);
+  assert(account.imapSyncPending && account.downloadTimer.seconds == 1);
+  account.downloadTimer.isRunning = 0;
+  ScheduleIMAPPoll(&account);
+  assert(actionType == TA_SyncIMAPFolder);
+  FinishIMAPPoll(7, actionToken, FALSE, FALSE);
+  assert(account.imapSyncPending && account.imapSyncRetry && account.downloadTimer.seconds == 60);
+  account.imapIdleToken = 56;
+  assert(!RequestIMAPIdleSync(7, 55));
+  account.downloadTimer.isRunning = 0;
+  ScheduleIMAPPoll(&account);
+  FinishIMAPPoll(7, actionToken, TRUE, FALSE);
+  account.periodic = 1;
+  ScheduleIMAPPoll(&account);
+  assert(!account.imapSyncIncludesIdle && IsCurrentIMAPPoll(&account, actionToken));
+  oldToken = actionToken;
+  assert(RequestIMAPIdleSync(7, 56) && account.imapSyncPending);
+  FinishIMAPPoll(7, oldToken, TRUE, FALSE);
+  assert(account.imapSyncRetry && account.downloadTimer.seconds == 1);
+  account.downloadTimer.isRunning = 0;
+  ScheduleIMAPPoll(&account);
+  assert(account.imapSyncIncludesIdle && !account.imapSyncPending);
+  FinishIMAPPoll(7, actionToken, TRUE, FALSE);
+  assert(!account.imapSyncPending && account.downloadTimer.seconds == 300);
   return 0;
 }
 '''
         with tempfile.TemporaryDirectory() as directory:
             path = pathlib.Path(directory)
-            (path / "test.c").write_text(harness + implementation + main)
+            (path / "test.c").write_text(harness + validation + implementation + main)
             subprocess.run(
                 ["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", str(path / "test.c"), "-o", str(path / "test")],
                 check=True,

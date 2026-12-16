@@ -131,6 +131,10 @@ struct MailServerNode
   unsigned int flags;                    // for mail server flags (MSF_#?)
   int useCount;                          // use counter for this mail server
   unsigned long imapPollToken;           // [MST_IMAP]: runtime token for an outstanding poll
+  unsigned long imapIdleToken;           // [MST_IMAP]: current listener generation
+  BOOL imapSyncPending;                  // [MST_IMAP]: IDLE change still requiring a sync
+  BOOL imapSyncIncludesIdle;             // [MST_IMAP]: outstanding sync covers IDLE changes
+  BOOL imapSyncRetry;                    // [MST_IMAP]: pending sync has a retry timer
 
   // mail server type specific flags
   unsigned int smtpFlags;                // [MST_SMTP]: runtime SMTP flags found during connection

@@ -207,6 +207,10 @@ struct MailServerNode *CloneMailServer(const struct MailServerNode *msn)
     // the clone is not in use yet
     clone->useCount = 0;
     clone->imapPollToken = 0;
+    clone->imapIdleToken = 0;
+    clone->imapSyncPending = FALSE;
+    clone->imapSyncIncludesIdle = FALSE;
+    clone->imapSyncRetry = FALSE;
     memset(&clone->downloadTimer, 0, sizeof(clone->downloadTimer));
 
     // prepare some stuff for POP3 servers

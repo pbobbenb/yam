@@ -74,7 +74,8 @@ struct MailServerNode {
   int certFailures, port;
   unsigned int flags;
   int useCount;
-  unsigned long imapPollToken;
+  unsigned long imapPollToken, imapIdleToken;
+  BOOL imapSyncPending, imapSyncIncludesIdle, imapSyncRetry;
   void *downloadedMails;
   int preselection, downloadInterval, largeMailSizeLimit;
   struct TRequest downloadTimer;
@@ -124,10 +125,13 @@ int main(void) {
   struct MailServerNode *b;
   assert(a && a->port == 143 && a->downloadInterval == 10);
   assert(!(a->flags & MSF_DOWNLOAD_PERIODICALLY) && !a->imapPollToken);
-  a->imapPollToken = 123; a->downloadTimer.running = 1; a->useCount = 3;
+  a->imapPollToken = 123; a->imapIdleToken = 4;
+  a->imapSyncPending = a->imapSyncIncludesIdle = a->imapSyncRetry = TRUE;
+  a->downloadTimer.running = 1; a->useCount = 3;
   b = CloneMailServer(a);
   assert(b && b->downloadTimer.tr != a->downloadTimer.tr);
-  assert(!b->downloadTimer.running && !b->imapPollToken && !b->useCount);
+  assert(!b->downloadTimer.running && !b->imapPollToken && !b->imapIdleToken && !b->useCount);
+  assert(!b->imapSyncPending && !b->imapSyncIncludesIdle && !b->imapSyncRetry);
   assert(CompareMailServerNodes((struct Node *)a, (struct Node *)b));
   b->downloadInterval = 11;
   assert(!CompareMailServerNodes((struct Node *)a, (struct Node *)b));

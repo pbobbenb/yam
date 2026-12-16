@@ -208,6 +208,12 @@ static struct TagItem *CloneThreadTags(const struct TagItem *tags)
   return clone;
 }
 
+static BOOL IsCurrentIMAPPoll(const struct MailServerNode *msn, unsigned long token)
+{
+  return token == 0 || (msn->imapPollToken == token &&
+         (hasServerDownloadPeriodically(msn) || msn->imapSyncIncludesIdle));
+}
+
 ///
 /// DoThreadMessage
 // perform the requested action
@@ -281,8 +287,7 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
       ObtainSemaphoreShared(G->configSemaphore);
       IterateList(&C->imapServerList, struct MailServerNode *, msn)
       {
-        if(msn->id == id && isServerActive(msn) &&
-           (pollToken == 0 || (hasServerDownloadPeriodically(msn) && msn->imapPollToken == pollToken)))
+        if(msn->id == id && isServerActive(msn) && IsCurrentIMAPPoll(msn, pollToken))
         {
           result = DiscoverIMAPMailboxes(msn);
           if(result == FALSE && pollToken == 0)
@@ -312,7 +317,7 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
       IterateList(&C->imapServerList, struct MailServerNode *, msn)
       {
         if(msn->id == id && isServerActive(msn) && mailbox != NULL && accountKey != NULL &&
-           (pollToken == 0 || (hasServerDownloadPeriodically(msn) && msn->imapPollToken == pollToken)))
+           IsCurrentIMAPPoll(msn, pollToken))
         {
           char key[SIZE_PATHFILE], name[SIZE_NAME];
           BuildIMAPFolderNames(msn, "", key, sizeof(key), name, sizeof(name));
