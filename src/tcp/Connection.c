@@ -538,10 +538,35 @@ void DeleteConnection(struct Connection *conn)
 
     free(conn->sendBuffer);
     free(conn->receiveBuffer);
+    if(conn->ownedServer != NULL)
+      DeleteMailServer(conn->ownedServer);
     free(conn);
   }
 
   LEAVE();
+}
+
+///
+BOOL SnapshotIMAPConnectionServer(struct Connection *conn)
+{
+  struct MailServerNode *snapshot;
+
+  if(conn == NULL || conn->isConnected == FALSE || conn->server == NULL ||
+     conn->ownedServer != NULL || isIMAPServer(conn->server) == FALSE)
+    return FALSE;
+
+  snapshot = CloneMailServer(conn->server);
+  if(snapshot == NULL)
+  {
+    E(DBF_NET, "could not snapshot IMAP connection settings");
+    return FALSE;
+  }
+
+  memset(snapshot->password, 0, sizeof(snapshot->password));
+  conn->ownedServerSocketTimeout = C->SocketTimeout;
+  conn->ownedServer = snapshot;
+  conn->server = snapshot;
+  return TRUE;
 }
 
 ///
@@ -1392,7 +1417,7 @@ static int ReadFromHost(struct Connection *conn, char *ptr, const int maxlen)
             // is available and reissue the SSL_read() command.
             LONG retVal;
 
-            conn->timeout.tv_sec = C->SocketTimeout;
+            conn->timeout.tv_sec = conn->ownedServer != NULL ? conn->ownedServerSocketTimeout : C->SocketTimeout;
             conn->timeout.tv_usec = 0;
 
             // now we put our socket handle into a descriptor set
@@ -1499,7 +1524,7 @@ static int ReadFromHost(struct Connection *conn, char *ptr, const int maxlen)
             // can issue a recv() again.
             LONG retVal;
 
-            conn->timeout.tv_sec = C->SocketTimeout;
+            conn->timeout.tv_sec = conn->ownedServer != NULL ? conn->ownedServerSocketTimeout : C->SocketTimeout;
             conn->timeout.tv_usec = 0;
 
             // now we put our socket handle into a descriptor set
@@ -1977,7 +2002,7 @@ static int WriteToHost(struct Connection *conn, const char *ptr, const int len)
             // is available and reissue the SSL_read() command.
             LONG retVal;
 
-            conn->timeout.tv_sec = C->SocketTimeout;
+            conn->timeout.tv_sec = conn->ownedServer != NULL ? conn->ownedServerSocketTimeout : C->SocketTimeout;
             conn->timeout.tv_usec = 0;
 
             // now we put our socket handle into a descriptor set
@@ -2088,7 +2113,7 @@ static int WriteToHost(struct Connection *conn, const char *ptr, const int len)
             // can issue a recv() again.
             LONG retVal;
 
-            conn->timeout.tv_sec = C->SocketTimeout;
+            conn->timeout.tv_sec = conn->ownedServer != NULL ? conn->ownedServerSocketTimeout : C->SocketTimeout;
             conn->timeout.tv_usec = 0;
 
             // now we put our socket handle into a descriptor set

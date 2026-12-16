@@ -177,8 +177,8 @@ enum IMAPIdleConnectResult
   IMAP_IDLE_CONNECT_ERROR
 };
 
-// Keep server and its configuration stable until the returned connection is
-// deleted; certificate decisions and network logging use the server pointer.
+// Keep server and configuration stable during setup. Certificate decisions
+// update that live server before the connection takes a private server copy.
 enum IMAPIdleConnectResult ConnectIMAPIdleInbox(struct MailServerNode *server,
     struct Connection **connection, int *commandNumber);
 

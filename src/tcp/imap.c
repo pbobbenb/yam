@@ -3721,7 +3721,9 @@ enum IMAPIdleConnectResult ConnectIMAPIdleInbox(struct MailServerNode *server,
     return result;
   }
 
-  if(SendIMAPCommand(conn, commandNumber, "CAPABILITY", FALSE,
+  if(SnapshotIMAPConnectionServer(conn) == FALSE)
+    W(DBF_NET, "could not retain IMAP IDLE connection settings");
+  else if(SendIMAPCommand(conn, commandNumber, "CAPABILITY", FALSE,
                      CollectIMAPCapabilities, &capabilities) == FALSE)
     W(DBF_NET, "could not query IMAP IDLE capability");
   else if(capabilities.idleSupported == FALSE)

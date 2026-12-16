@@ -103,6 +103,8 @@ struct Connection
   #endif
 
   struct MailServerNode *server;    // ptr to server this connection is associated with
+  struct MailServerNode *ownedServer; // optional private server copy
+  int ownedServerSocketTimeout;    // socket timeout captured with the private copy
 
   ULONG abortSignal;                // a copy of the thread's abort signal
 
@@ -133,6 +135,7 @@ BOOL InitConnections(void);
 void CleanupConnections(void);
 struct Connection *CreateConnection(const BOOL needSocket);
 void DeleteConnection(struct Connection *conn);
+BOOL SnapshotIMAPConnectionServer(struct Connection *conn);
 BOOL ConnectionIsOnline(struct Connection *conn);
 enum ConnectError ConnectToHost(struct Connection *conn, const struct MailServerNode *server);
 void DisconnectFromHost(struct Connection *conn);
