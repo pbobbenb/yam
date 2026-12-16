@@ -755,6 +755,37 @@ BOOL PrepareIMAPSentMessage(FILE *source, FILE *destination)
   return success;
 }
 
+// Call on the main thread while the mail and its folder are still valid.
+struct TempFile *PrepareIMAPSentMailFile(const struct Mail *mail)
+{
+  struct TempFile *temp = NULL;
+  FILE *source = NULL;
+  char path[SIZE_PATHFILE];
+  char unpacked[SIZE_PATHFILE];
+  BOOL unpackedFile = FALSE;
+  BOOL success = FALSE;
+
+  if(mail == NULL || mail->Folder == NULL)
+    return NULL;
+  GetMailFile(path, sizeof(path), NULL, mail);
+  if(StartUnpack(path, unpacked, mail->Folder) == NULL)
+    return NULL;
+  unpackedFile = strcmp(path, unpacked) != 0;
+  if((source = fopen(unpacked, "rb")) != NULL &&
+     (temp = OpenTempFile("w+b")) != NULL)
+    success = PrepareIMAPSentMessage(source, temp->FP);
+  if(source != NULL && fclose(source) != 0)
+    success = FALSE;
+  if(unpackedFile)
+    FinishUnpack(unpacked);
+  if(success == FALSE)
+  {
+    CloseTempFile(temp);
+    temp = NULL;
+  }
+  return temp;
+}
+
 static BOOL ParseIMAPAppendUID(const char *status, unsigned long *validity, unsigned long *uid)
 {
   const char *p = status;

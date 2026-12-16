@@ -23,6 +23,7 @@ struct Folder;
 struct Mail;
 struct IMAPSyncRequest;
 struct Connection;
+struct TempFile;
 
 enum IMAPAppendStatus
 {
@@ -123,6 +124,7 @@ void BuildIMAPMailboxPath(const char *accountDir, const char *mailbox, char deli
                           char *path, size_t pathSize);
 BOOL TestIMAPConnection(struct MailServerNode *msn);
 BOOL PrepareIMAPSentMessage(FILE *source, FILE *destination);
+struct TempFile *PrepareIMAPSentMailFile(const struct Mail *mail);
 struct IMAPAppendResult AppendIMAPMessageLiteral(struct Connection *conn, int *commandNumber,
                                                  const char *mailbox, FILE *message);
 BOOL LoadIMAPUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
