@@ -408,6 +408,52 @@ int main(void) {
                             str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
 
+    def test_retry_menu_accepts_imap_sent_folder_role(self):
+        source = (ROOT / "src/mui/MainMailList.c").read_text()
+        start = source.index("static BOOL CanRetryIMAPSentUpload(")
+        code = source[start:source.index("/// MailCompare", start)]
+        menu = source[source.index("OVERLOAD(MUIM_NList_ContextMenuBuild)"):
+                      source.index("OVERLOAD(MUIM_ContextMenuChoice)")]
+        handler = source[source.index("case MMEN_IMAP_SENT_UPLOAD:"):
+                         source.index("default:", source.index("case MMEN_IMAP_SENT_UPLOAD:"))]
+        self.assertIn("CanRetryIMAPSentUpload(mail)", menu)
+        self.assertIn("CanRetryIMAPSentUpload(mail)", handler)
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+typedef int BOOL;
+enum { FT_CUSTOM, FT_SENT, FT_CUSTOMSENT };
+struct Folder { int ID, Type, imapIconType; char imapMailbox[20], imapAccountKey[20]; };
+struct Mail { struct Folder *Folder; };
+#define isSentMailFolder(folder) ((folder)->Type == FT_SENT || (folder)->Type == FT_CUSTOMSENT)
+'''
+        main = r'''
+int main(void) {
+  struct Folder folder = { 1, FT_CUSTOM, FT_SENT, "Sent", "account" };
+  struct Mail mail = { &folder };
+  assert(CanRetryIMAPSentUpload(&mail));
+  folder.imapIconType = FT_CUSTOM;
+  assert(!CanRetryIMAPSentUpload(&mail));
+  folder.Type = FT_CUSTOMSENT;
+  assert(CanRetryIMAPSentUpload(&mail));
+  folder.Type = FT_CUSTOM; folder.imapIconType = FT_SENT;
+  folder.ID = 0; assert(!CanRetryIMAPSentUpload(&mail)); folder.ID = 1;
+  folder.imapMailbox[0] = 0; assert(!CanRetryIMAPSentUpload(&mail));
+  folder.imapMailbox[0] = 'S'; folder.imapAccountKey[0] = 0;
+  assert(!CanRetryIMAPSentUpload(&mail));
+  mail.Folder = NULL; assert(!CanRetryIMAPSentUpload(&mail));
+  assert(!CanRetryIMAPSentUpload(NULL));
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.c"
+            executable = pathlib.Path(tmp) / "test"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_manual_retry_requires_confirmation_and_releases_retained_mail(self):
         ui = (ROOT / "src/mui/MainMailList.c").read_text()
         handler = ui[ui.index("case MMEN_IMAP_SENT_UPLOAD:"):

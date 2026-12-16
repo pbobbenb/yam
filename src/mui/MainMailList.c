@@ -84,6 +84,15 @@ struct Data
 */
 
 /* Private Functions */
+static BOOL CanRetryIMAPSentUpload(const struct Mail *mail)
+{
+  const struct Folder *folder = mail != NULL ? mail->Folder : NULL;
+
+  return folder != NULL && folder->ID != 0 &&
+         (isSentMailFolder(folder) || folder->imapIconType == FT_SENT) &&
+         folder->imapMailbox[0] != '\0' && folder->imapAccountKey[0] != '\0';
+}
+
 /// MailCompare
 //  Compares two messages
 static int MailCompare(struct Mail *entry1, struct Mail *entry2, LONG column)
@@ -707,11 +716,7 @@ OVERLOAD(MUIM_NList_ContextMenuBuild)
       {
         BOOL isSentMail = isSentMailFolder(fo);
         BOOL isArchive = isArchiveFolder(fo);
-        BOOL canUploadToIMAP = mail->Folder != NULL &&
-                               mail->Folder->ID != 0 &&
-                               isSentMailFolder(mail->Folder) &&
-                               mail->Folder->imapMailbox[0] != '\0' &&
-                               mail->Folder->imapAccountKey[0] != '\0';
+        BOOL canUploadToIMAP = CanRetryIMAPSentUpload(mail);
         BOOL hasattach = FALSE;
         ULONG numSelected = 0;
         struct Person *pers = isSentMail ? &mail->To : &mail->From;
@@ -901,11 +906,7 @@ OVERLOAD(MUIM_ContextMenuChoice)
       if(active != MUIV_NList_Active_Off)
         DoMethod(obj, MUIM_NList_GetEntry, active, &mail);
 
-      if(mail != NULL && mail->Folder != NULL &&
-         mail->Folder->ID != 0 &&
-         isSentMailFolder(mail->Folder) &&
-         mail->Folder->imapMailbox[0] != '\0' &&
-         mail->Folder->imapAccountKey[0] != '\0' &&
+      if(CanRetryIMAPSentUpload(mail) &&
          MUI_Request(_app(obj), _win(obj), MUIF_NONE, tr(MSG_MA_ConfirmReq),
                      tr(MSG_YesNoReq), tr(MSG_CO_IMAP_SENT_UPLOAD_MANUAL_CONFIRM)) == 0)
       {
