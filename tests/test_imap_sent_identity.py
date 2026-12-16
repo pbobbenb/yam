@@ -10,6 +10,23 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPSentIdentityTest(unittest.TestCase):
+    def test_upload_opt_in_is_exposed_and_used_only_for_saved_sent_mail(self):
+        config_page = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        smtp = (ROOT / "src/tcp/smtp.c").read_text()
+        self.assertIn("CH_IDENTITY_UPLOADSENTMAIL = MakeCheck", config_page)
+        self.assertIn("nnset(data->CH_IDENTITY_UPLOADSENTMAIL,MUIA_Selected,                    uin->uploadSentMail)", config_page)
+        self.assertIn("uin->uploadSentMail = GetMUICheck(data->CH_IDENTITY_UPLOADSENTMAIL)", config_page)
+        self.assertIn("uin == NULL || uin->saveSentMail == FALSE,\n    data->CH_IDENTITY_ALTSENTFOLDER,\n    data->CH_IDENTITY_UPLOADSENTMAIL", config_page)
+
+        upload = smtp[smtp.index("static void UploadSentMailToIMAP("):
+                      smtp.index("enum SMTPCommand", smtp.index("static void UploadSentMailToIMAP("))]
+        self.assertIn("tc->uin->uploadSentMail == FALSE", upload)
+        self.assertIn("mail->Folder != tc->sentFolder", upload)
+        self.assertIn("tc->sentFolder->imapMailbox[0] == '\\0'", upload)
+        sent_case = smtp[smtp.index("// 1 means we filter", smtp.index("BOOL SendMails(")):
+                         smtp.index("// 2 means we filter", smtp.index("BOOL SendMails("))]
+        self.assertIn("UploadSentMailToIMAP(tc, mail)", sent_case)
+
     def test_preference_round_trip_and_default(self):
         config = (ROOT / "src/Config.c").read_text()
         identity = (ROOT / "src/UserIdentity.c").read_text()

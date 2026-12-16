@@ -10,6 +10,15 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPMessageStatusTest(unittest.TestCase):
+    def test_editing_a_message_is_blocked_during_sent_upload(self):
+        source = (ROOT / "src/mui/WriteWindow.c").read_text()
+        start = source.index("if(wmData->mode == NMM_EDIT && wmData->refMail != NULL &&")
+        end = source.index("// first we check all input values", start)
+        guard = source[start:end]
+        self.assertIn("IsIMAPMailUploadInProgress(wmData->refMail)", guard)
+        self.assertIn("goto out;", guard)
+        self.assertLess(start, source.index('fopen(newMailFile, "w")'))
+
     def test_move_delete_and_imap_batch_respect_message_reservation(self):
         source = (ROOT / "src/YAM_MA.c").read_text()
         delete = source.index("void MA_DeleteSingle(")
@@ -363,9 +372,11 @@ static struct Mail cloned;
 static struct Mail *currentMail;
 static struct Mail *messageIDMatch;
 static struct IMAPUploadRecord uploadRecord;
+static struct IMAPUIDMapping uploadMapping;
 static struct TempFile sentFile;
 static struct Mail *renamed_sent;
 static int has_upload_record, fail_upload_load, fail_prepare_sent, closed_sent;
+static int uid_map_saves;
 static struct MailNode currentMailNode;
 static void MA_MoveCopy(struct Mail *mail, struct Folder *folder, const char *originator, unsigned long flags) {
   (void)mail; (void)folder; (void)originator; (void)flags;
@@ -420,21 +431,41 @@ static BOOL SaveIMAPSyncState(const struct IMAPSyncState *s, const struct Folder
   (void)s; (void)f; saves++; return TRUE;
 }
 static BOOL SaveIMAPUIDMap(const struct Folder *f, struct IMAPSyncState *state) {
-  (void)f; state->uidMapDirty = FALSE; return TRUE;
+  (void)f; state->uidMapDirty = FALSE; state->uidMapAvailable = TRUE;
+  uid_map_saves++; return TRUE;
 }
 static void FreeIMAPUIDMappings(struct IMAPSyncState *state) { state->uidMappings = NULL; }
 static BOOL SetIMAPUIDMapping(struct IMAPSyncState *state, unsigned long uid,
                               const char *key, unsigned int flags) {
   struct IMAPUIDMapping *mapping;
+  BOOL found = FALSE;
   for (mapping = state->uidMappings; mapping; mapping = mapping->next) {
     if (mapping->uid == uid) {
-      snprintf(mapping->filenameKey, sizeof(mapping->filenameKey), "%s", key);
-      mapping->flags = flags;
-      state->uidMapDirty = TRUE;
+      found = TRUE;
       break;
     }
   }
+  if (!found) {
+    mapping = &uploadMapping;
+    memset(mapping, 0, sizeof(*mapping));
+    mapping->uid = uid;
+    mapping->next = state->uidMappings;
+    state->uidMappings = mapping;
+  }
+  snprintf(mapping->filenameKey, sizeof(mapping->filenameKey), "%s", key);
+  mapping->flags = flags;
+  state->uidMapDirty = TRUE;
   return TRUE;
+}
+static struct IMAPUIDMapping *FindIMAPUIDMapping(const struct IMAPSyncState *state,
+                                                 unsigned long uid) {
+  struct IMAPUIDMapping *mapping;
+  for (mapping = state->uidMappings; mapping; mapping = mapping->next)
+    if (mapping->uid == uid) return mapping;
+  return NULL;
+}
+static BOOL IMAPSentMailIsPresent(const struct Mail *mail, const struct Folder *f) {
+  return mail && mail->Folder == f && mail == currentMail;
 }
 static unsigned int GetIMAPStatusFlags(unsigned int flags) {
   return ((flags & SFLAG_READ) ? 1 : 0) |
@@ -543,7 +574,7 @@ int main(void) {
   concurrent.operation = IMAP_SYNC_BEGIN;
   assert(ProcessIMAPSyncRequest(&concurrent) == IMAP_SYNC_BUSY);
   {
-    struct Mail sent = { .Folder = &folder };
+    struct Mail sent = { .Folder = &folder, .sflags = SFLAG_READ };
     req.operation = IMAP_SYNC_PREPARE_SENT; req.sentMail = &sent;
     strcpy(sent.MailFile, "bad");
     assert(!ProcessIMAPSyncRequest(&req) && !req.sentFile);
@@ -566,6 +597,45 @@ int main(void) {
     sent.Folder = &destination;
     assert(!IsIMAPMailUploadInProgress(&sent));
     sent.Folder = &folder;
+    {
+      struct IMAPUIDMapping oldMapping = { .uid = 8 };
+      oldMapping.next = NULL;
+      strcpy(oldMapping.filenameKey, "old-file-key-1234");
+      req.state.uidValidity = 6;
+      req.state.lastUID = 90;
+      req.state.uidMappings = &oldMapping;
+      req.selectedUidValidity = 7;
+      req.operation = IMAP_SYNC_UPLOAD_SELECTED;
+      assert(ProcessIMAPSyncRequest(&req));
+      assert(req.state.uidValidity == 7 && req.state.lastUID == 0);
+      assert(req.state.uidMapRebuilding && req.state.uidMappings == NULL);
+      assert(uid_map_saves == 1 && saves == 1);
+
+      req.state.lastUID = 90;
+      req.state.uidMapAvailable = FALSE;
+      req.state.uidMapRebuilding = FALSE;
+      assert(ProcessIMAPSyncRequest(&req));
+      assert(req.state.uidMapRebuilding && req.state.lastUID == 90);
+      assert(uid_map_saves == 2);
+
+      currentMail = &sent;
+      sent.sflags = SFLAG_READ;
+      req.operation = IMAP_SYNC_UPLOAD_MAP;
+      req.uidValidity = 7;
+      req.uid = 42;
+      assert(ProcessIMAPSyncRequest(&req));
+      assert(uploadMapping.uid == 42 && uploadMapping.flags == 1);
+      assert(!strcmp(uploadMapping.filenameKey, req.filenameKey));
+      assert(uid_map_saves == 3);
+
+      req.uidValidity = 8;
+      assert(!ProcessIMAPSyncRequest(&req));
+      req.uidValidity = 7;
+      strcpy(uploadMapping.filenameKey, "different-file-key");
+      assert(!ProcessIMAPSyncRequest(&req));
+      currentMail = NULL;
+      saves = uid_map_saves = 0;
+    }
     folder.imapSyncGeneration++;
     assert(!IsIMAPMailUploadInProgress(&sent));
     folder.imapSyncGeneration--;

@@ -68,8 +68,11 @@ enum IMAPUploadExecutionStatus
 {
   IMAP_UPLOAD_EXECUTION_ERROR,
   IMAP_UPLOAD_ALREADY_RECORDED,
+  IMAP_UPLOAD_CONNECTION_ERROR,
   IMAP_UPLOAD_EXECUTION_FINISHED,
-  IMAP_UPLOAD_FINAL_STATE_ERROR
+  IMAP_UPLOAD_FINAL_STATE_ERROR,
+  IMAP_UPLOAD_FOLDER_BUSY,
+  IMAP_UPLOAD_PREPARATION_ERROR
 };
 
 struct IMAPDeleteItem
@@ -133,10 +136,11 @@ void FreeIMAPUploadQueue(struct IMAPUploadQueue *queue);
 BOOL SetIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey,
                          enum IMAPUploadPhase phase, unsigned long uidValidity, unsigned long uid);
 void RemoveIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey);
-enum IMAPUploadExecutionStatus ExecuteIMAPSentUpload(
-    struct Connection *conn, int *commandNumber, const struct Folder *folder,
-    const struct MailServerNode *server, const char *mailbox, const char *filenameKey,
-    FILE *message, struct IMAPAppendResult *result);
+// Retain the mail and server configuration for this call. Check both the
+// execution and APPEND result; never retry an unknown or already recorded copy.
+enum IMAPUploadExecutionStatus UploadIMAPSentMail(
+    struct MailServerNode *server, const char *mailbox, int folderID,
+    const struct Mail *mail, struct IMAPAppendResult *result, BOOL *cleanupSucceeded);
 BOOL DiscoverIMAPMailboxes(struct MailServerNode *msn);
 BOOL SyncIMAPMailboxes(struct MailServerNode *msn);
 int SyncIMAPFolder(struct MailServerNode *msn, const char *mailbox, char delimiter, int folderID);

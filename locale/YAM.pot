@@ -10094,3 +10094,24 @@ msgstr "Please wait until the IMAP move from '%s' has finished before changing, 
 msgctxt "MSG_CO_IMAP_UPLOAD_STATUS_BUSY (2595//)"
 msgid "Please wait until the IMAP upload to '%s' has finished before changing, moving or deleting the message."
 msgstr "Please wait until the IMAP upload to '%s' has finished before changing, moving or deleting the message."
+
+#. CONFIG
+msgctxt "MSG_CO_IDENTITY_UPLOADSENTMAIL (2596//)"
+msgid "Upload sent mail to the selected IMAP 'Sent' folder"
+msgstr "Upload sent mail to the selected IMAP 'Sent' folder"
+
+#. HELP
+msgctxt "MSG_HELP_CO_CH_IDENTITY_UPLOADSENTMAIL (2597//)"
+msgid ""
+"If enabled, YAM uploads a copy of sent messages to the selected IMAP\n"
+"'Sent' folder. This is disabled by default. The local sent copy is kept\n"
+"if the server upload fails or its result is uncertain."
+msgstr ""
+"If enabled, YAM uploads a copy of sent messages to the selected IMAP\n"
+"'Sent' folder. This is disabled by default. The local sent copy is kept\n"
+"if the server upload fails or its result is uncertain."
+
+#. FOLDER
+msgctxt "MSG_CO_IMAP_SENT_UPLOAD_WARNING (2598//)"
+msgid "The message was sent, but its copy in the IMAP 'Sent' folder could not be confirmed. Check the server before retrying."
+msgstr "The message was sent, but its copy in the IMAP 'Sent' folder could not be confirmed. Check the server before retrying."

@@ -71,6 +71,7 @@
 #include "mui/WriteWindowToolbar.h"
 #include "mui/YAMApplication.h"
 #include "tcp/smtp.h"
+#include "tcp/imap.h"
 
 #include "Busy.h"
 #include "Config.h"
@@ -3887,6 +3888,13 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
 
   // clear some variables we fill up later on
   memset(&comp, 0, sizeof(struct Compose));
+
+  if(wmData->mode == NMM_EDIT && wmData->refMail != NULL &&
+     IsIMAPMailUploadInProgress(wmData->refMail))
+  {
+    ER_NewError(tr(MSG_CO_IMAP_UPLOAD_STATUS_BUSY), wmData->refMail->Folder->Name);
+    goto out;
+  }
 
   // first we check all input values and fill up
   // the struct Compose structure

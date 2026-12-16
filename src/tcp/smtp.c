@@ -34,6 +34,7 @@
 #include "YAM.h"
 #include "YAM_error.h"
 #include "YAM_find.h"
+#include "YAM_folderconfig.h"
 #include "YAM_mainFolder.h"
 
 #include "mime/base64.h"
@@ -42,6 +43,7 @@
 #include "mui/TransferControlGroup.h"
 #include "mui/YAMApplication.h"
 #include "tcp/Connection.h"
+#include "tcp/imap.h"
 #include "tcp/ssl.h"
 
 #include "Busy.h"
@@ -136,6 +138,53 @@ struct TransferContext
   char transferGroupTitle[SIZE_DEFAULT]; // the TransferControlGroup's title
   BOOL useTLS;
 };
+
+static struct MailServerNode *FindIMAPServerForFolder(const struct Folder *folder)
+{
+  struct MailServerNode *server;
+  char accountKey[SIZE_PATHFILE];
+  char name[SIZE_NAME];
+
+  if(folder == NULL || folder->imapMailbox[0] == '\0' || folder->imapAccountKey[0] == '\0')
+    return NULL;
+
+  IterateList(&C->imapServerList, struct MailServerNode *, server)
+  {
+    BuildIMAPFolderNames(server, "", accountKey, sizeof(accountKey), name, sizeof(name));
+    if(isIMAPServer(server) && isServerActive(server) &&
+       strcmp(accountKey, folder->imapAccountKey) == 0)
+      return server;
+  }
+  return NULL;
+}
+
+static void UploadSentMailToIMAP(struct TransferContext *tc, struct Mail *mail)
+{
+  struct MailServerNode *server;
+  struct IMAPAppendResult appendResult;
+  enum IMAPUploadExecutionStatus execution;
+  BOOL cleanupSucceeded;
+
+  if(tc->uin->uploadSentMail == FALSE || tc->sentFolder == NULL ||
+     mail == NULL || mail->Folder != tc->sentFolder ||
+     tc->sentFolder->imapMailbox[0] == '\0')
+    return;
+
+  server = FindIMAPServerForFolder(tc->sentFolder);
+  if(server == NULL)
+  {
+    ER_NewError(tr(MSG_CO_IMAP_SENT_UPLOAD_WARNING));
+    return;
+  }
+
+  execution = UploadIMAPSentMail(server, tc->sentFolder->imapMailbox, tc->sentFolder->ID,
+                                 mail, &appendResult, &cleanupSucceeded);
+  if(execution == IMAP_UPLOAD_EXECUTION_FINISHED &&
+     appendResult.status == IMAP_APPEND_CONFIRMED && cleanupSucceeded)
+    return;
+
+  ER_NewError(tr(MSG_CO_IMAP_SENT_UPLOAD_WARNING));
+}
 
 /// SendSMTPCommand
 //  Sends a command to the SMTP server and returns the response message
@@ -1596,6 +1645,8 @@ BOOL SendMails(struct UserIdentityNode *uin, struct MailList *mailsToSend, enum 
                               // update the Outgoing folder's stats as the mail just got (re)moved
                               PushMethodOnStack(G->App, 3, MUIM_YAMApplication_DisplayStatistics, tc->outFolder, TRUE);
                             }
+
+                            UploadSentMailToIMAP(tc, mail);
                           }
                           break;
 

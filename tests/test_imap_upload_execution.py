@@ -10,6 +10,112 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPUploadExecutionTest(unittest.TestCase):
+    def test_worker_serializes_preparation_upload_and_cleanup(self):
+        source = (ROOT / "src/tcp/imap.c").read_text()
+        code = source[source.index("enum IMAPUploadExecutionStatus UploadIMAPSentMail("):
+                      source.index("static BOOL\nReconcileIMAPStatus(")]
+        harness = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+typedef long IPTR;
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+#define IMAP_SYNC_BUSY 2
+enum IMAPAppendStatus { IMAP_APPEND_NOT_ATTEMPTED, IMAP_APPEND_UNKNOWN, IMAP_APPEND_CONFIRMED };
+enum IMAPUploadExecutionStatus {
+  IMAP_UPLOAD_EXECUTION_ERROR, IMAP_UPLOAD_ALREADY_RECORDED, IMAP_UPLOAD_CONNECTION_ERROR,
+  IMAP_UPLOAD_EXECUTION_FINISHED, IMAP_UPLOAD_FINAL_STATE_ERROR, IMAP_UPLOAD_FOLDER_BUSY,
+  IMAP_UPLOAD_PREPARATION_ERROR
+};
+enum IMAPSyncOperation { IMAP_SYNC_BEGIN, IMAP_SYNC_PREPARE_SENT, IMAP_SYNC_END };
+struct IMAPAppendResult { enum IMAPAppendStatus status; unsigned long uidValidity, uid; };
+struct MailServerNode { int unused; };
+struct Mail { int unused; };
+struct Folder { int unused; };
+struct TempFile { FILE *FP; };
+struct IMAPSyncRequest {
+  struct MailServerNode *server; const char *mailbox; int folderID;
+  const struct Mail *sentMail; struct Folder *lockedFolder; struct TempFile *sentFile;
+  char filenameKey[18];
+};
+static struct Folder folder;
+static struct TempFile temp;
+static int begin_result, prepare_ok, end_ok, locked, prepares, executions, ends;
+static enum IMAPUploadExecutionStatus execution_result;
+static enum IMAPAppendStatus append_status;
+static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *r, enum IMAPSyncOperation op) {
+  if (op == IMAP_SYNC_BEGIN) {
+    assert(!locked && r->server && r->mailbox && r->folderID == 12 && r->sentMail);
+    if (begin_result == TRUE) { locked = 1; r->lockedFolder = &folder; }
+    return begin_result;
+  }
+  assert(locked);
+  if (op == IMAP_SYNC_PREPARE_SENT) {
+    prepares++;
+    if (!prepare_ok) return FALSE;
+    r->sentFile = &temp; strcpy(r->filenameKey, "abcdefghijkl.001,");
+    return TRUE;
+  }
+  assert(op == IMAP_SYNC_END);
+  ends++; locked = 0;
+  return end_ok;
+}
+static enum IMAPUploadExecutionStatus ExecuteIMAPSentUpload(
+    struct IMAPSyncRequest *request, struct MailServerNode *server, const char *mailbox,
+    struct IMAPAppendResult *result) {
+  assert(locked && request->lockedFolder == &folder && server && !strcmp(mailbox, "Sent"));
+  assert(!strcmp(request->filenameKey, "abcdefghijkl.001,") && request->sentFile == &temp);
+  executions++; result->status = append_status;
+  return execution_result;
+}
+'''
+        main = r'''
+int main(void) {
+  struct MailServerNode server = {0};
+  struct Mail mail = {0};
+  struct IMAPAppendResult result;
+  enum IMAPUploadExecutionStatus status;
+  BOOL cleaned;
+  temp.FP = tmpfile(); assert(temp.FP);
+  assert(UploadIMAPSentMail(&server, "Sent", 12, &mail, NULL, &cleaned) == IMAP_UPLOAD_EXECUTION_ERROR);
+  assert(UploadIMAPSentMail(&server, "", 12, &mail, &result, &cleaned) == IMAP_UPLOAD_EXECUTION_ERROR);
+  assert(cleaned);
+  assert(result.status == IMAP_APPEND_NOT_ATTEMPTED && !prepares && !ends);
+  assert(UploadIMAPSentMail(&server, "Sent", 12, &mail, &result, &cleaned) == IMAP_UPLOAD_EXECUTION_ERROR);
+  assert(cleaned && !prepares && !executions && !ends);
+  begin_result = IMAP_SYNC_BUSY;
+  assert(UploadIMAPSentMail(&server, "Sent", 12, &mail, &result, &cleaned) == IMAP_UPLOAD_FOLDER_BUSY);
+  assert(!prepares && !executions && !ends);
+  begin_result = TRUE; end_ok = TRUE;
+  assert(UploadIMAPSentMail(&server, "Sent", 12, &mail, &result, &cleaned) == IMAP_UPLOAD_PREPARATION_ERROR);
+  assert(prepares == 1 && !executions && ends == 1 && !locked);
+  prepare_ok = TRUE; execution_result = IMAP_UPLOAD_EXECUTION_FINISHED;
+  append_status = IMAP_APPEND_UNKNOWN;
+  status = UploadIMAPSentMail(&server, "Sent", 12, &mail, &result, &cleaned);
+  assert(status == IMAP_UPLOAD_EXECUTION_FINISHED && result.status == IMAP_APPEND_UNKNOWN);
+  assert(cleaned && executions == 1 && ends == 2 && !locked);
+  end_ok = FALSE; append_status = IMAP_APPEND_CONFIRMED;
+  status = UploadIMAPSentMail(&server, "Sent", 12, &mail, &result, &cleaned);
+  assert(status == IMAP_UPLOAD_EXECUTION_FINISHED && result.status == IMAP_APPEND_CONFIRMED && !cleaned);
+  assert(executions == 2 && ends == 3 && !locked);
+  execution_result = IMAP_UPLOAD_ALREADY_RECORDED; append_status = IMAP_APPEND_NOT_ATTEMPTED;
+  status = UploadIMAPSentMail(&server, "Sent", 12, &mail, &result, &cleaned);
+  assert(status == IMAP_UPLOAD_ALREADY_RECORDED && !cleaned);
+  fclose(temp.FP);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.c"
+            executable = pathlib.Path(tmp) / "test"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra",
+                            "-Wdeclaration-after-statement", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_journal_order_and_duplicate_prevention(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         code = source[source.index("enum IMAPUploadExecutionStatus ExecuteIMAPSentUpload("):
@@ -19,7 +125,9 @@ class IMAPUploadExecutionTest(unittest.TestCase):
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+typedef long IPTR;
 typedef int BOOL;
+#define SIZE_PATHFILE 256
 #define TRUE 1
 #define FALSE 0
 enum IMAPAppendStatus {
@@ -29,8 +137,9 @@ enum IMAPAppendStatus {
 enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED };
 enum IMAPUploadExecutionStatus {
   IMAP_UPLOAD_EXECUTION_ERROR, IMAP_UPLOAD_ALREADY_RECORDED,
-  IMAP_UPLOAD_EXECUTION_FINISHED, IMAP_UPLOAD_FINAL_STATE_ERROR
+  IMAP_UPLOAD_CONNECTION_ERROR, IMAP_UPLOAD_EXECUTION_FINISHED, IMAP_UPLOAD_FINAL_STATE_ERROR
 };
+enum IMAPSyncOperation { IMAP_SYNC_UPLOAD_SELECTED, IMAP_SYNC_UPLOAD_MAP };
 struct IMAPAppendResult { enum IMAPAppendStatus status; unsigned long uidValidity, uid; };
 struct IMAPUploadRecord {
   struct IMAPUploadRecord *next; char filenameKey[18]; enum IMAPUploadPhase phase;
@@ -40,9 +149,20 @@ struct IMAPUploadQueue { struct IMAPUploadRecord *records; };
 struct Connection { int unused; };
 struct Folder { int unused; };
 struct MailServerNode { int unused; };
+struct TempFile { FILE *FP; };
+struct IMAPSyncRequest {
+  struct Folder *lockedFolder;
+  struct TempFile *sentFile;
+  char filenameKey[18];
+  unsigned long uid, uidValidity, selectedUidValidity;
+};
+struct IMAPSelection { unsigned long uidValidity, uidNext; };
 static struct IMAPUploadRecord disk;
-static int exists, saves, fail_save, appends, load_error;
+static int exists, saves, fail_save, appends, load_error, connections, closes, fail_connect;
+static int selections, sync_requests, fail_selection, fail_map;
+static struct Connection connection;
 static struct IMAPAppendResult response;
+static struct IMAPSelection selection = {7, 1};
 static BOOL ValidIMAPUploadRecord(const char *key, enum IMAPUploadPhase phase,
                                   unsigned long validity, unsigned long uid) {
   (void)phase; (void)validity; (void)uid;
@@ -77,6 +197,51 @@ static BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailSe
   return TRUE;
 }
 static void FreeIMAPUploadQueue(struct IMAPUploadQueue *queue) { free(queue->records); }
+static struct Connection *ConnectToIMAPServer(struct MailServerNode *server, int *number) {
+  (void)server; assert(*number == 1);
+  assert(exists && disk.phase == IMAP_UPLOAD_PENDING);
+  connections++;
+  return fail_connect ? NULL : &connection;
+}
+static BOOL AppendQuotedString(char **buffer, size_t *remaining, const char *value, BOOL appendSpace) {
+  (void)appendSpace;
+  if (*remaining < strlen(value) + 4) return FALSE;
+  *buffer += sprintf(*buffer, "\"%s\"", value);
+  *remaining -= strlen(value) + 2;
+  return TRUE;
+}
+typedef BOOL (*IMAPResponseHandler)(const char *, void *);
+static BOOL ReadSelectionInfo(const char *line, void *data) {
+  struct IMAPSelection *selected = data;
+  (void)line;
+  *selected = selection;
+  return TRUE;
+}
+static BOOL SendIMAPCommand(struct Connection *conn, int *number, const char *command,
+                            BOOL literal, IMAPResponseHandler handler, void *data) {
+  (void)conn; (void)number; (void)literal;
+  assert(!strcmp(command, "SELECT \"Sent\""));
+  selections++;
+  if (fail_selection) return FALSE;
+  if (handler) handler("", data);
+  return TRUE;
+}
+static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *request, enum IMAPSyncOperation operation) {
+  sync_requests++;
+  if (operation == IMAP_SYNC_UPLOAD_SELECTED) {
+    assert(request->selectedUidValidity == selection.uidValidity);
+    assert(disk.phase == IMAP_UPLOAD_PENDING);
+  } else {
+    assert(operation == IMAP_SYNC_UPLOAD_MAP);
+    assert(request->uidValidity == selection.uidValidity && request->uid == response.uid);
+    assert(disk.phase == IMAP_UPLOAD_CONFIRMED);
+    if (fail_map) return FALSE;
+  }
+  return TRUE;
+}
+static void DeleteConnection(struct Connection *conn) {
+  assert(conn == &connection); closes++;
+}
 static struct IMAPAppendResult AppendIMAPMessageLiteral(struct Connection *conn, int *number,
                                                          const char *mailbox, FILE *message) {
   (void)conn; (void)number; (void)mailbox; (void)message;
@@ -88,58 +253,89 @@ static struct IMAPAppendResult AppendIMAPMessageLiteral(struct Connection *conn,
         main = r'''
 int main(void) {
   const char *key = "abcdefghijkl.001,";
-  struct Connection conn = {0};
   struct Folder folder = {0};
   struct MailServerNode server = {0};
+  struct TempFile temp;
+  struct IMAPSyncRequest request;
   struct IMAPAppendResult result;
   enum IMAPUploadExecutionStatus status;
   FILE *message = tmpfile();
-  int number = 1, i;
+  int i;
   assert(message);
+  temp.FP = message;
+  memset(&request, 0, sizeof(request));
+  request.lockedFolder = &folder;
+  request.sentFile = &temp;
+  strcpy(request.filenameKey, key);
 
   for (i = 1; i <= 2; i++) {
-    exists = saves = appends = 0; fail_save = i;
-    status = ExecuteIMAPSentUpload(&conn, &number, &folder, &server, "Sent", key, message, &result);
+    exists = saves = appends = connections = closes = 0; fail_save = i;
+    status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
     assert(status == IMAP_UPLOAD_EXECUTION_ERROR && !appends);
+    assert(connections == i - 1 && closes == connections);
     if (i == 2) {
       assert(exists && disk.phase == IMAP_UPLOAD_PENDING);
-      status = ExecuteIMAPSentUpload(&conn, &number, &folder, &server, "Sent", key, message, &result);
+      status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
       assert(status == IMAP_UPLOAD_ALREADY_RECORDED && !appends);
+      assert(connections == 1);
     }
   }
-  exists = saves = appends = fail_save = 0;
+  exists = saves = appends = connections = closes = fail_save = 0;
+  fail_connect = 1;
+  status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
+  assert(status == IMAP_UPLOAD_CONNECTION_ERROR && result.status == IMAP_APPEND_NOT_ATTEMPTED);
+  assert(exists && disk.phase == IMAP_UPLOAD_PENDING && connections == 1 && !closes && !appends);
+  fail_connect = 0;
+  status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
+  assert(status == IMAP_UPLOAD_ALREADY_RECORDED && connections == 1 && !appends);
+
+  exists = saves = appends = connections = closes = fail_save = 0;
+  fail_selection = 1;
+  status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
+  assert(status == IMAP_UPLOAD_EXECUTION_ERROR && disk.phase == IMAP_UPLOAD_PENDING);
+  assert(selections > 0 && !appends);
+  fail_selection = 0;
+
+  exists = saves = appends = connections = closes = 0;
   response.status = IMAP_APPEND_UNKNOWN; response.uidValidity = response.uid = 0;
-  status = ExecuteIMAPSentUpload(&conn, &number, &folder, &server, "Sent", key, message, &result);
+  status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
   assert(status == IMAP_UPLOAD_EXECUTION_FINISHED && result.status == IMAP_APPEND_UNKNOWN);
-  assert(appends == 1 && disk.phase == IMAP_UPLOAD_UNCERTAIN && saves == 2);
-  status = ExecuteIMAPSentUpload(&conn, &number, &folder, &server, "Sent", key, message, &result);
+  assert(appends == 1 && disk.phase == IMAP_UPLOAD_UNCERTAIN && saves == 2 && connections == 1 && closes == 1);
+  status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
   assert(status == IMAP_UPLOAD_ALREADY_RECORDED && appends == 1);
 
   exists = saves = appends = 0;
   response.status = IMAP_APPEND_CONFIRMED; response.uidValidity = 7; response.uid = 42;
-  status = ExecuteIMAPSentUpload(&conn, &number, &folder, &server, "Sent", key, message, &result);
+  status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
   assert(status == IMAP_UPLOAD_EXECUTION_FINISHED && disk.phase == IMAP_UPLOAD_CONFIRMED);
   assert(disk.validity == 7 && disk.uid == 42 && saves == 3 && appends == 1);
+  assert(sync_requests >= 2 && selections > 0);
+
+  exists = saves = appends = 0; fail_map = 1;
+  status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
+  assert(status == IMAP_UPLOAD_FINAL_STATE_ERROR && result.status == IMAP_APPEND_CONFIRMED);
+  assert(disk.phase == IMAP_UPLOAD_CONFIRMED && appends == 1);
+  fail_map = 0;
 
   exists = saves = appends = 0; fail_save = 3;
-  status = ExecuteIMAPSentUpload(&conn, &number, &folder, &server, "Sent", key, message, &result);
+  status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
   assert(status == IMAP_UPLOAD_FINAL_STATE_ERROR && result.status == IMAP_APPEND_CONFIRMED);
   assert(disk.phase == IMAP_UPLOAD_UNCERTAIN && appends == 1);
-  status = ExecuteIMAPSentUpload(&conn, &number, &folder, &server, "Sent", key, message, &result);
+  status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
   assert(status == IMAP_UPLOAD_ALREADY_RECORDED && appends == 1);
 
   exists = saves = appends = fail_save = 0;
   response.status = IMAP_APPEND_REJECTED; response.uidValidity = response.uid = 0;
-  status = ExecuteIMAPSentUpload(&conn, &number, &folder, &server, "Sent", key, message, &result);
+  status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
   assert(status == IMAP_UPLOAD_EXECUTION_FINISHED && disk.phase == IMAP_UPLOAD_PENDING);
   assert(result.status == IMAP_APPEND_REJECTED && appends == 1);
   exists = saves = appends = 0; fail_save = 3;
   response.status = IMAP_APPEND_NOT_ATTEMPTED;
-  status = ExecuteIMAPSentUpload(&conn, &number, &folder, &server, "Sent", key, message, &result);
+  status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
   assert(status == IMAP_UPLOAD_FINAL_STATE_ERROR && result.status == IMAP_APPEND_NOT_ATTEMPTED);
   assert(disk.phase == IMAP_UPLOAD_UNCERTAIN && appends == 1);
   exists = saves = appends = 0; load_error = 1;
-  status = ExecuteIMAPSentUpload(&conn, &number, &folder, &server, "Sent", key, message, &result);
+  status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
   assert(status == IMAP_UPLOAD_EXECUTION_ERROR && !appends && !saves);
   fclose(message);
   return 0;
