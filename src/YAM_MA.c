@@ -397,6 +397,17 @@ struct Mail *MA_GetActiveMail(struct Folder *forcefolder, struct Folder **folder
   return mail;
 }
 
+static BOOL MA_ReportIMAPMailBusy(const struct Mail *mail)
+{
+  if(IsIMAPMailMoveInProgress(mail))
+    ER_NewError(tr(MSG_CO_IMAP_MOVE_STATUS_BUSY), mail->Folder->Name);
+  else if(IsIMAPMailUploadInProgress(mail))
+    ER_NewError(tr(MSG_CO_IMAP_UPLOAD_STATUS_BUSY), mail->Folder->Name);
+  else
+    return FALSE;
+  return TRUE;
+}
+
 ///
 /// MA_ChangeMailStatus
 //  Sets the status of a message
@@ -415,9 +426,8 @@ static void MA_ChangeMailStatusInternal(struct Mail *mail, int addflags, int cle
     {
       struct Folder *folder = mail->Folder;
 
-      if(fromIMAP == FALSE && IsIMAPMailMoveInProgress(mail))
+      if(fromIMAP == FALSE && MA_ReportIMAPMailBusy(mail))
       {
-        ER_NewError(tr(MSG_CO_IMAP_MOVE_STATUS_BUSY), folder->Name);
         LEAVE();
         return;
       }
@@ -746,6 +756,11 @@ static BOOL MA_QueueIMAPBatch(struct MailList *mlist, struct Folder *destination
   if(mlist == NULL || mlist->count == 0 || (mailNode = FirstMailNode(mlist)) == NULL)
     return FALSE;
 
+  ForEachMailNode(mlist, mailNode)
+    if(mailNode->mail != NULL && MA_ReportIMAPMailBusy(mailNode->mail))
+      return FALSE;
+
+  mailNode = FirstMailNode(mlist);
   sourceFolder = mailNode->mail != NULL ? mailNode->mail->Folder : NULL;
   if(sourceFolder == NULL || sourceFolder->imapMailbox[0] == '\0' ||
      (destination == NULL && sourceFolder->imapIconType == FT_TRASH))
@@ -899,9 +914,8 @@ void MA_DeleteSingle(struct Mail *mail, const ULONG delFlags)
   {
     struct Folder *folder = mail->Folder;
 
-    if(IsIMAPMailMoveInProgress(mail))
+    if(MA_ReportIMAPMailBusy(mail))
     {
-      ER_NewError(tr(MSG_CO_IMAP_MOVE_STATUS_BUSY), folder->Name);
       LEAVE();
       return;
     }
@@ -981,9 +995,8 @@ static void MA_MoveCopySingle(struct Mail *mail, struct Folder *to, const char *
   ENTER();
 
   from = mail->Folder;
-  if(IsIMAPMailMoveInProgress(mail))
+  if(MA_ReportIMAPMailBusy(mail))
   {
-    ER_NewError(tr(MSG_CO_IMAP_MOVE_STATUS_BUSY), from->Name);
     LEAVE();
     return;
   }

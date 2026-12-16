@@ -134,6 +134,7 @@ struct IMAPSyncLock
   struct IMAPSyncLock *next;
   int folderID;
   unsigned long generation;
+  char uploadKey[18];
 };
 
 struct IMAPSyncRequest
@@ -185,6 +186,21 @@ BOOL IsIMAPMailMoveInProgress(const struct Mail *mail)
       for(i = 0; i < batch->count; i++)
         if(strncmp(mail->MailFile, batch->items[i].mailFile, 17) == 0)
           return TRUE;
+  return FALSE;
+}
+
+BOOL IsIMAPMailUploadInProgress(const struct Mail *mail)
+{
+  struct IMAPSyncLock *lock;
+
+  if(mail == NULL || mail->Folder == NULL)
+    return FALSE;
+  for(lock = imapSyncLocks; lock != NULL; lock = lock->next)
+    if(lock->uploadKey[0] != '\0' &&
+       lock->folderID == mail->Folder->ID &&
+       lock->generation == mail->Folder->imapSyncGeneration &&
+       strncmp(lock->uploadKey, mail->MailFile, 17) == 0)
+      return TRUE;
   return FALSE;
 }
 
@@ -1894,7 +1910,7 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
 
     if(LoadIMAPSyncState(request->server, request->mailbox, folder, &request->state) == FALSE ||
        LoadIMAPUIDMap(folder, &request->state) == FALSE ||
-       (lock = malloc(sizeof(*lock))) == NULL)
+       (lock = calloc(1, sizeof(*lock))) == NULL)
     {
       FreeIMAPUIDMappings(&request->state);
       return FALSE;
@@ -1995,7 +2011,7 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
         }
       }
 
-      if((trashLock = malloc(sizeof(*trashLock))) == NULL)
+      if((trashLock = calloc(1, sizeof(*trashLock))) == NULL)
       {
         free(sourceLock);
         FreeIMAPUIDMappings(&request->state);
@@ -2059,6 +2075,7 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     strlcpy(request->filenameKey, request->sentMail->MailFile, sizeof(request->filenameKey));
     if(ValidIMAPUploadRecord(request->filenameKey, IMAP_UPLOAD_PENDING, 0, 0) == FALSE)
       return FALSE;
+    strlcpy(request->lock->uploadKey, request->filenameKey, sizeof(request->lock->uploadKey));
     request->sentFile = PrepareIMAPSentMailFile(request->sentMail);
     if(request->sentFile != NULL &&
        (request->sentMail->Folder != folder ||
@@ -2067,6 +2084,8 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
       CloseTempFile(request->sentFile);
       request->sentFile = NULL;
     }
+    if(request->sentFile == NULL)
+      request->lock->uploadKey[0] = '\0';
     return request->sentFile != NULL;
   }
 

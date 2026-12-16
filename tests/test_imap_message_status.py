@@ -10,9 +10,72 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPMessageStatusTest(unittest.TestCase):
+    def test_move_delete_and_imap_batch_respect_message_reservation(self):
+        source = (ROOT / "src/YAM_MA.c").read_text()
+        delete = source.index("void MA_DeleteSingle(")
+        move = source.index("static void MA_MoveCopySingle(", delete)
+        batch = source.index("static BOOL MA_QueueIMAPBatch(")
+        delete_guard = source[source.index("    if(MA_ReportIMAPMailBusy(mail))", delete):
+                              source.index("    if(C->RemoveAtOnce", delete)]
+        move_guard = source[source.index("  if(MA_ReportIMAPMailBusy(mail))", move):
+                            source.index("  strlcpy(mfile", move)]
+        batch_guard = source[source.index("  ForEachMailNode(mlist, mailNode)", batch):
+                             source.index("  mailNode = FirstMailNode(mlist);", batch)]
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+typedef int BOOL;
+#define FALSE 0
+#define TRUE 1
+#define LEAVE() ((void)0)
+#define ForEachMailNode(list, node) \
+  for ((node) = (list)->head; (node) != NULL; (node) = (node)->next)
+struct Mail { int busy; };
+struct MailNode { struct Mail *mail; struct MailNode *next; };
+struct MailList { struct MailNode *head; };
+static int actions;
+static BOOL MA_ReportIMAPMailBusy(const struct Mail *mail) { return mail->busy; }
+static void delete_mail(struct Mail *mail) {
+'''
+        wrappers = r'''
+  actions++;
+}
+static void move_mail(struct Mail *mail) {
+'''
+        queue = r'''
+  actions++;
+}
+static BOOL queue_batch(struct MailList *mlist) {
+  struct MailNode *mailNode;
+'''
+        main = r'''
+  actions++;
+  return TRUE;
+}
+int main(void) {
+  struct Mail first = {0}, busy = {1};
+  struct MailNode node2 = {&busy, NULL}, node1 = {&first, &node2};
+  struct MailList list = {&node1};
+  delete_mail(&busy); move_mail(&busy);
+  assert(actions == 0 && !queue_batch(&list));
+  assert(actions == 0);
+  busy.busy = 0;
+  delete_mail(&busy); move_mail(&busy);
+  assert(queue_batch(&list) && actions == 3);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.c"
+            executable = pathlib.Path(tmp) / "test"
+            path.write_text(harness + delete_guard + wrappers + move_guard + queue + batch_guard + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_move_blocks_local_status_changes_but_allows_imap_reconciliation(self):
         source = (ROOT / "src/YAM_MA.c").read_text()
-        start = source.index("static void MA_ChangeMailStatusInternal(")
+        start = source.index("static BOOL MA_ReportIMAPMailBusy(")
         end = source.index("///\n/// MA_UpdateMailFile", start)
         harness = r'''
 #include <assert.h>
@@ -29,17 +92,19 @@ typedef int BOOL;
 #define hasStatusNew(m) ((m)->sflags & SFLAG_NEW)
 #define hasStatusSent(m) ((m)->sflags & SFLAG_SENT)
 #define MSG_CO_IMAP_MOVE_STATUS_BUSY 1
+#define MSG_CO_IMAP_UPLOAD_STATUS_BUSY 2
 #define MUIM_MainMailListGroup_RedrawMail 1
 #define MUIM_YAMApplication_SetStatusTo 2
-#define tr(x) "busy"
+#define tr(x) (x)
 struct Folder { const char *Name; int New, Unread, Sent; };
 struct Mail { struct Folder *Folder; unsigned int sflags; };
 static struct MAData { struct { void *PG_MAILLIST; } GUI; } ma;
 static struct { struct MAData *MA; void *App; } global = { &ma, 0 }, *G = &global;
-static int moving, errors, updates;
+static int moving, uploading, errors, updates, last_error;
 static BOOL IsMainThread(void) { return TRUE; }
 static BOOL IsIMAPMailMoveInProgress(const struct Mail *mail) { (void)mail; return moving; }
-static void ER_NewError(const char *text, const char *name) { (void)text; (void)name; errors++; }
+static BOOL IsIMAPMailUploadInProgress(const struct Mail *mail) { (void)mail; return uploading; }
+static void ER_NewError(int message, const char *name) { (void)name; last_error = message; errors++; }
 static void MA_UpdateMailFile(struct Mail *mail) { (void)mail; updates++; }
 static void MA_ExpireIndex(struct Folder *folder) { (void)folder; }
 static void UpdateReadMailDataStatus(struct Mail *mail) { (void)mail; }
@@ -55,11 +120,16 @@ int main(void) {
   moving = 1;
   MA_ChangeMailStatus(&mail, SFLAG_READ, 0);
   assert(mail.sflags == 0 && folder.Unread == 1 && errors == 1 && updates == 0);
+  assert(last_error == MSG_CO_IMAP_MOVE_STATUS_BUSY);
   MA_ChangeMailStatusFromIMAP(&mail, SFLAG_READ, 0);
   assert(mail.sflags == SFLAG_READ && folder.Unread == 0 && errors == 1 && updates == 1);
-  moving = 0;
+  moving = 0; uploading = 1;
   MA_ChangeMailStatus(&mail, 0, SFLAG_READ);
-  assert(mail.sflags == 0 && folder.Unread == 1 && errors == 1 && updates == 2);
+  assert(mail.sflags == SFLAG_READ && folder.Unread == 0 && errors == 2 && updates == 1);
+  assert(last_error == MSG_CO_IMAP_UPLOAD_STATUS_BUSY);
+  uploading = 0;
+  MA_ChangeMailStatus(&mail, 0, SFLAG_READ);
+  assert(mail.sflags == 0 && folder.Unread == 1 && errors == 2 && updates == 2);
   return 0;
 }
 '''
@@ -339,6 +409,7 @@ static BOOL ValidIMAPUploadRecord(const char *key, enum IMAPUploadPhase phase,
 }
 static struct TempFile *PrepareIMAPSentMailFile(const struct Mail *mail) {
   assert(mail && mail->Folder == &folder);
+  assert(IsIMAPMailUploadInProgress(mail));
   if (renamed_sent) strcpy(renamed_sent->MailFile, "mnopqrstuvwx.002,SU");
   return fail_prepare_sent ? NULL : &sentFile;
 }
@@ -480,12 +551,24 @@ int main(void) {
     sent.Folder = &destination;
     assert(!ProcessIMAPSyncRequest(&req) && !req.sentFile);
     sent.Folder = &folder; fail_prepare_sent = 1;
-    assert(!ProcessIMAPSyncRequest(&req) && !req.sentFile);
+    assert(!ProcessIMAPSyncRequest(&req) && !req.sentFile && !IsIMAPMailUploadInProgress(&sent));
     fail_prepare_sent = 0; renamed_sent = &sent;
     assert(!ProcessIMAPSyncRequest(&req) && !req.sentFile && closed_sent == 1);
     renamed_sent = NULL; strcpy(sent.MailFile, "abcdefghijkl.001,SU");
     assert(ProcessIMAPSyncRequest(&req) && req.sentFile == &sentFile);
     assert(!strcmp(req.filenameKey, "abcdefghijkl.001,"));
+    assert(IsIMAPMailUploadInProgress(&sent));
+    strcpy(sent.MailFile, "abcdefghijkl.001,XX");
+    assert(IsIMAPMailUploadInProgress(&sent));
+    strcpy(sent.MailFile, "mnopqrstuvwx.002,SU");
+    assert(!IsIMAPMailUploadInProgress(&sent));
+    strcpy(sent.MailFile, "abcdefghijkl.001,SU");
+    sent.Folder = &destination;
+    assert(!IsIMAPMailUploadInProgress(&sent));
+    sent.Folder = &folder;
+    folder.imapSyncGeneration++;
+    assert(!IsIMAPMailUploadInProgress(&sent));
+    folder.imapSyncGeneration--;
     assert(!ProcessIMAPSyncRequest(&req));
     req.sentMail = NULL;
   }
@@ -606,6 +689,11 @@ int main(void) {
   assert(!ProcessIMAPSyncRequest(&req));
   req.operation = IMAP_SYNC_END; assert(ProcessIMAPSyncRequest(&req));
   assert(closed_sent == 2 && !req.sentFile);
+  {
+    struct Mail sent = { .Folder = &folder };
+    strcpy(sent.MailFile, "abcdefghijkl.001,SU");
+    assert(!IsIMAPMailUploadInProgress(&sent));
+  }
   current = &folder; concurrent.operation = IMAP_SYNC_BEGIN; folder.imapEditing = TRUE;
   assert(ProcessIMAPSyncRequest(&concurrent) == IMAP_SYNC_BUSY);
   folder.imapEditing = FALSE; assert(ProcessIMAPSyncRequest(&concurrent));

@@ -144,5 +144,6 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request);
 int MoveIMAPMessagesToTrash(struct MailServerNode *msn, struct IMAPDeleteBatch *batch);
 BOOL IsIMAPFolderSyncing(const struct Folder *folder);
 BOOL IsIMAPMailMoveInProgress(const struct Mail *mail);
+BOOL IsIMAPMailUploadInProgress(const struct Mail *mail);
 
 #endif /* IMAP_H */

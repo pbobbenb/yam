@@ -10089,3 +10089,8 @@ msgstr "Could not completely delete folder directory '%s'. Some files may remain
 msgctxt "MSG_CO_IMAP_MOVE_STATUS_BUSY (2594//)"
 msgid "Please wait until the IMAP move from '%s' has finished before changing, moving or deleting the message."
 msgstr "Please wait until the IMAP move from '%s' has finished before changing, moving or deleting the message."
+
+#. FOLDER
+msgctxt "MSG_CO_IMAP_UPLOAD_STATUS_BUSY (2595//)"
+msgid "Please wait until the IMAP upload to '%s' has finished before changing, moving or deleting the message."
+msgstr "Please wait until the IMAP upload to '%s' has finished before changing, moving or deleting the message."
