@@ -318,7 +318,7 @@ typedef FILE *BPTR;
 #define ERROR_OBJECT_NOT_FOUND 205
 #define ACCESS_READ 0
 #define MSG_MA_ConfirmReq "confirm"
-#define MSG_YesNoReq "yes-no"
+#define MSG_YesNoReq2 "yes-no"
 #define MSG_CO_IMAP_SENT_UPLOAD_RETRY_CONFIRM "retry-confirm"
 #define MUIM_YAMApplication_EnsureIMAPFolder 1
 #define MUIM_NList_InsertSingle 2
@@ -387,7 +387,7 @@ static struct MailNode currentMailNode;
 static int MUI_Request(void *app, void *window, int flags, const char *title,
                        const char *gadgets, const char *message, ...) {
   (void)app; (void)window; (void)flags;
-  assert(strcmp(title, MSG_MA_ConfirmReq) == 0 && strcmp(gadgets, MSG_YesNoReq) == 0);
+  assert(strcmp(title, MSG_MA_ConfirmReq) == 0 && strcmp(gadgets, MSG_YesNoReq2) == 0);
   assert(strcmp(message, MSG_CO_IMAP_SENT_UPLOAD_RETRY_CONFIRM) == 0);
   mui_request_count++;
   return mui_request_result;
@@ -649,9 +649,9 @@ int main(void) {
       assert(!ProcessIMAPSyncRequest(&req));
       global.MA = (void *)&mainApp;
       req.operation = IMAP_SYNC_UPLOAD_CONFIRM_RETRY;
-      mui_request_result = 1;
-      assert(!ProcessIMAPSyncRequest(&req));
       mui_request_result = 0;
+      assert(!ProcessIMAPSyncRequest(&req));
+      mui_request_result = 1;
       assert(ProcessIMAPSyncRequest(&req));
       assert(mui_request_count == 2);
       currentMail = NULL;

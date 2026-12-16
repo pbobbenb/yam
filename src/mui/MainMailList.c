@@ -908,7 +908,7 @@ OVERLOAD(MUIM_ContextMenuChoice)
 
       if(CanRetryIMAPSentUpload(mail) &&
          MUI_Request(_app(obj), _win(obj), MUIF_NONE, tr(MSG_MA_ConfirmReq),
-                     tr(MSG_YesNoReq), tr(MSG_CO_IMAP_SENT_UPLOAD_MANUAL_CONFIRM)) == 0)
+                     tr(MSG_YesNoReq2), tr(MSG_CO_IMAP_SENT_UPLOAD_MANUAL_CONFIRM)) != 0)
       {
         ReferenceMail(mail);
         if(DoAction(NULL, TA_RetryIMAPSentUpload,

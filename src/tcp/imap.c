@@ -2208,8 +2208,8 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
        IMAPSentMailIsPresent(request->sentMail, folder) == FALSE)
       return FALSE;
     return MUI_Request(G->App, G->MA->GUI.WI, MUIF_NONE,
-                       tr(MSG_MA_ConfirmReq), tr(MSG_YesNoReq),
-                       tr(MSG_CO_IMAP_SENT_UPLOAD_RETRY_CONFIRM)) == 0;
+                       tr(MSG_MA_ConfirmReq), tr(MSG_YesNoReq2),
+                       tr(MSG_CO_IMAP_SENT_UPLOAD_RETRY_CONFIRM)) != 0;
   }
 
   if(request->operation == IMAP_SYNC_UPLOAD_MAP)

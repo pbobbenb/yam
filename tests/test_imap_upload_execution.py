@@ -476,6 +476,115 @@ int main(void) {
         pot = (ROOT / "locale/YAM.pot").read_text()
         self.assertIn("MSG_CO_IMAP_SENT_UPLOAD_MANUAL_CONFIRM (2601//)", pot)
 
+    def test_retry_confirmation_yes_uploads_and_no_cancels(self):
+        ui = (ROOT / "src/mui/MainMailList.c").read_text()
+        start = ui.index("case MMEN_IMAP_SENT_UPLOAD:")
+        handler = ui[start:ui.index("    default:", start)]
+        source = (ROOT / "src/tcp/imap.c").read_text()
+        start = source.index("  if(request->operation == IMAP_SYNC_UPLOAD_CONFIRM_RETRY)")
+        confirm = source[start:source.index("  if(request->operation == IMAP_SYNC_UPLOAD_MAP)", start)]
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+#include <string.h>
+typedef int BOOL;
+typedef long LONG;
+#define TRUE 1
+#define FALSE 0
+#define MMEN_IMAP_SENT_UPLOAD 42
+#define MUIA_NList_Active 0
+#define MUIV_NList_Active_Off -1
+#define MUIM_NList_GetEntry 1
+#define MUIF_NONE 0
+#define MSG_MA_ConfirmReq 1
+#define MSG_YesNoReq2 2
+#define MSG_CO_IMAP_SENT_UPLOAD_MANUAL_CONFIRM 3
+#define MSG_CO_IMAP_SENT_UPLOAD_RETRY_CONFIRM 4
+#define MSG_CO_IMAP_SENT_UPLOAD_WARNING 5
+#define TA_RetryIMAPSentUpload 1
+#define TT_RetryIMAPSentUpload_Mail 2
+#define TT_RetryIMAPSentUpload_FolderID 3
+#define TT_RetryIMAPSentUpload_Mailbox 4
+#define TT_RetryIMAPSentUpload_AccountKey 5
+#define TAG_DONE 0
+#define tr(id) (id)
+#define _app(obj) (obj)
+#define _win(obj) (obj)
+enum { IMAP_SYNC_UPLOAD_CONFIRM_RETRY };
+struct Folder { int ID; char *imapMailbox, *imapAccountKey; };
+struct Mail { struct Folder *Folder; };
+struct Lock { char uploadKey[18]; };
+struct Request {
+  int operation; struct Lock *lock; char filenameKey[18]; struct Mail *sentMail;
+};
+struct Main { struct { int WI; } GUI; };
+struct Global { int App; struct Main *MA; };
+static struct Main main_window;
+static struct Global global = {0, &main_window}, *G = &global;
+static struct Folder folder_data = {1, "Sent", "account"};
+static struct Mail mail_data = {&folder_data};
+static int answer, actions, references, errors, prompts, eligible = 1, action_ok = 1;
+static int xget(int obj, int attr) { (void)obj; (void)attr; return 0; }
+static void DoMethod(int obj, int method, LONG active, struct Mail **mail) {
+  (void)obj; (void)method; (void)active; *mail = &mail_data;
+}
+static BOOL CanRetryIMAPSentUpload(struct Mail *mail) { return mail && eligible; }
+static int MUI_Request(int app, int win, int flags, int title, int buttons, int message) {
+  (void)app; (void)win; (void)flags; (void)title; (void)message;
+  assert(buttons == MSG_YesNoReq2);
+  prompts++;
+  return answer;
+}
+static void ReferenceMail(struct Mail *mail) { assert(mail == &mail_data); references++; }
+static void DereferenceMail(struct Mail *mail) { assert(mail == &mail_data); references--; }
+static void *DoAction(void *thread, int action, ...) {
+  (void)thread; assert(action == TA_RetryIMAPSentUpload); actions++;
+  return action_ok ? &mail_data : NULL;
+}
+static void ER_NewError(int message) { assert(message == MSG_CO_IMAP_SENT_UPLOAD_WARNING); errors++; }
+static BOOL IMAPSentMailIsPresent(const struct Mail *mail, const struct Folder *folder) {
+  return mail == &mail_data && folder == &folder_data;
+}
+static void manual_retry(void) {
+  int obj = 0;
+  switch (MMEN_IMAP_SENT_UPLOAD) {
+'''
+        middle = r'''
+  }
+}
+static BOOL confirm_retry(struct Request *request, struct Folder *folder) {
+'''
+        main = r'''
+  return FALSE;
+}
+int main(void) {
+  struct Lock lock = {"abcdefghijkl.001,"};
+  struct Request request = {IMAP_SYNC_UPLOAD_CONFIRM_RETRY, &lock, "abcdefghijkl.001,", &mail_data};
+  answer = 0; manual_retry();
+  assert(prompts == 1 && actions == 0 && references == 0);
+  assert(confirm_retry(&request, &folder_data) == FALSE);
+  answer = 1; manual_retry();
+  assert(actions == 1 && references == 1);
+  assert(confirm_retry(&request, &folder_data) == TRUE);
+  DereferenceMail(&mail_data);
+  action_ok = 0; manual_retry();
+  assert(actions == 2 && references == 0 && errors == 1);
+  eligible = 0; manual_retry();
+  assert(actions == 2 && prompts == 5);
+  lock.uploadKey[0] = 0;
+  assert(confirm_retry(&request, &folder_data) == FALSE && prompts == 5);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.c"
+            executable = pathlib.Path(tmp) / "test"
+            path.write_text(harness + handler + middle + confirm + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra",
+                            "-Wdeclaration-after-statement", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
 
 if __name__ == "__main__":
     unittest.main()
