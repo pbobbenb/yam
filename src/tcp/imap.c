@@ -2735,6 +2735,101 @@ BOOL IMAPIdleDoneSent(struct IMAPIdleState *state)
   return TRUE;
 }
 
+BOOL StartIMAPIdleExchange(struct IMAPIdleExchange *exchange, struct Connection *conn,
+                           int *commandNumber)
+{
+  char tag[16];
+  char command[32];
+  int length;
+
+  if(exchange == NULL || conn == NULL || commandNumber == NULL ||
+     *commandNumber < 1 || *commandNumber == INT_MAX)
+    return FALSE;
+
+  memset(exchange, 0, sizeof(*exchange));
+  length = snprintf(tag, sizeof(tag), "A%03d", *commandNumber);
+  if(length < 0 || (size_t)length >= sizeof(tag) || InitIMAPIdle(&exchange->state, tag) == FALSE)
+    return FALSE;
+
+  length = snprintf(command, sizeof(command), "%s IDLE\r\n", tag);
+  if(length < 0 || (size_t)length >= sizeof(command))
+    return FALSE;
+  (*commandNumber)++;
+  if(SendLineToHost(conn, command) != length)
+  {
+    W(DBF_NET, "could not send IMAP IDLE command");
+    exchange->state.phase = IMAP_IDLE_FAILED;
+    return FALSE;
+  }
+  return TRUE;
+}
+
+enum IMAPIdleExchangeResult AdvanceIMAPIdleExchange(struct IMAPIdleExchange *exchange,
+    struct Connection *conn, const struct timeval *timeout, ULONG signalMask,
+    ULONG *receivedSignals)
+{
+  enum IMAPIdlePhase previous;
+  enum IdleReadResult result;
+
+  if(receivedSignals != NULL)
+    *receivedSignals = 0;
+  if(exchange == NULL || conn == NULL || timeout == NULL || receivedSignals == NULL)
+    return IMAP_IDLE_EXCHANGE_ERROR;
+
+  if(exchange->state.phase == IMAP_IDLE_COMPLETE)
+    return IMAP_IDLE_EXCHANGE_COMPLETE;
+  if(exchange->state.phase == IMAP_IDLE_REJECTED)
+    return IMAP_IDLE_EXCHANGE_REJECTED;
+  if(exchange->state.phase == IMAP_IDLE_FAILED)
+    return IMAP_IDLE_EXCHANGE_ERROR;
+  if(exchange->state.phase == IMAP_IDLE_SEND_DONE)
+  {
+    if(SendLineToHost(conn, "DONE\r\n") != 6 || IMAPIdleDoneSent(&exchange->state) == FALSE)
+    {
+      W(DBF_NET, "could not finish IMAP IDLE command");
+      exchange->state.phase = IMAP_IDLE_FAILED;
+      return IMAP_IDLE_EXCHANGE_ERROR;
+    }
+    return IMAP_IDLE_EXCHANGE_PROGRESS;
+  }
+
+  result = ReceiveIdleLine(conn, exchange->line, sizeof(exchange->line),
+                           &exchange->lineLength, timeout, signalMask, receivedSignals);
+  switch(result)
+  {
+    case IDLE_READ_LINE:
+      previous = exchange->state.phase;
+      HandleIMAPIdleResponse(&exchange->state, exchange->line);
+      exchange->lineLength = 0;
+      if(exchange->state.phase == IMAP_IDLE_COMPLETE)
+        return IMAP_IDLE_EXCHANGE_COMPLETE;
+      if(exchange->state.phase == IMAP_IDLE_REJECTED)
+        return IMAP_IDLE_EXCHANGE_REJECTED;
+      if(exchange->state.phase == IMAP_IDLE_FAILED)
+        return IMAP_IDLE_EXCHANGE_ERROR;
+      if(previous == IMAP_IDLE_WAIT_CONTINUATION && exchange->line[0] == '+')
+        return IMAP_IDLE_EXCHANGE_ESTABLISHED;
+      return IMAP_IDLE_EXCHANGE_PROGRESS;
+    case IDLE_READ_PROGRESS:
+      return IMAP_IDLE_EXCHANGE_PROGRESS;
+    case IDLE_READ_TIMEOUT:
+      return IMAP_IDLE_EXCHANGE_TIMEOUT;
+    case IDLE_READ_SIGNAL:
+      return IMAP_IDLE_EXCHANGE_SIGNAL;
+    case IDLE_READ_ABORTED:
+      exchange->state.phase = IMAP_IDLE_FAILED;
+      return IMAP_IDLE_EXCHANGE_ABORTED;
+    case IDLE_READ_CLOSED:
+      exchange->state.phase = IMAP_IDLE_FAILED;
+      return IMAP_IDLE_EXCHANGE_CLOSED;
+    case IDLE_READ_ERROR:
+      exchange->state.phase = IMAP_IDLE_FAILED;
+      return IMAP_IDLE_EXCHANGE_ERROR;
+  }
+  exchange->state.phase = IMAP_IDLE_FAILED;
+  return IMAP_IDLE_EXCHANGE_ERROR;
+}
+
 struct IMAPCapabilityData
 {
   BOOL moveSupported;

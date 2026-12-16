@@ -23,6 +23,7 @@ struct Folder;
 struct Mail;
 struct IMAPSyncRequest;
 struct Connection;
+struct timeval;
 
 enum IMAPAppendStatus
 {
@@ -133,6 +134,41 @@ BOOL InitIMAPIdle(struct IMAPIdleState *state, const char *tag);
 enum IMAPIdlePhase HandleIMAPIdleResponse(struct IMAPIdleState *state, const char *line);
 enum IMAPIdlePhase StopIMAPIdle(struct IMAPIdleState *state);
 BOOL IMAPIdleDoneSent(struct IMAPIdleState *state);
+
+#define IMAP_IDLE_LINE_SIZE 8192
+
+struct IMAPIdleExchange
+{
+  struct IMAPIdleState state;
+  char line[IMAP_IDLE_LINE_SIZE];
+  size_t lineLength;
+};
+
+enum IMAPIdleExchangeResult
+{
+  IMAP_IDLE_EXCHANGE_PROGRESS,
+  IMAP_IDLE_EXCHANGE_ESTABLISHED,
+  IMAP_IDLE_EXCHANGE_COMPLETE,
+  IMAP_IDLE_EXCHANGE_REJECTED,
+  IMAP_IDLE_EXCHANGE_TIMEOUT,
+  IMAP_IDLE_EXCHANGE_SIGNAL,
+  IMAP_IDLE_EXCHANGE_ABORTED,
+  IMAP_IDLE_EXCHANGE_CLOSED,
+  IMAP_IDLE_EXCHANGE_ERROR
+};
+
+// The connection must already be authenticated and have a mailbox selected.
+// On ESTABLISHED schedule a catch-up sync, even if syncNeeded is FALSE.
+// Request a graceful stop with StopIMAPIdle(&exchange->state), then continue
+// advancing until COMPLETE. Close the connection on abort, closure or error.
+// The caller owns absolute renewal/response deadlines, recomputes the timeout
+// for each call and includes the thread's abort signal in signalMask. No other
+// command may be sent on this connection before COMPLETE or REJECTED.
+BOOL StartIMAPIdleExchange(struct IMAPIdleExchange *exchange, struct Connection *conn,
+                           int *commandNumber);
+enum IMAPIdleExchangeResult AdvanceIMAPIdleExchange(struct IMAPIdleExchange *exchange,
+    struct Connection *conn, const struct timeval *timeout, ULONG signalMask,
+    ULONG *receivedSignals);
 
 #define IMAP_STATE_FILE ".imap-sync"
 #define IMAP_STATE_BACKUP ".imap-sync.bak"
