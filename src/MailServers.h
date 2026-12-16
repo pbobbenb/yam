@@ -59,8 +59,12 @@ enum MailServerType { MST_UNKNOWN=0, MST_SMTP, MST_POP3, MST_IMAP };
 #define MSF_AVOID_DUPLICATES      (1<<14) // [POP3]      : download mail once only
 #define MSF_APPLY_REMOTE_FILTERS  (1<<15) // [POP3]      : apply remote filters
 #define MSF_DOWNLOAD_ON_STARTUP   (1<<16) // [POP3]      : check for new mail on startup
-#define MSF_DOWNLOAD_PERIODICALLY (1<<17) // [POP3]      : periodically check for new mails
+#define MSF_DOWNLOAD_PERIODICALLY (1<<17) // [POP3/IMAP] : periodically check for new mails
 #define MSF_DOWNLOAD_LARGE_MAILS  (1<<18) // [POP3]      : download large mails in automatic mode
+
+#define DOWNLOAD_INTERVAL_MIN     1
+#define DOWNLOAD_INTERVAL_MAX     240
+#define DOWNLOAD_INTERVAL_DEFAULT 10
 
 #define isServerActive(v)                (isFlagSet((v)->flags, MSF_ACTIVE))
 #define hasServerAPOP(v)                 (isFlagSet((v)->flags, MSF_APOP))
@@ -126,15 +130,16 @@ struct MailServerNode
 
   unsigned int flags;                    // for mail server flags (MSF_#?)
   int useCount;                          // use counter for this mail server
+  unsigned long imapPollToken;           // [MST_IMAP]: runtime token for an outstanding poll
 
   // mail server type specific flags
   unsigned int smtpFlags;                // [MST_SMTP]: runtime SMTP flags found during connection
 
   struct MailList *downloadedMails;      // [MST_POP3]: list of downloaded mails
   enum PreselectionMode preselection;    // [MST_POP3]: preselection mode of mails
-  int downloadInterval;                  // [MST_POP3]: mail download interval in minutes
+  int downloadInterval;                  // [MST_POP3/IMAP]: mail download interval in minutes
   int largeMailSizeLimit;                // [MST_POP3]: mail size limit for preselection
-  struct TRequest downloadTimer;         // [MST_POP3]: timer request for periodical mail downloads
+  struct TRequest downloadTimer;         // [MST_POP3/IMAP]: timer request for periodical mail downloads
   BOOL notifyByRequester;                // [MST_POP3]: notify by a requester
   BOOL notifyByOS41System;               // [MST_POP3]: notify by the OS4.1 notification system
   BOOL notifyBySound;                    // [MST_POP3]: notify by playing a sound

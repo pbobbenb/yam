@@ -69,6 +69,7 @@
 #include "MethodStack.h"
 #include "Requesters.h"
 #include "Threads.h"
+#include "Timer.h"
 
 #include "mui/ClassesExtra.h"
 #include "tcp/http.h"
@@ -273,17 +274,21 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
     case TA_DiscoverIMAPMailboxes:
     {
       int id = GetTagData(TT_DiscoverIMAPMailboxes_ServerID, 0, msg->actionTags);
+      unsigned long pollToken = GetTagData(TT_DiscoverIMAPMailboxes_PollToken, 0, msg->actionTags);
       struct MailServerNode *msn;
 
       result = FALSE;
       ObtainSemaphoreShared(G->configSemaphore);
       IterateList(&C->imapServerList, struct MailServerNode *, msn)
       {
-        if(msn->id == id && isServerActive(msn))
+        if(msn->id == id && isServerActive(msn) &&
+           (pollToken == 0 || (hasServerDownloadPeriodically(msn) && msn->imapPollToken == pollToken)))
         {
           result = DiscoverIMAPMailboxes(msn);
-          if(result == FALSE)
+          if(result == FALSE && pollToken == 0)
             ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), msn->hostname);
+          else if(result == FALSE)
+            W(DBF_THREAD, "automatic IMAP discovery failed for '%s'", msn->hostname);
           break;
         }
       }
@@ -298,6 +303,7 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
       char delimiter = (char)GetTagData(TT_SyncIMAPFolder_Delimiter, 0, msg->actionTags);
       const char *mailbox = (const char *)GetTagData(TT_SyncIMAPFolder_Mailbox, (IPTR)NULL, msg->actionTags);
       const char *accountKey = (const char *)GetTagData(TT_SyncIMAPFolder_AccountKey, (IPTR)NULL, msg->actionTags);
+      unsigned long pollToken = GetTagData(TT_SyncIMAPFolder_PollToken, 0, msg->actionTags);
       struct MailServerNode *msn;
       BOOL matched = FALSE;
 
@@ -305,7 +311,8 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
       ObtainSemaphoreShared(G->configSemaphore);
       IterateList(&C->imapServerList, struct MailServerNode *, msn)
       {
-        if(msn->id == id && isServerActive(msn) && mailbox != NULL && accountKey != NULL)
+        if(msn->id == id && isServerActive(msn) && mailbox != NULL && accountKey != NULL &&
+           (pollToken == 0 || (hasServerDownloadPeriodically(msn) && msn->imapPollToken == pollToken)))
         {
           char key[SIZE_PATHFILE], name[SIZE_NAME];
           BuildIMAPFolderNames(msn, "", key, sizeof(key), name, sizeof(name));
@@ -313,8 +320,10 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
           {
             matched = TRUE;
             result = SyncIMAPFolder(msn, mailbox, delimiter, folderID);
-            if(result != TRUE && result != IMAP_SYNC_BUSY)
+            if(result != TRUE && result != IMAP_SYNC_BUSY && pollToken == 0)
               ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), msn->hostname);
+            else if(result != TRUE && result != IMAP_SYNC_BUSY)
+              W(DBF_THREAD, "automatic IMAP sync failed for '%s'", msn->hostname);
           }
           break;
         }
@@ -946,6 +955,15 @@ void HandleThreads(BOOL handleAll)
     // a little paranoia check, we must not free the startup message
     if(tmsg->action != TA_Startup)
     {
+      if(tmsg->action == TA_SyncIMAPFolder)
+        FinishIMAPPoll(GetTagData(TT_SyncIMAPFolder_ServerID, 0, tmsg->actionTags),
+                       GetTagData(TT_SyncIMAPFolder_PollToken, 0, tmsg->actionTags),
+                       tmsg->result, FALSE);
+      else if(tmsg->action == TA_DiscoverIMAPMailboxes)
+        FinishIMAPPoll(GetTagData(TT_DiscoverIMAPMailboxes_ServerID, 0, tmsg->actionTags),
+                       GetTagData(TT_DiscoverIMAPMailboxes_PollToken, 0, tmsg->actionTags),
+                       tmsg->result, TRUE);
+
       if(tmsg->object != NULL)
       {
         D(DBF_THREAD, "sending MUIM_ThreadFinished to object %08lx", tmsg->object);

@@ -80,6 +80,9 @@ void PreparePOP3Timers(void);
 void StartPOP3Timers(void);
 void RestartPOP3Timers(void);
 void StopPOP3Timers(void);
+void RestartIMAPTimers(void);
+void StopIMAPTimers(void);
+void FinishIMAPPoll(int serverID, unsigned long token, int result, BOOL discovery);
 
 BOOL CreateTRequest(struct TRequest *timer, const int id, struct MailServerNode *msn);
 void DeleteTRequest(struct TRequest *timer);

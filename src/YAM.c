@@ -2697,6 +2697,7 @@ int main(int argc, char **argv)
 
     PreparePOP3Timers();
     StartPOP3Timers();
+    RestartIMAPTimers();
 
     // initialize the automatic UpdateCheck facility and schedule an
     // automatic update check during startup if necessary

@@ -27,6 +27,8 @@
 #include <clib/alib_protos.h>
 #endif
 
+#include <string.h>
+
 #include <proto/exec.h>
 #include <proto/timer.h>
 
@@ -40,12 +42,14 @@
 #include "YAM_write.h"
 
 #include "Config.h"
+#include "FolderList.h"
 #include "Locale.h"
 #include "MailServers.h"
 #include "MUIObjects.h"
 #include "Threads.h"
 #include "Timer.h"
 #include "TZone.h"
+#include "tcp/imap.h"
 
 #include "mui/ClassesExtra.h"
 #include "mui/QuickSearchBar.h"
@@ -531,6 +535,7 @@ void CleanupTimers(void)
       StopTimer(tid);
 
     StopPOP3Timers();
+    StopIMAPTimers();
 
     // then close the device
     if(G->timerData.timer[0].tr->Request.io_Device != NULL)
@@ -788,6 +793,107 @@ static void TimerDispatcher(const enum Timer tid)
 }
 
 ///
+static unsigned long imapPollSequence;
+
+static BOOL HasIMAPInbox(const struct MailServerNode *msn)
+{
+  struct FolderNode *node;
+  char key[SIZE_PATHFILE], name[SIZE_NAME];
+  BOOL found = FALSE;
+
+  BuildIMAPFolderNames(msn, "", key, sizeof(key), name, sizeof(name));
+  LockFolderListShared(G->folders);
+  ForEachFolderNode(G->folders, node)
+  {
+    struct Folder *folder = node->folder;
+    if(!isGroupFolder(folder) && folder->ID != 0 &&
+       strcmp(folder->imapAccountKey, key) == 0 &&
+       stricmp(folder->imapMailbox, "INBOX") == 0)
+    {
+      found = TRUE;
+      break;
+    }
+  }
+  UnlockFolderList(G->folders);
+  return found;
+}
+
+static void ScheduleIMAPPoll(struct MailServerNode *msn)
+{
+  struct FolderNode *node;
+  APTR action = NULL;
+  char key[SIZE_PATHFILE], name[SIZE_NAME];
+  unsigned long token;
+
+  if(++imapPollSequence == 0)
+    ++imapPollSequence;
+  token = imapPollSequence;
+  msn->imapPollToken = token;
+  BuildIMAPFolderNames(msn, "", key, sizeof(key), name, sizeof(name));
+
+  LockFolderListShared(G->folders);
+  ForEachFolderNode(G->folders, node)
+  {
+    struct Folder *folder = node->folder;
+    if(!isGroupFolder(folder) && folder->ID != 0 &&
+       strcmp(folder->imapAccountKey, key) == 0 &&
+       stricmp(folder->imapMailbox, "INBOX") == 0)
+    {
+      action = DoAction(NULL, TA_SyncIMAPFolder,
+                        TT_SyncIMAPFolder_ServerID, msn->id,
+                        TT_SyncIMAPFolder_FolderID, folder->ID,
+                        TT_SyncIMAPFolder_Delimiter, folder->imapDelimiter,
+                        TT_SyncIMAPFolder_Mailbox, folder->imapMailbox,
+                        TT_SyncIMAPFolder_AccountKey, folder->imapAccountKey,
+                        TT_SyncIMAPFolder_PollToken, token, TAG_DONE);
+      break;
+    }
+  }
+  UnlockFolderList(G->folders);
+
+  if(node == NULL)
+    action = DoAction(NULL, TA_DiscoverIMAPMailboxes,
+                      TT_DiscoverIMAPMailboxes_ServerID, msn->id,
+                      TT_DiscoverIMAPMailboxes_PollToken, token, TAG_DONE);
+  if(action == NULL)
+  {
+    W(DBF_TIMER, "could not schedule automatic IMAP check for '%s'", msn->hostname);
+    msn->imapPollToken = 0;
+    PrepareTRequest(&msn->downloadTimer, msn->downloadInterval * 60, 0, FALSE);
+    StartTRequest(&msn->downloadTimer);
+  }
+}
+
+void FinishIMAPPoll(int serverID, unsigned long token, int result, BOOL discovery)
+{
+  struct MailServerNode *msn;
+
+  if(token == 0 || G->Terminating)
+    return;
+
+  ObtainSemaphoreShared(G->configSemaphore);
+  IterateList(&C->imapServerList, struct MailServerNode *, msn)
+  {
+    if(msn->id == serverID && msn->imapPollToken == token)
+    {
+      msn->imapPollToken = 0;
+      if(!G->Terminating && isServerActive(msn) && hasServerDownloadPeriodically(msn))
+      {
+        ULONG seconds = msn->downloadInterval * 60;
+        if(result == IMAP_SYNC_BUSY)
+          seconds = 10;
+        else if(discovery && result == TRUE && HasIMAPInbox(msn))
+          seconds = 1;
+        PrepareTRequest(&msn->downloadTimer, seconds, 0, FALSE);
+        StartTRequest(&msn->downloadTimer);
+      }
+      break;
+    }
+  }
+  ReleaseSemaphore(G->configSemaphore);
+}
+
+///
 /// ProcessTimerEvent
 // function to check the status of all our timers via the msgport
 // process on them and then restart those fired accordingly.
@@ -867,6 +973,28 @@ BOOL ProcessTimerEvent(void)
         }
       }
 
+      ReleaseSemaphore(G->configSemaphore);
+    }
+
+    if(processedThis == FALSE)
+    {
+      struct MailServerNode *msn;
+
+      ObtainSemaphoreShared(G->configSemaphore);
+      IterateList(&C->imapServerList, struct MailServerNode *, msn)
+      {
+        struct TRequest *timer = &msn->downloadTimer;
+        if(timeReq == timer->tr)
+        {
+          timer->isRunning = FALSE;
+          timer->isPrepared = FALSE;
+          processedAny = TRUE;
+          processedThis = TRUE;
+          if(isServerActive(msn) && hasServerDownloadPeriodically(msn))
+            ScheduleIMAPPoll(msn);
+          break;
+        }
+      }
       ReleaseSemaphore(G->configSemaphore);
     }
 
@@ -1004,6 +1132,38 @@ void RestartPOP3Timers(void)
   ReleaseSemaphore(G->configSemaphore);
 
   LEAVE();
+}
+
+///
+void StopIMAPTimers(void)
+{
+  struct MailServerNode *msn;
+
+  ObtainSemaphoreShared(G->configSemaphore);
+  IterateList(&C->imapServerList, struct MailServerNode *, msn)
+  {
+    msn->imapPollToken = 0;
+    StopTRequest(&msn->downloadTimer);
+  }
+  ReleaseSemaphore(G->configSemaphore);
+}
+
+void RestartIMAPTimers(void)
+{
+  struct MailServerNode *msn;
+
+  ObtainSemaphoreShared(G->configSemaphore);
+  IterateList(&C->imapServerList, struct MailServerNode *, msn)
+  {
+    msn->imapPollToken = 0;
+    StopTRequest(&msn->downloadTimer);
+    if(isServerActive(msn) && hasServerDownloadPeriodically(msn))
+    {
+      PrepareTRequest(&msn->downloadTimer, msn->downloadInterval * 60, 0, FALSE);
+      StartTRequest(&msn->downloadTimer);
+    }
+  }
+  ReleaseSemaphore(G->configSemaphore);
 }
 
 ///

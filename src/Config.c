@@ -138,7 +138,7 @@ struct Config *CE = NULL;
 // everything > CONFIG_VERSION will cause YAM to raise
 // a warning because things may have changed in the
 // future which we do not support/understand.
-#define LATEST_CFG_VERSION 7
+#define LATEST_CFG_VERSION 8
 
 /// InitConfig
 // initialize a config structure
@@ -1352,6 +1352,20 @@ int LoadConfig(struct Config *co, const char *fname)
                 else if(stricmp(q, "Password") == 0)      strlcpy(msn->password, Decrypt(value), sizeof(msn->password));
                 else if(stricmp(q, "User") == 0)          strlcpy(msn->username, value, sizeof(msn->username));
                 else if(stricmp(q, "Enabled") == 0)       Txt2Bool(value) == TRUE ? setFlag(msn->flags, MSF_ACTIVE) : clearFlag(msn->flags, MSF_ACTIVE);
+                else if(stricmp(q, "DownloadPeriodically") == 0) Txt2Bool(value) == TRUE ? setFlag(msn->flags, MSF_DOWNLOAD_PERIODICALLY) : clearFlag(msn->flags, MSF_DOWNLOAD_PERIODICALLY);
+                else if(stricmp(q, "DownloadInterval") == 0)
+                {
+                  char *end;
+                  long interval = strtol(value, &end, 10);
+                  BOOL parsed = end != value;
+
+                  while(isspace((unsigned char)*end))
+                    end++;
+
+                  msn->downloadInterval = parsed && *end == '\0' &&
+                    interval >= DOWNLOAD_INTERVAL_MIN && interval <= DOWNLOAD_INTERVAL_MAX ?
+                    (int)interval : DOWNLOAD_INTERVAL_DEFAULT;
+                }
                 else if(stricmp(q, "SSLMode") == 0)       setFlag(msn->flags, IMAPSecMethod2MSF(atoi(value)));
                 else if(stricmp(q, "SSLCert") == 0)       strlcpy(msn->certFingerprint, value, sizeof(msn->certFingerprint));
                 else if(stricmp(q, "SSLCertFailures") == 0) msn->certFailures = atoi(value);
@@ -2477,6 +2491,8 @@ BOOL SaveConfig(struct Config *co, const char *fname, BOOL savePrivateData)
     {
       fprintf(fh, "IMAP%02d.ID              = %08x\n", i, msn->id);
       fprintf(fh, "IMAP%02d.Enabled         = %s\n", i, Bool2Txt(isServerActive(msn)));
+      fprintf(fh, "IMAP%02d.DownloadPeriodically = %s\n", i, Bool2Txt(hasServerDownloadPeriodically(msn)));
+      fprintf(fh, "IMAP%02d.DownloadInterval = %d\n", i, msn->downloadInterval);
       fprintf(fh, "IMAP%02d.Description     = %s\n", i, msn->description);
       fprintf(fh, "IMAP%02d.Server          = %s\n", i, msn->hostname);
       fprintf(fh, "IMAP%02d.Port            = %d\n", i, msn->port);
@@ -3089,6 +3105,12 @@ void ValidateConfig(struct Config *co, BOOL update, BOOL saveChanges)
   // IMAP server IDs are unique within their own list.
   IterateList(&co->imapServerList, struct MailServerNode *, msn)
   {
+    if(msn->downloadInterval < DOWNLOAD_INTERVAL_MIN || msn->downloadInterval > DOWNLOAD_INTERVAL_MAX)
+    {
+      msn->downloadInterval = DOWNLOAD_INTERVAL_DEFAULT;
+      saveAtEnd = TRUE;
+    }
+
     if(msn->id == 0)
     {
       int id;
@@ -3529,6 +3551,7 @@ void ValidateConfig(struct Config *co, BOOL update, BOOL saveChanges)
 
       // requeue the timerequest for the POP3 servers
       RestartPOP3Timers();
+      RestartIMAPTimers();
     }
 
     if(visited[cp_Spam] == TRUE || updateAll == TRUE)

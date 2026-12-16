@@ -55,7 +55,7 @@
 ***************************************************************************/
 
 /// CreateNewMailServer
-//  Initializes a new POP3/SMTP account
+//  Initializes a new POP3/IMAP/SMTP account
 struct MailServerNode *CreateNewMailServer(const enum MailServerType type, const struct Config *co, const BOOL first)
 {
   struct MailServerNode *msn;
@@ -108,7 +108,7 @@ struct MailServerNode *CreateNewMailServer(const enum MailServerType type, const
             setFlag(msn->flags, MSF_DOWNLOAD_LARGE_MAILS);
 
             // set a download interval of 10 minutes, but don't enable it
-            msn->downloadInterval = 10;
+            msn->downloadInterval = DOWNLOAD_INTERVAL_DEFAULT;
             msn->largeMailSizeLimit = 1024;
             #if defined(__amigaos4__)
             if(G->applicationID != 0 && LIB_VERSION_IS_AT_LEAST(ApplicationBase, 53, 2) == TRUE)
@@ -169,7 +169,16 @@ struct MailServerNode *CreateNewMailServer(const enum MailServerType type, const
       break;
 
       case MST_IMAP:
-        msn->port = 143;
+        if(CreateTRequest(&msn->downloadTimer, -1, msn) == TRUE)
+        {
+          msn->port = 143;
+          msn->downloadInterval = DOWNLOAD_INTERVAL_DEFAULT;
+        }
+        else
+        {
+          FreeSysObject(ASOT_NODE, msn);
+          msn = NULL;
+        }
       break;
 
       default:
@@ -197,6 +206,8 @@ struct MailServerNode *CloneMailServer(const struct MailServerNode *msn)
 
     // the clone is not in use yet
     clone->useCount = 0;
+    clone->imapPollToken = 0;
+    memset(&clone->downloadTimer, 0, sizeof(clone->downloadTimer));
 
     // prepare some stuff for POP3 servers
     if(msn->type == MST_POP3)
@@ -217,6 +228,11 @@ struct MailServerNode *CloneMailServer(const struct MailServerNode *msn)
         clone = NULL;
       }
     }
+    else if(msn->type == MST_IMAP && CreateTRequest(&clone->downloadTimer, -1, clone) == FALSE)
+    {
+      FreeSysObject(ASOT_NODE, clone);
+      clone = NULL;
+    }
   }
 
   RETURN(clone);
@@ -229,12 +245,12 @@ void DeleteMailServer(struct MailServerNode *msn)
 {
   ENTER();
 
-  // free some additional stuff of POP3 servers first
+  // free server-specific resources first
   if(msn->type == MST_POP3)
-  {
     DeleteMailList(msn->downloadedMails);
+
+  if(msn->type == MST_POP3 || msn->type == MST_IMAP)
     DeleteTRequest(&msn->downloadTimer);
-  }
 
   FreeSysObject(ASOT_NODE, msn);
 
@@ -314,6 +330,8 @@ static BOOL CompareMailServerNodes(const struct Node *n1, const struct Node *n2)
       // the smtpFlags field will be modified during a connection but it is never
       // saved to a configuration file
     }
+    else if(msn1->type == MST_IMAP && msn1->downloadInterval != msn2->downloadInterval)
+      equal = FALSE;
   }
 
   RETURN(equal);
