@@ -64,6 +64,14 @@ struct IMAPUploadQueue
   struct IMAPUploadRecord *records;
 };
 
+enum IMAPUploadExecutionStatus
+{
+  IMAP_UPLOAD_EXECUTION_ERROR,
+  IMAP_UPLOAD_ALREADY_RECORDED,
+  IMAP_UPLOAD_EXECUTION_FINISHED,
+  IMAP_UPLOAD_FINAL_STATE_ERROR
+};
+
 struct IMAPDeleteItem
 {
   unsigned long uid;
@@ -125,6 +133,10 @@ void FreeIMAPUploadQueue(struct IMAPUploadQueue *queue);
 BOOL SetIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey,
                          enum IMAPUploadPhase phase, unsigned long uidValidity, unsigned long uid);
 void RemoveIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey);
+enum IMAPUploadExecutionStatus ExecuteIMAPSentUpload(
+    struct Connection *conn, int *commandNumber, const struct Folder *folder,
+    const struct MailServerNode *server, const char *mailbox, const char *filenameKey,
+    FILE *message, struct IMAPAppendResult *result);
 BOOL DiscoverIMAPMailboxes(struct MailServerNode *msn);
 BOOL SyncIMAPMailboxes(struct MailServerNode *msn);
 int SyncIMAPFolder(struct MailServerNode *msn, const char *mailbox, char delimiter, int folderID);

@@ -893,6 +893,68 @@ struct IMAPAppendResult AppendIMAPMessageLiteral(struct Connection *conn, int *c
   return result;
 }
 
+// The caller must hold the destination folder's IMAP lock for this entire operation.
+enum IMAPUploadExecutionStatus ExecuteIMAPSentUpload(
+    struct Connection *conn, int *commandNumber, const struct Folder *folder,
+    const struct MailServerNode *server, const char *mailbox, const char *filenameKey,
+    FILE *message, struct IMAPAppendResult *result)
+{
+  struct IMAPUploadQueue queue;
+  struct IMAPUploadRecord *record;
+  enum IMAPUploadExecutionStatus execution = IMAP_UPLOAD_EXECUTION_ERROR;
+
+  if(result == NULL)
+    return execution;
+  result->status = IMAP_APPEND_NOT_ATTEMPTED;
+  result->uidValidity = 0;
+  result->uid = 0;
+  if(conn == NULL || commandNumber == NULL || message == NULL ||
+     ValidIMAPUploadRecord(filenameKey, IMAP_UPLOAD_PENDING, 0, 0) == FALSE ||
+     LoadIMAPUploadQueue(folder, server, mailbox, &queue) == FALSE)
+    return execution;
+
+  for(record = queue.records; record != NULL; record = record->next)
+  {
+    if(strcmp(record->filenameKey, filenameKey) == 0)
+    {
+      execution = IMAP_UPLOAD_ALREADY_RECORDED;
+      goto out;
+    }
+  }
+
+  if(SetIMAPUploadRecord(&queue, filenameKey, IMAP_UPLOAD_PENDING, 0, 0) == FALSE ||
+     SaveIMAPUploadQueue(folder, server, &queue) == FALSE ||
+     SetIMAPUploadRecord(&queue, filenameKey, IMAP_UPLOAD_UNCERTAIN, 0, 0) == FALSE ||
+     SaveIMAPUploadQueue(folder, server, &queue) == FALSE)
+    goto out;
+
+  *result = AppendIMAPMessageLiteral(conn, commandNumber, mailbox, message);
+  if(result->status == IMAP_APPEND_CONFIRMED)
+  {
+    if(SetIMAPUploadRecord(&queue, filenameKey, IMAP_UPLOAD_CONFIRMED,
+                           result->uidValidity, result->uid) == FALSE ||
+       SaveIMAPUploadQueue(folder, server, &queue) == FALSE)
+    {
+      execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
+      goto out;
+    }
+  }
+  else if(result->status == IMAP_APPEND_NOT_ATTEMPTED || result->status == IMAP_APPEND_REJECTED)
+  {
+    if(SetIMAPUploadRecord(&queue, filenameKey, IMAP_UPLOAD_PENDING, 0, 0) == FALSE ||
+       SaveIMAPUploadQueue(folder, server, &queue) == FALSE)
+    {
+      execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
+      goto out;
+    }
+  }
+  execution = IMAP_UPLOAD_EXECUTION_FINISHED;
+
+out:
+  FreeIMAPUploadQueue(&queue);
+  return execution;
+}
+
 ///
 // parse an IMAP quoted string or atom from the cursor
 static char *ParseIMAPString(const char **cursor)

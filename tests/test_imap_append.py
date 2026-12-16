@@ -68,7 +68,7 @@ int main(void) {
         quote = source[source.index("static BOOL AppendQuotedString("):
                        source.index("///\n// read through an IMAP response")]
         code = source[source.index("static BOOL ParseIMAPAppendUID("):
-                      source.index("///\n// parse an IMAP quoted string")]
+                      source.index("// The caller must hold the destination folder's IMAP lock")]
         harness = r'''
 #include <assert.h>
 #include <ctype.h>
