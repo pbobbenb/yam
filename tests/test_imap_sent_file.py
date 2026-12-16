@@ -12,7 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class IMAPSentFileTest(unittest.TestCase):
     def test_temporary_file_preparation_and_cleanup(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
-        code = source[source.index("struct TempFile *PrepareIMAPSentMailFile("):
+        code = source[source.index("static BOOL IMAPSentMailIsPresent("):
                       source.index("static BOOL ParseIMAPAppendUID(")]
         harness = r'''
 #include <assert.h>
@@ -23,16 +23,31 @@ typedef int BOOL;
 #define TRUE 1
 #define FALSE 0
 #define SIZE_PATHFILE 256
-struct Folder { int unused; };
-struct Mail { struct Folder *Folder; };
+#define SIZE_MFILE 64
+struct Folder { void *messages; };
+struct Mail { struct Folder *Folder; char MailFile[SIZE_MFILE]; };
+struct MailNode { int unused; };
 struct TempFile { FILE *FP; };
-static int compressed, fail_unpack, fail_temp, fail_prepare, finished, closed;
+static int compressed, fail_unpack, fail_temp, fail_prepare, fail_index, missing_mail, moved_during_unpack, finished, closed;
+static struct MailNode node;
+static struct Mail *active_mail;
+static size_t strlcpy(char *out, const char *in, size_t size) {
+  size_t len = strlen(in), n = len < size - 1 ? len : size - 1;
+  memcpy(out, in, n); out[n] = 0; return len;
+}
+static BOOL MA_GetIndex(struct Folder *folder) { (void)folder; return !fail_index; }
+static void LockMailListShared(void *messages) { (void)messages; }
+static void UnlockMailList(void *messages) { (void)messages; }
+static struct MailNode *FindMailByAddress(void *messages, const struct Mail *mail) {
+  (void)messages; (void)mail; return missing_mail ? NULL : &node;
+}
 static void GetMailFile(char *out, size_t size, const struct Folder *folder, const struct Mail *mail) {
   (void)folder; (void)mail; snprintf(out, size, "message");
 }
 static char *StartUnpack(const char *file, char *out, const struct Folder *folder) {
   (void)folder;
   if (fail_unpack) return NULL;
+  if (moved_during_unpack) active_mail->Folder = NULL;
   strcpy(out, compressed ? "unpacked" : file); return out;
 }
 static void FinishUnpack(const char *file) { assert(!strcmp(file, "unpacked")); finished++; }
@@ -56,11 +71,12 @@ static BOOL PrepareIMAPSentMessage(FILE *source, FILE *destination) {
         main = r'''
 int main(void) {
   struct Folder folder = {0};
-  struct Mail mail = {&folder};
+  struct Mail mail = { .Folder = &folder, .MailFile = "message" };
   struct TempFile *temp;
   FILE *fh = fopen("message", "wb");
   assert(fh); fputs("regular", fh); fclose(fh);
   fh = fopen("unpacked", "wb"); assert(fh); fputs("expanded", fh); fclose(fh);
+  active_mail = &mail;
   temp = PrepareIMAPSentMailFile(&mail); assert(temp && !finished);
   rewind(temp->FP); assert(fgetc(temp->FP) == 'r'); CloseTempFile(temp);
   compressed = 1;
@@ -72,6 +88,13 @@ int main(void) {
   assert(!PrepareIMAPSentMailFile(&mail) && finished == 3 && closed == 3);
   fail_prepare = 0; fail_unpack = 1;
   assert(!PrepareIMAPSentMailFile(&mail) && finished == 3);
+  fail_unpack = 0; fail_index = 1;
+  assert(!PrepareIMAPSentMailFile(&mail) && finished == 3);
+  fail_index = 0; missing_mail = 1;
+  assert(!PrepareIMAPSentMailFile(&mail) && finished == 3);
+  missing_mail = 0; moved_during_unpack = 1;
+  assert(!PrepareIMAPSentMailFile(&mail) && finished == 4 && closed == 3);
+  mail.Folder = &folder; moved_during_unpack = 0;
   assert(!PrepareIMAPSentMailFile(NULL));
   mail.Folder = NULL; assert(!PrepareIMAPSentMailFile(&mail));
   return 0;

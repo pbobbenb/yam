@@ -256,6 +256,8 @@ struct IMAPUIDMapping { struct IMAPUIDMapping *next; unsigned long uid; unsigned
 struct IMAPUploadRecord { struct IMAPUploadRecord *next; char filenameKey[18]; int phase; };
 struct IMAPUploadQueue { struct IMAPUploadRecord *records; };
 struct Mail { unsigned int sflags; int transDate; struct Folder *Folder; char MailFile[64]; };
+struct TempFile { int unused; };
+enum IMAPUploadPhase { IMAP_UPLOAD_PENDING };
 struct MailNode { struct Mail *mail; };
 struct IMAPDeleteItem { unsigned long uid; char mailFile[30]; };
 struct IMAPDeleteBatch {
@@ -291,7 +293,9 @@ static struct Mail cloned;
 static struct Mail *currentMail;
 static struct Mail *messageIDMatch;
 static struct IMAPUploadRecord uploadRecord;
-static int has_upload_record, fail_upload_load;
+static struct TempFile sentFile;
+static struct Mail *renamed_sent;
+static int has_upload_record, fail_upload_load, fail_prepare_sent, closed_sent;
 static struct MailNode currentMailNode;
 static void MA_MoveCopy(struct Mail *mail, struct Folder *folder, const char *originator, unsigned long flags) {
   (void)mail; (void)folder; (void)originator; (void)flags;
@@ -328,6 +332,19 @@ static BOOL LoadIMAPUploadQueue(const struct Folder *f, const struct MailServerN
   return TRUE;
 }
 static void FreeIMAPUploadQueue(struct IMAPUploadQueue *queue) { (void)queue; }
+static BOOL ValidIMAPUploadRecord(const char *key, enum IMAPUploadPhase phase,
+                                  unsigned long validity, unsigned long uid) {
+  (void)phase; (void)validity; (void)uid;
+  return strlen(key) == 17 && key[12] == '.' && key[16] == ',';
+}
+static struct TempFile *PrepareIMAPSentMailFile(const struct Mail *mail) {
+  assert(mail && mail->Folder == &folder);
+  if (renamed_sent) strcpy(renamed_sent->MailFile, "mnopqrstuvwx.002,SU");
+  return fail_prepare_sent ? NULL : &sentFile;
+}
+static void CloseTempFile(struct TempFile *file) {
+  if (file) { assert(file == &sentFile); closed_sent++; }
+}
 static BOOL SaveIMAPSyncState(const struct IMAPSyncState *s, const struct Folder *f) {
   (void)s; (void)f; saves++; return TRUE;
 }
@@ -454,6 +471,24 @@ int main(void) {
   assert(IsIMAPFolderSyncing(&folder));
   concurrent.operation = IMAP_SYNC_BEGIN;
   assert(ProcessIMAPSyncRequest(&concurrent) == IMAP_SYNC_BUSY);
+  {
+    struct Mail sent = { .Folder = &folder };
+    req.operation = IMAP_SYNC_PREPARE_SENT; req.sentMail = &sent;
+    strcpy(sent.MailFile, "bad");
+    assert(!ProcessIMAPSyncRequest(&req) && !req.sentFile);
+    strcpy(sent.MailFile, "abcdefghijkl.001,SU");
+    sent.Folder = &destination;
+    assert(!ProcessIMAPSyncRequest(&req) && !req.sentFile);
+    sent.Folder = &folder; fail_prepare_sent = 1;
+    assert(!ProcessIMAPSyncRequest(&req) && !req.sentFile);
+    fail_prepare_sent = 0; renamed_sent = &sent;
+    assert(!ProcessIMAPSyncRequest(&req) && !req.sentFile && closed_sent == 1);
+    renamed_sent = NULL; strcpy(sent.MailFile, "abcdefghijkl.001,SU");
+    assert(ProcessIMAPSyncRequest(&req) && req.sentFile == &sentFile);
+    assert(!strcmp(req.filenameKey, "abcdefghijkl.001,"));
+    assert(!ProcessIMAPSyncRequest(&req));
+    req.sentMail = NULL;
+  }
   req.operation = IMAP_SYNC_DELIVER; req.tempPath = "temp";
   req.statusFlags = SFLAG_READ; assert(ProcessIMAPSyncRequest(&req));
   assert(folder.Total == 1 && folder.Unread == 0 && folder.New == 0);
@@ -570,6 +605,7 @@ int main(void) {
   current = &folder; folder.imapSyncGeneration++;
   assert(!ProcessIMAPSyncRequest(&req));
   req.operation = IMAP_SYNC_END; assert(ProcessIMAPSyncRequest(&req));
+  assert(closed_sent == 2 && !req.sentFile);
   current = &folder; concurrent.operation = IMAP_SYNC_BEGIN; folder.imapEditing = TRUE;
   assert(ProcessIMAPSyncRequest(&concurrent) == IMAP_SYNC_BUSY);
   folder.imapEditing = FALSE; assert(ProcessIMAPSyncRequest(&concurrent));

@@ -13,7 +13,7 @@ class IMAPAppendTest(unittest.TestCase):
     def test_sent_copy_keeps_bcc_and_body_but_removes_local_headers(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         code = source[source.index("BOOL PrepareIMAPSentMessage("):
-                      source.index("// Call on the main thread")]
+                      source.index("static BOOL IMAPSentMailIsPresent(")]
         harness = r'''
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>

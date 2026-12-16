@@ -123,6 +123,7 @@ enum IMAPSyncOperation
   IMAP_SYNC_RECONCILE,
   IMAP_SYNC_REMOVE_LOCAL,
   IMAP_SYNC_SAVE_UID_MAP,
+  IMAP_SYNC_PREPARE_SENT,
   IMAP_SYNC_DELETE_COMPLETE,
   IMAP_SYNC_MOVE_END,
   IMAP_SYNC_END
@@ -158,6 +159,8 @@ struct IMAPSyncRequest
   BOOL foundMail;
   char filenameKey[18];
   const char *tempPath;
+  const struct Mail *sentMail;
+  struct TempFile *sentFile;
   unsigned int statusFlags;
   BOOL markAsNew;
   BOOL restoreMissing;
@@ -755,23 +758,40 @@ BOOL PrepareIMAPSentMessage(FILE *source, FILE *destination)
   return success;
 }
 
+static BOOL IMAPSentMailIsPresent(const struct Mail *mail, struct Folder *folder)
+{
+  struct MailNode *node;
+
+  if(mail->Folder != folder || MA_GetIndex(folder) == FALSE || mail->Folder != folder)
+    return FALSE;
+  LockMailListShared(folder->messages);
+  node = FindMailByAddress(folder->messages, mail);
+  UnlockMailList(folder->messages);
+  return node != NULL;
+}
+
 // Call on the main thread while the mail and its folder are still valid.
-struct TempFile *PrepareIMAPSentMailFile(const struct Mail *mail)
+static struct TempFile *PrepareIMAPSentMailFile(const struct Mail *mail)
 {
   struct TempFile *temp = NULL;
+  struct Folder *folder;
   FILE *source = NULL;
   char path[SIZE_PATHFILE];
   char unpacked[SIZE_PATHFILE];
+  char mailFile[SIZE_MFILE];
   BOOL unpackedFile = FALSE;
   BOOL success = FALSE;
 
-  if(mail == NULL || mail->Folder == NULL)
+  if(mail == NULL || (folder = mail->Folder) == NULL ||
+     IMAPSentMailIsPresent(mail, folder) == FALSE)
     return NULL;
+  strlcpy(mailFile, mail->MailFile, sizeof(mailFile));
   GetMailFile(path, sizeof(path), NULL, mail);
-  if(StartUnpack(path, unpacked, mail->Folder) == NULL)
+  if(StartUnpack(path, unpacked, folder) == NULL)
     return NULL;
   unpackedFile = strcmp(path, unpacked) != 0;
-  if((source = fopen(unpacked, "rb")) != NULL &&
+  if(IMAPSentMailIsPresent(mail, folder) == TRUE && strcmp(mailFile, mail->MailFile) == 0 &&
+     (source = fopen(unpacked, "rb")) != NULL &&
      (temp = OpenTempFile("w+b")) != NULL)
     success = PrepareIMAPSentMessage(source, temp->FP);
   if(source != NULL && fclose(source) != 0)
@@ -1836,6 +1856,8 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
         link = &(*link)->next;
     }
     FreeIMAPUIDMappings(&request->state);
+    CloseTempFile(request->sentFile);
+    request->sentFile = NULL;
     return released && request->lock == NULL && request->trashLock == NULL;
   }
 
@@ -2029,6 +2051,24 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
 
   if(request->lock == NULL || folder->imapSyncGeneration != request->folderGeneration)
     return FALSE;
+
+  if(request->operation == IMAP_SYNC_PREPARE_SENT)
+  {
+    if(request->sentMail == NULL || request->sentMail->Folder != folder || request->sentFile != NULL)
+      return FALSE;
+    strlcpy(request->filenameKey, request->sentMail->MailFile, sizeof(request->filenameKey));
+    if(ValidIMAPUploadRecord(request->filenameKey, IMAP_UPLOAD_PENDING, 0, 0) == FALSE)
+      return FALSE;
+    request->sentFile = PrepareIMAPSentMailFile(request->sentMail);
+    if(request->sentFile != NULL &&
+       (request->sentMail->Folder != folder ||
+        strncmp(request->filenameKey, request->sentMail->MailFile, 17) != 0))
+    {
+      CloseTempFile(request->sentFile);
+      request->sentFile = NULL;
+    }
+    return request->sentFile != NULL;
+  }
 
   if(request->operation == IMAP_SYNC_DELETE_COMPLETE)
   {
