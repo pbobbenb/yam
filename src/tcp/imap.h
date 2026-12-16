@@ -39,6 +39,31 @@ struct IMAPAppendResult
   unsigned long uid;
 };
 
+enum IMAPUploadPhase
+{
+  IMAP_UPLOAD_PENDING,
+  IMAP_UPLOAD_UNCERTAIN,
+  IMAP_UPLOAD_CONFIRMED
+};
+
+struct IMAPUploadRecord
+{
+  struct IMAPUploadRecord *next;
+  char filenameKey[18];
+  enum IMAPUploadPhase phase;
+  unsigned long uidValidity;
+  unsigned long uid;
+};
+
+struct IMAPUploadQueue
+{
+  unsigned int serverID;
+  char hostname[SIZE_HOST];
+  char username[SIZE_USERID];
+  char mailbox[SIZE_PATHFILE];
+  struct IMAPUploadRecord *records;
+};
+
 struct IMAPDeleteItem
 {
   unsigned long uid;
@@ -78,6 +103,9 @@ enum IMAPMailboxKind
 #define IMAP_UID_MAP_FILE ".imap-uid-map"
 #define IMAP_UID_MAP_BACKUP ".imap-uid-map.bak"
 #define IMAP_UID_MAP_TEMP ".imap-uid-map.tmp"
+#define IMAP_UPLOAD_FILE ".imap-upload"
+#define IMAP_UPLOAD_BACKUP ".imap-upload.bak"
+#define IMAP_UPLOAD_TEMP ".imap-upload.tmp"
 #define IMAP_SYNC_BUSY 2
 
 void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
@@ -89,6 +117,14 @@ BOOL TestIMAPConnection(struct MailServerNode *msn);
 BOOL PrepareIMAPSentMessage(FILE *source, FILE *destination);
 struct IMAPAppendResult AppendIMAPMessageLiteral(struct Connection *conn, int *commandNumber,
                                                  const char *mailbox, FILE *message);
+BOOL LoadIMAPUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
+                         const char *mailbox, struct IMAPUploadQueue *queue);
+BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
+                         const struct IMAPUploadQueue *queue);
+void FreeIMAPUploadQueue(struct IMAPUploadQueue *queue);
+BOOL SetIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey,
+                         enum IMAPUploadPhase phase, unsigned long uidValidity, unsigned long uid);
+void RemoveIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey);
 BOOL DiscoverIMAPMailboxes(struct MailServerNode *msn);
 BOOL SyncIMAPMailboxes(struct MailServerNode *msn);
 int SyncIMAPFolder(struct MailServerNode *msn, const char *mailbox, char delimiter, int folderID);

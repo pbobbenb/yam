@@ -1,0 +1,146 @@
+"""Host checks for persistent IMAP sent-upload state."""
+
+import pathlib
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+class IMAPUploadQueueTest(unittest.TestCase):
+    def test_persistence_identity_corruption_and_interrupted_replacement(self):
+        source = (ROOT / "src/tcp/imap.c").read_text()
+        code = source[source.index("static BOOL ValidIMAPUploadRecord("):
+                      source.index("// Copy an unpacked message")]
+        harness = r'''
+#include <assert.h>
+#include <ctype.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+#define DOSFALSE 0
+#define SIZE_HOST 80
+#define SIZE_USERID 60
+#define SIZE_NAME 128
+#define SIZE_PATHFILE 256
+#define IMAP_UPLOAD_FILE ".imap-upload"
+#define IMAP_UPLOAD_BACKUP ".imap-upload.bak"
+#define IMAP_UPLOAD_TEMP ".imap-upload.tmp"
+enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED };
+struct IMAPUploadRecord {
+  struct IMAPUploadRecord *next;
+  char filenameKey[18];
+  enum IMAPUploadPhase phase;
+  unsigned long uidValidity, uid;
+};
+struct IMAPUploadQueue {
+  unsigned int serverID;
+  char hostname[SIZE_HOST], username[SIZE_USERID], mailbox[SIZE_PATHFILE];
+  struct IMAPUploadRecord *records;
+};
+struct Folder { const char *Fullpath; char imapAccountKey[80], imapMailbox[SIZE_PATHFILE]; };
+struct MailServerNode { int id; char hostname[SIZE_HOST], username[SIZE_USERID]; };
+static int fail_install;
+static size_t strlcpy(char *dst, const char *src, size_t size) {
+  size_t len = strlen(src), n = len < size - 1 ? len : size - 1;
+  memcpy(dst, src, n); dst[n] = 0; return len;
+}
+static char *AddPath(char *out, const char *dir, const char *name, size_t size) {
+  int length = snprintf(out, size, "%s/%s", dir, name);
+  return length < 0 || (size_t)length >= size ? NULL : out;
+}
+static BOOL FileExists(const char *path) {
+  FILE *fh = fopen(path, "rb"); if (fh) { fclose(fh); return TRUE; } return FALSE;
+}
+static int Rename(const char *old, const char *new) {
+  if (fail_install && strstr(old, ".imap-upload.tmp")) return FALSE;
+  return rename(old, new) == 0;
+}
+static int DeleteFile(const char *path) { return remove(path) == 0; }
+static void BuildIMAPFolderNames(const struct MailServerNode *server, const char *mailbox,
+                                 char *key, size_t keySize, char *name, size_t nameSize) {
+  (void)mailbox; (void)name; (void)nameSize;
+  snprintf(key, keySize, "%d:%s:%s", server->id, server->hostname, server->username);
+}
+'''
+        main = r'''
+int main(void) {
+  const char *one = "abcdefghijkl.001,", *two = "mnopqrstuvwx.002,";
+  struct Folder folder = {".", "17:imap.example:alice", "Sent/\"Work\""};
+  struct MailServerNode server = {17, "imap.example", "alice"};
+  struct IMAPUploadQueue queue, loaded;
+  struct IMAPUploadRecord *record;
+  FILE *fh;
+
+  assert(LoadIMAPUploadQueue(&folder, &server, "Sent/\"Work\"", &queue));
+  assert(!queue.records);
+  assert(!SetIMAPUploadRecord(&queue, "short", IMAP_UPLOAD_PENDING, 0, 0));
+  assert(!SetIMAPUploadRecord(&queue, one, IMAP_UPLOAD_PENDING, 1, 2));
+  assert(!SetIMAPUploadRecord(&queue, one, IMAP_UPLOAD_CONFIRMED, 1, 0));
+  assert(SetIMAPUploadRecord(&queue, one, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(SetIMAPUploadRecord(&queue, two, IMAP_UPLOAD_CONFIRMED, 7, 42));
+  assert(SaveIMAPUploadQueue(&folder, &server, &queue));
+  assert(LoadIMAPUploadQueue(&folder, &server, "Sent/\"Work\"", &loaded));
+  record = loaded.records;
+  assert(record && record->next && !record->next->next);
+  assert(!strcmp(record->filenameKey, one) && record->phase == IMAP_UPLOAD_PENDING);
+  assert(!strcmp(record->next->filenameKey, two) &&
+         record->next->phase == IMAP_UPLOAD_CONFIRMED &&
+         record->next->uidValidity == 7 && record->next->uid == 42);
+  FreeIMAPUploadQueue(&loaded);
+  assert(!LoadIMAPUploadQueue(&folder, &server, "Other", &loaded));
+  strcpy(server.username, "bob");
+  assert(!LoadIMAPUploadQueue(&folder, &server, "Sent/\"Work\"", &loaded));
+  assert(!SaveIMAPUploadQueue(&folder, &server, &queue));
+  strcpy(server.username, "alice");
+  server.id++;
+  assert(!LoadIMAPUploadQueue(&folder, &server, "Sent/\"Work\"", &loaded));
+  server.id--;
+
+  assert(SetIMAPUploadRecord(&queue, one, IMAP_UPLOAD_UNCERTAIN, 0, 0));
+  fail_install = 1;
+  assert(!SaveIMAPUploadQueue(&folder, &server, &queue));
+  fail_install = 0;
+  assert(!FileExists("./.imap-upload.tmp"));
+  assert(LoadIMAPUploadQueue(&folder, &server, "Sent/\"Work\"", &loaded));
+  assert(loaded.records && loaded.records->phase == IMAP_UPLOAD_PENDING);
+  FreeIMAPUploadQueue(&loaded);
+  assert(SaveIMAPUploadQueue(&folder, &server, &queue));
+
+  assert(DeleteFile("./.imap-upload.bak"));
+  assert(Rename("./.imap-upload", "./.imap-upload.bak"));
+  fh = fopen("./.imap-upload.tmp", "w"); assert(fh); fputs("partial", fh); fclose(fh);
+  assert(LoadIMAPUploadQueue(&folder, &server, "Sent/\"Work\"", &loaded));
+  assert(loaded.records && loaded.records->phase == IMAP_UPLOAD_UNCERTAIN);
+  RemoveIMAPUploadRecord(&loaded, one);
+  assert(loaded.records && !loaded.records->next);
+  assert(SaveIMAPUploadQueue(&folder, &server, &loaded));
+  FreeIMAPUploadQueue(&loaded);
+
+  fh = fopen("./.imap-upload", "a"); assert(fh);
+  fputs("File=6162636465666768696A6B6C2E3030312C,State=U,UIDValidity=0,UID=0", fh);
+  fclose(fh);
+  assert(!LoadIMAPUploadQueue(&folder, &server, "Sent/\"Work\"", &loaded));
+  assert(!loaded.records);
+  FreeIMAPUploadQueue(&queue);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.c"
+            executable = pathlib.Path(tmp) / "test"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra",
+                            "-Wdeclaration-after-statement", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], cwd=tmp, check=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

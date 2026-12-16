@@ -375,6 +375,335 @@ failure:
   return NULL;
 }
 
+static BOOL ValidIMAPUploadRecord(const char *key, enum IMAPUploadPhase phase,
+                                  unsigned long validity, unsigned long uid)
+{
+  const unsigned char *p;
+
+  if(key == NULL || strlen(key) != 17 || key[12] != '.' || key[16] != ',' ||
+     !isdigit((unsigned char)key[13]) ||
+     phase < IMAP_UPLOAD_PENDING || phase > IMAP_UPLOAD_CONFIRMED ||
+     validity > 0xffffffffUL || uid > 0xffffffffUL ||
+     ((validity == 0) != (uid == 0)) ||
+     (phase != IMAP_UPLOAD_CONFIRMED && (validity != 0 || uid != 0)))
+    return FALSE;
+  for(p = (const unsigned char *)key; *p != '\0'; p++)
+    if(*p < 0x20 || *p == 0x7f || *p == '/' || *p == ':' || *p == '\\')
+      return FALSE;
+  return TRUE;
+}
+
+void FreeIMAPUploadQueue(struct IMAPUploadQueue *queue)
+{
+  struct IMAPUploadRecord *record;
+  if(queue == NULL)
+    return;
+  record = queue->records;
+  while(record != NULL)
+  {
+    struct IMAPUploadRecord *next = record->next;
+    free(record);
+    record = next;
+  }
+  memset(queue, 0, sizeof(*queue));
+}
+
+BOOL SetIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey,
+                         enum IMAPUploadPhase phase, unsigned long uidValidity, unsigned long uid)
+{
+  struct IMAPUploadRecord *record;
+
+  if(queue == NULL || ValidIMAPUploadRecord(filenameKey, phase, uidValidity, uid) == FALSE)
+    return FALSE;
+  for(record = queue->records; record != NULL; record = record->next)
+    if(strcmp(record->filenameKey, filenameKey) == 0)
+      break;
+  if(record == NULL)
+  {
+    if((record = calloc(1, sizeof(*record))) == NULL)
+      return FALSE;
+    strlcpy(record->filenameKey, filenameKey, sizeof(record->filenameKey));
+    record->next = queue->records;
+    queue->records = record;
+  }
+  record->phase = phase;
+  record->uidValidity = uidValidity;
+  record->uid = uid;
+  return TRUE;
+}
+
+void RemoveIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey)
+{
+  struct IMAPUploadRecord **link;
+  if(queue == NULL || filenameKey == NULL)
+    return;
+  for(link = &queue->records; *link != NULL; link = &(*link)->next)
+  {
+    if(strcmp((*link)->filenameKey, filenameKey) == 0)
+    {
+      struct IMAPUploadRecord *record = *link;
+      *link = record->next;
+      free(record);
+      return;
+    }
+  }
+}
+
+static void WriteIMAPUploadHex(FILE *fh, const char *value)
+{
+  const unsigned char *p;
+  for(p = (const unsigned char *)value; *p != '\0'; p++)
+    fprintf(fh, "%02X", (unsigned int)*p);
+}
+
+static BOOL ReadIMAPUploadHex(const char *encoded, char *value, size_t size)
+{
+  size_t length = strlen(encoded);
+  size_t i;
+  if((length & 1) != 0 || length / 2 >= size)
+    return FALSE;
+  for(i = 0; i < length; i += 2)
+  {
+    unsigned int high, low;
+    unsigned char a = (unsigned char)encoded[i], b = (unsigned char)encoded[i + 1];
+    if(!isxdigit(a) || !isxdigit(b))
+      return FALSE;
+    high = isdigit(a) ? a - '0' : toupper(a) - 'A' + 10;
+    low = isdigit(b) ? b - '0' : toupper(b) - 'A' + 10;
+    if((high | low) == 0)
+      return FALSE;
+    value[i / 2] = (char)((high << 4) | low);
+  }
+  value[length / 2] = '\0';
+  return TRUE;
+}
+
+static BOOL ReadIMAPUploadLine(FILE *fh, char *line, size_t size)
+{
+  size_t length;
+  if(fgets(line, size, fh) == NULL)
+    return FALSE;
+  length = strlen(line);
+  if(length == 0 || line[length - 1] != '\n')
+    return FALSE;
+  line[--length] = '\0';
+  if(length > 0 && line[length - 1] == '\r')
+    line[length - 1] = '\0';
+  return TRUE;
+}
+
+static BOOL ParseIMAPUploadNumber(const char **cursor, unsigned long *value)
+{
+  char *end;
+  if(!isdigit((unsigned char)**cursor))
+    return FALSE;
+  errno = 0;
+  *value = strtoul(*cursor, &end, 10);
+  if(errno == ERANGE || *value > 0xffffffffUL)
+    return FALSE;
+  *cursor = end;
+  return TRUE;
+}
+
+static BOOL RestoreIMAPUploadQueue(const struct Folder *folder)
+{
+  char filename[SIZE_PATHFILE], backup[SIZE_PATHFILE];
+  if(AddPath(filename, folder->Fullpath, IMAP_UPLOAD_FILE, sizeof(filename)) == NULL ||
+     AddPath(backup, folder->Fullpath, IMAP_UPLOAD_BACKUP, sizeof(backup)) == NULL)
+    return FALSE;
+  if(FileExists(filename) == FALSE && FileExists(backup) == TRUE)
+    return Rename(backup, filename) != DOSFALSE;
+  return TRUE;
+}
+
+static BOOL IMAPUploadDestinationMatches(const struct Folder *folder,
+                                         const struct MailServerNode *server, const char *mailbox)
+{
+  char key[SIZE_PATHFILE], name[SIZE_NAME];
+
+  if(folder == NULL || server == NULL || mailbox == NULL || mailbox[0] == '\0')
+    return FALSE;
+  BuildIMAPFolderNames(server, "", key, sizeof(key), name, sizeof(name));
+  return strcmp(folder->imapAccountKey, key) == 0 &&
+         strcmp(folder->imapMailbox, mailbox) == 0;
+}
+
+// The caller must pass an empty queue and serialize access to the folder.
+BOOL LoadIMAPUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
+                         const char *mailbox, struct IMAPUploadQueue *queue)
+{
+  char filename[SIZE_PATHFILE];
+  char line[2 * SIZE_PATHFILE + 128];
+  char decoded[SIZE_PATHFILE];
+  const char *cursor;
+  unsigned long serverID;
+  FILE *fh;
+  BOOL valid = TRUE;
+
+  if(queue == NULL)
+    return FALSE;
+  memset(queue, 0, sizeof(*queue));
+  if(IMAPUploadDestinationMatches(folder, server, mailbox) == FALSE ||
+     server->hostname[0] == '\0' || server->username[0] == '\0')
+    return FALSE;
+  queue->serverID = (unsigned int)server->id;
+  if(strlcpy(queue->hostname, server->hostname, sizeof(queue->hostname)) >= sizeof(queue->hostname) ||
+     strlcpy(queue->username, server->username, sizeof(queue->username)) >= sizeof(queue->username) ||
+     strlcpy(queue->mailbox, mailbox, sizeof(queue->mailbox)) >= sizeof(queue->mailbox) ||
+     RestoreIMAPUploadQueue(folder) == FALSE)
+    return FALSE;
+  if(AddPath(filename, folder->Fullpath, IMAP_UPLOAD_FILE, sizeof(filename)) == NULL)
+    return FALSE;
+  if((fh = fopen(filename, "r")) == NULL)
+    return errno == ENOENT;
+
+  if(ReadIMAPUploadLine(fh, line, sizeof(line)) == FALSE || strcmp(line, "YAM-IMAP-UPLOAD 1") != 0 ||
+     ReadIMAPUploadLine(fh, line, sizeof(line)) == FALSE || strncmp(line, "ServerID=", 9) != 0)
+    valid = FALSE;
+  else
+  {
+    cursor = line + 9;
+    if(ParseIMAPUploadNumber(&cursor, &serverID) == FALSE || *cursor != '\0' ||
+       serverID != queue->serverID)
+      valid = FALSE;
+  }
+  if(valid && (ReadIMAPUploadLine(fh, line, sizeof(line)) == FALSE ||
+               strncmp(line, "Hostname=", 9) != 0 ||
+               ReadIMAPUploadHex(line + 9, decoded, sizeof(decoded)) == FALSE ||
+               strcmp(decoded, queue->hostname) != 0))
+    valid = FALSE;
+  if(valid && (ReadIMAPUploadLine(fh, line, sizeof(line)) == FALSE ||
+               strncmp(line, "Username=", 9) != 0 ||
+               ReadIMAPUploadHex(line + 9, decoded, sizeof(decoded)) == FALSE ||
+               strcmp(decoded, queue->username) != 0))
+    valid = FALSE;
+  if(valid && (ReadIMAPUploadLine(fh, line, sizeof(line)) == FALSE ||
+               strncmp(line, "Mailbox=", 8) != 0 ||
+               ReadIMAPUploadHex(line + 8, decoded, sizeof(decoded)) == FALSE ||
+               strcmp(decoded, queue->mailbox) != 0))
+    valid = FALSE;
+
+  while(valid && fgets(line, sizeof(line), fh) != NULL)
+  {
+    struct IMAPUploadRecord *record;
+    char *separator;
+    char key[18];
+    enum IMAPUploadPhase phase;
+    unsigned long validity, uid;
+    size_t length = strlen(line);
+
+    if(length == 0 || line[length - 1] != '\n' || strncmp(line, "File=", 5) != 0 ||
+       (separator = strstr(line + 5, ",State=")) == NULL)
+    {
+      valid = FALSE;
+      break;
+    }
+    line[--length] = '\0';
+    if(length > 0 && line[length - 1] == '\r')
+      line[length - 1] = '\0';
+    *separator = '\0';
+    if(ReadIMAPUploadHex(line + 5, key, sizeof(key)) == FALSE)
+    {
+      valid = FALSE;
+      break;
+    }
+    cursor = separator + 7;
+    if(*cursor == 'P') phase = IMAP_UPLOAD_PENDING;
+    else if(*cursor == 'U') phase = IMAP_UPLOAD_UNCERTAIN;
+    else if(*cursor == 'C') phase = IMAP_UPLOAD_CONFIRMED;
+    else { valid = FALSE; break; }
+    cursor++;
+    if(strncmp(cursor, ",UIDValidity=", 13) != 0)
+    {
+      valid = FALSE;
+      break;
+    }
+    cursor += 13;
+    if(ParseIMAPUploadNumber(&cursor, &validity) == FALSE ||
+       strncmp(cursor, ",UID=", 5) != 0)
+    {
+      valid = FALSE;
+      break;
+    }
+    cursor += 5;
+    if(ParseIMAPUploadNumber(&cursor, &uid) == FALSE || *cursor != '\0')
+    {
+      valid = FALSE;
+      break;
+    }
+    for(record = queue->records; record != NULL; record = record->next)
+      if(strcmp(record->filenameKey, key) == 0)
+        break;
+    if(record != NULL || SetIMAPUploadRecord(queue, key, phase, validity, uid) == FALSE)
+      valid = FALSE;
+  }
+  if(ferror(fh) != 0)
+    valid = FALSE;
+  if(fclose(fh) != 0)
+    valid = FALSE;
+  if(valid == FALSE)
+    FreeIMAPUploadQueue(queue);
+  return valid;
+}
+
+// Save the UNCERTAIN state before starting APPEND; never retry it blindly.
+BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
+                         const struct IMAPUploadQueue *queue)
+{
+  char filename[SIZE_PATHFILE], temporary[SIZE_PATHFILE], backup[SIZE_PATHFILE];
+  const struct IMAPUploadRecord *record;
+  FILE *fh;
+  BOOL success;
+
+  if(queue == NULL || IMAPUploadDestinationMatches(folder, server, queue->mailbox) == FALSE ||
+     queue->serverID != (unsigned int)server->id ||
+     strcmp(queue->hostname, server->hostname) != 0 ||
+     strcmp(queue->username, server->username) != 0 || queue->hostname[0] == '\0' ||
+     queue->username[0] == '\0' || queue->mailbox[0] == '\0' ||
+     RestoreIMAPUploadQueue(folder) == FALSE)
+    return FALSE;
+  for(record = queue->records; record != NULL; record = record->next)
+    if(ValidIMAPUploadRecord(record->filenameKey, record->phase, record->uidValidity, record->uid) == FALSE)
+      return FALSE;
+  if(AddPath(filename, folder->Fullpath, IMAP_UPLOAD_FILE, sizeof(filename)) == NULL ||
+     AddPath(temporary, folder->Fullpath, IMAP_UPLOAD_TEMP, sizeof(temporary)) == NULL ||
+     AddPath(backup, folder->Fullpath, IMAP_UPLOAD_BACKUP, sizeof(backup)) == NULL)
+    return FALSE;
+  if((fh = fopen(temporary, "w")) == NULL)
+    return FALSE;
+  fprintf(fh, "YAM-IMAP-UPLOAD 1\nServerID=%u\nHostname=", queue->serverID);
+  WriteIMAPUploadHex(fh, queue->hostname);
+  fputs("\nUsername=", fh);
+  WriteIMAPUploadHex(fh, queue->username);
+  fputs("\nMailbox=", fh);
+  WriteIMAPUploadHex(fh, queue->mailbox);
+  fputc('\n', fh);
+  for(record = queue->records; record != NULL; record = record->next)
+  {
+    fputs("File=", fh);
+    WriteIMAPUploadHex(fh, record->filenameKey);
+    fprintf(fh, ",State=%c,UIDValidity=%lu,UID=%lu\n",
+            record->phase == IMAP_UPLOAD_PENDING ? 'P' :
+            record->phase == IMAP_UPLOAD_UNCERTAIN ? 'U' : 'C',
+            record->uidValidity, record->uid);
+  }
+  success = ferror(fh) == 0;
+  if(fclose(fh) != 0)
+    success = FALSE;
+  if(success)
+  {
+    if(FileExists(filename) &&
+       ((FileExists(backup) && DeleteFile(backup) == DOSFALSE) ||
+        Rename(filename, backup) == DOSFALSE))
+      success = FALSE;
+    if(success && Rename(temporary, filename) != DOSFALSE)
+      return TRUE;
+    RestoreIMAPUploadQueue(folder);
+  }
+  remove(temporary);
+  return FALSE;
+}
+
 // Copy an unpacked message to an empty binary stream, retaining Bcc but excluding local-only headers.
 BOOL PrepareIMAPSentMessage(FILE *source, FILE *destination)
 {

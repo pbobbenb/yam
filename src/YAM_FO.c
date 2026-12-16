@@ -1519,7 +1519,8 @@ void FO_UpdateTreeStatistics(const struct Folder *folder, const BOOL redraw)
 ///
 static const char *const imapSyncFileNames[] = {
   IMAP_STATE_FILE, IMAP_STATE_BACKUP, IMAP_STATE_TEMP,
-  IMAP_UID_MAP_FILE, IMAP_UID_MAP_BACKUP, IMAP_UID_MAP_TEMP
+  IMAP_UID_MAP_FILE, IMAP_UID_MAP_BACKUP, IMAP_UID_MAP_TEMP,
+  IMAP_UPLOAD_FILE, IMAP_UPLOAD_BACKUP, IMAP_UPLOAD_TEMP
 };
 
 static BOOL CanMoveIMAPSyncFiles(const struct Folder *fo, const struct Folder *oldfo)
