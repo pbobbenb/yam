@@ -186,6 +186,20 @@ static void UploadSentMailToIMAP(struct TransferContext *tc, struct Mail *mail)
   ER_NewError(tr(MSG_CO_IMAP_SENT_UPLOAD_WARNING));
 }
 
+static void UploadQueuedSentMailsToIMAP(struct TransferContext *tc, struct MailTransferList *transferList)
+{
+  struct MailTransferNode *tn;
+
+  if(tc->uin->uploadSentMail == FALSE)
+    return;
+
+  ForEachMailTransferNode(transferList, tn)
+  {
+    if(isFlagSet(tn->tflags, TRF_IMAP_SENT_UPLOAD))
+      UploadSentMailToIMAP(tc, tn->mail);
+  }
+}
+
 /// SendSMTPCommand
 //  Sends a command to the SMTP server and returns the response message
 //  described in (RFC 2821)
@@ -1646,7 +1660,7 @@ BOOL SendMails(struct UserIdentityNode *uin, struct MailList *mailsToSend, enum 
                               PushMethodOnStack(G->App, 3, MUIM_YAMApplication_DisplayStatistics, tc->outFolder, TRUE);
                             }
 
-                            UploadSentMailToIMAP(tc, mail);
+                            setFlag(tn->tflags, TRF_IMAP_SENT_UPLOAD);
                           }
                           break;
 
@@ -1696,6 +1710,9 @@ BOOL SendMails(struct UserIdentityNode *uin, struct MailList *mailsToSend, enum 
 
                 // make sure to shutdown the socket and all possible SSL connection stuff
                 DisconnectFromHost(tc->conn);
+
+                // AmiSSL's socket state is task-local; SMTP must be closed before IMAP opens.
+                UploadQueuedSentMailsToIMAP(tc, transferList);
 
                 // if we got an error here, let's throw it
                 switch(err)
