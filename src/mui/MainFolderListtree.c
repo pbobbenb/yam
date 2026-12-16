@@ -1175,6 +1175,12 @@ DECLARE(DeleteFolder)
     {
       if(MUI_Request(_app(obj), _win(obj), MUIF_NONE, NULL, tr(MSG_YesNoReq2), tr(MSG_CO_ConfirmDelete)) != 0)
       {
+        if(folder->imapEditing || IsIMAPFolderSyncing(folder))
+        {
+          ER_NewError(tr(MSG_CO_IMAP_SETTINGS_IN_USE));
+          return 0;
+        }
+
         // check if the folder that is about to be deleted is part
         // of an active filter and if so remove it from it
         if(FolderIsUsedByFilters(folder) == TRUE)

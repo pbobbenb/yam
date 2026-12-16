@@ -544,7 +544,7 @@ BOOL LoadIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
     return FALSE;
   memset(queue, 0, sizeof(*queue));
   if(IMAPUploadDestinationMatches(folder, server, mailbox) == FALSE ||
-     server->hostname[0] == '\0' || server->username[0] == '\0')
+     server->hostname[0] == '\0')
     return FALSE;
   queue->serverID = (unsigned int)server->id;
   if(strlcpy(queue->hostname, server->hostname, sizeof(queue->hostname)) >= sizeof(queue->hostname) ||
@@ -834,6 +834,12 @@ static BOOL IMAPAppendStatusIs(const char *status, const char *wanted)
           status[length] == '\n' || status[length] == '\0');
 }
 
+static BOOL IMAPAppendCompleteLine(const char *line)
+{
+  size_t length = strlen(line);
+  return length >= 2 && line[length - 2] == '\r' && line[length - 1] == '\n';
+}
+
 // The message stream must already contain the exact CRLF-normalized IMAP literal.
 struct IMAPAppendResult AppendIMAPMessageLiteral(struct Connection *conn, int *commandNumber,
                                                  const char *mailbox, FILE *message)
@@ -878,6 +884,8 @@ struct IMAPAppendResult AppendIMAPMessageLiteral(struct Connection *conn, int *c
 
   while(ReceiveLineFromHost(conn, line, sizeof(line)) > 0)
   {
+    if(IMAPAppendCompleteLine(line) == FALSE)
+      return result;
     if(line[0] == '+' && (line[1] == ' ' || line[1] == '\r' ||
                           line[1] == '\n' || line[1] == '\0'))
     {
@@ -909,6 +917,8 @@ struct IMAPAppendResult AppendIMAPMessageLiteral(struct Connection *conn, int *c
 
   while(ReceiveLineFromHost(conn, line, sizeof(line)) > 0)
   {
+    if(IMAPAppendCompleteLine(line) == FALSE)
+      return result;
     if(IMAPAppendTaggedStatus(line, tag, &status))
     {
       if(IMAPAppendStatusIs(status, "OK"))
@@ -2187,12 +2197,32 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
       struct Mail *existing = FindMailByMsgID(folder, email->messageID);
       if(existing != NULL)
       {
-        strlcpy(request->filenameKey, existing->MailFile, sizeof(request->filenameKey));
-        request->filenameKey[17] = '\0';
-        result = SetIMAPUIDMapping(&request->state, request->uid, request->filenameKey,
-                                   request->restoreMissing ? request->baselineFlags :
-                                   GetIMAPStatusFlags(request->statusFlags));
-        goto deliveryCleanup;
+        struct IMAPUploadQueue queue;
+        struct IMAPUploadRecord *record;
+        BOOL uploadCopy = FALSE;
+
+        if(LoadIMAPUploadQueue(folder, request->server, request->mailbox, &queue) == FALSE)
+          goto deliveryCleanup;
+        for(record = queue.records; record != NULL; record = record->next)
+        {
+          if(strncmp(record->filenameKey, existing->MailFile, 17) == 0)
+          {
+            uploadCopy = TRUE;
+            break;
+          }
+        }
+        FreeIMAPUploadQueue(&queue);
+
+        // Message-ID is not proof that a queued sent copy is this server message.
+        if(uploadCopy == FALSE)
+        {
+          strlcpy(request->filenameKey, existing->MailFile, sizeof(request->filenameKey));
+          request->filenameKey[17] = '\0';
+          result = SetIMAPUIDMapping(&request->state, request->uid, request->filenameKey,
+                                     request->restoreMissing ? request->baselineFlags :
+                                     GetIMAPStatusFlags(request->statusFlags));
+          goto deliveryCleanup;
+        }
       }
     }
 

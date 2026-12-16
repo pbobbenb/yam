@@ -253,6 +253,8 @@ struct Folder { int ID, Flags, Total, Unread, New;
   char Fullpath[SIZE_PATHFILE], imapAccountKey[40], imapMailbox[SIZE_PATHFILE]; };
 struct MailServerNode { int unused; };
 struct IMAPUIDMapping { struct IMAPUIDMapping *next; unsigned long uid; unsigned int flags; char filenameKey[18]; BOOL serverPresent; };
+struct IMAPUploadRecord { struct IMAPUploadRecord *next; char filenameKey[18]; int phase; };
+struct IMAPUploadQueue { struct IMAPUploadRecord *records; };
 struct Mail { unsigned int sflags; int transDate; struct Folder *Folder; char MailFile[64]; };
 struct MailNode { struct Mail *mail; };
 struct IMAPDeleteItem { unsigned long uid; char mailFile[30]; };
@@ -287,6 +289,9 @@ static struct IMAPUIDMapping moveMapping;
 static struct ExtendedMail examined;
 static struct Mail cloned;
 static struct Mail *currentMail;
+static struct Mail *messageIDMatch;
+static struct IMAPUploadRecord uploadRecord;
+static int has_upload_record, fail_upload_load;
 static struct MailNode currentMailNode;
 static void MA_MoveCopy(struct Mail *mail, struct Folder *folder, const char *originator, unsigned long flags) {
   (void)mail; (void)folder; (void)originator; (void)flags;
@@ -315,6 +320,14 @@ static BOOL LoadIMAPUIDMap(const struct Folder *f, struct IMAPSyncState *state) 
   if(use_move_mapping) state->uidMappings = &moveMapping;
   return TRUE;
 }
+static BOOL LoadIMAPUploadQueue(const struct Folder *f, const struct MailServerNode *s,
+                                const char *mailbox, struct IMAPUploadQueue *queue) {
+  (void)f; (void)s; (void)mailbox;
+  if (fail_upload_load) return FALSE;
+  queue->records = has_upload_record ? &uploadRecord : NULL;
+  return TRUE;
+}
+static void FreeIMAPUploadQueue(struct IMAPUploadQueue *queue) { (void)queue; }
 static BOOL SaveIMAPSyncState(const struct IMAPSyncState *s, const struct Folder *f) {
   (void)s; (void)f; saves++; return TRUE;
 }
@@ -392,9 +405,13 @@ static BOOL CopyFile(const char *dest, void *out, const char *src, void *in) {
 static char *FilePart(char *path) { return path; }
 static struct ExtendedMail *MA_ExamineMail(struct Folder *f, char *path, BOOL deep) {
   (void)f; (void)deep; memset(&examined, 0, sizeof(examined));
-  strcpy(examined.Mail.MailFile, path); return &examined;
+  strcpy(examined.Mail.MailFile, path);
+  if (messageIDMatch) examined.messageID = "same-message-id";
+  return &examined;
 }
-static struct Mail *FindMailByMsgID(struct Folder *f, const char *id) { (void)f; (void)id; return NULL; }
+static struct Mail *FindMailByMsgID(struct Folder *f, const char *id) {
+  (void)f; (void)id; return messageIDMatch;
+}
 static size_t strlcpy(char *dst, const char *src, size_t size) {
   size_t len = strlen(src), n = len < size - 1 ? len : size - 1;
   memcpy(dst, src, n); dst[n] = 0; return len;
@@ -455,6 +472,27 @@ int main(void) {
   fail_new = 0; fail_add = 1; assert(!ProcessIMAPSyncRequest(&req));
   assert(delete_count == 3 && folder.Total == 4);
   assert(fopen("message.renamed", "rb") == NULL);
+  {
+    struct Mail sent = { .Folder = &folder };
+    int phase;
+    strcpy(sent.MailFile, "12345678901234567.eml");
+    strcpy(uploadRecord.filenameKey, "12345678901234567");
+    messageIDMatch = &sent; fail_add = 0; req.uid = 42;
+    assert(ProcessIMAPSyncRequest(&req) && folder.Total == 4);
+    has_upload_record = 1;
+    strcpy(uploadRecord.filenameKey, "76543210987654321");
+    assert(ProcessIMAPSyncRequest(&req) && folder.Total == 4);
+    strcpy(uploadRecord.filenameKey, "12345678901234567");
+    for (phase = 0; phase < 3; phase++) {
+      uploadRecord.phase = phase;
+      assert(ProcessIMAPSyncRequest(&req) && folder.Total == 5 + phase);
+      assert(remove("message.renamed") == 0);
+    }
+    fail_upload_load = 1;
+    assert(!ProcessIMAPSyncRequest(&req) && folder.Total == 7);
+    fail_upload_load = has_upload_record = 0;
+    messageIDMatch = NULL;
+  }
   {
     struct Mail mail = { .Folder = &folder };
     strcpy(mail.MailFile, "12345678901234567.eml");

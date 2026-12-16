@@ -78,6 +78,14 @@ int main(void) {
   struct IMAPUploadRecord *record;
   FILE *fh;
 
+  server.username[0] = '\0';
+  strcpy(folder.imapAccountKey, "17:imap.example:");
+  assert(LoadIMAPUploadQueue(&folder, &server, "Sent/\"Work\"", &loaded));
+  assert(!loaded.records && !SaveIMAPUploadQueue(&folder, &server, &loaded));
+  FreeIMAPUploadQueue(&loaded);
+  strcpy(server.username, "alice");
+  strcpy(folder.imapAccountKey, "17:imap.example:alice");
+
   assert(LoadIMAPUploadQueue(&folder, &server, "Sent/\"Work\"", &queue));
   assert(!queue.records);
   assert(!SetIMAPUploadRecord(&queue, "short", IMAP_UPLOAD_PENDING, 0, 0));

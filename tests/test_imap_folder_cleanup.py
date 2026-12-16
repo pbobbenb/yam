@@ -10,6 +10,47 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPFolderCleanupTest(unittest.TestCase):
+    def test_folder_deletion_rechecks_imap_lock_after_confirmation(self):
+        source = (ROOT / "src/mui/MainFolderListtree.c").read_text()
+        method = source.index("DECLARE(DeleteFolder)")
+        confirmation = source.index("if(MUI_Request(", method)
+        start = source.index("if(folder->imapEditing || IsIMAPFolderSyncing(folder))",
+                             confirmation)
+        end = source.index("// check if the folder", start)
+        guard = source[start:end]
+        harness = r'''
+#include <assert.h>
+typedef int BOOL;
+#define FALSE 0
+#define TRUE 1
+#define MSG_CO_IMAP_SETTINGS_IN_USE 1
+#define tr(x) (x)
+struct Folder { int imapEditing; };
+static int syncing, errors;
+static int IsIMAPFolderSyncing(const struct Folder *folder) { (void)folder; return syncing; }
+static void ER_NewError(int message) { assert(message == 1); errors++; }
+static int delete_after_confirmation(struct Folder *folder) {
+'''
+        main = r'''
+  return 1;
+}
+int main(void) {
+  struct Folder folder = {0};
+  assert(delete_after_confirmation(&folder) && !errors);
+  syncing = 1;
+  assert(!delete_after_confirmation(&folder) && errors == 1);
+  syncing = 0; folder.imapEditing = 1;
+  assert(!delete_after_confirmation(&folder) && errors == 2);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            cfile, executable = pathlib.Path(tmp) / "check.c", pathlib.Path(tmp) / "check"
+            cfile.write_text(harness + guard + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(cfile), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_move_preserves_imap_checkpoints(self):
         source = (ROOT / "src/YAM_FO.c").read_text(encoding="latin-1")
         start = source.index("static const char *const imapSyncFileNames[]")
