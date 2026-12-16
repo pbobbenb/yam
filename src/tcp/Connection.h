@@ -110,6 +110,7 @@ struct Connection
 
   BOOL connectedFromMainThread;     // who created this connection?
   BOOL isConnected;                 // has ConnectToHost() been called before?
+  BOOL isBackground;                // connection is not an active mail transfer
   BOOL abort;                       // should the connection be aborted?
   BOOL amisslInitialized;           // was InitAmiSSL() successful?
 };
@@ -136,6 +137,7 @@ void CleanupConnections(void);
 struct Connection *CreateConnection(const BOOL needSocket);
 void DeleteConnection(struct Connection *conn);
 BOOL SnapshotIMAPConnectionServer(struct Connection *conn);
+BOOL SetConnectionBackground(struct Connection *conn);
 BOOL ConnectionIsOnline(struct Connection *conn);
 enum ConnectError ConnectToHost(struct Connection *conn, const struct MailServerNode *server);
 void DisconnectFromHost(struct Connection *conn);

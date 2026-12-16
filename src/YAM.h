@@ -142,6 +142,7 @@ struct Global
   int                      ER_NumErr;
   int                      currentAppIcon;
   int                      activeConnections;
+  int                      backgroundConnections;
   #if defined(__amigaos4__)
   int                      LastIconID;
   #endif

@@ -160,7 +160,7 @@ void UpdateAppIcon(void)
   }
 
   ObtainSemaphoreShared(G->connectionSemaphore);
-  activeConnections = G->activeConnections;
+  activeConnections = G->activeConnections - G->backgroundConnections;
   ReleaseSemaphore(G->connectionSemaphore);
 
   // we set the mode accordingly to the status of the folder (new/check/old)

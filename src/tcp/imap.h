@@ -194,6 +194,7 @@ enum IMAPIdleListenerResult
 // Run on a worker with no existing thread timer. Wakeup requests a graceful
 // stop; abort closes immediately. notify must enqueue a coalesced Inbox sync
 // without blocking and return FALSE if the request could not be retained.
+// The connection remains backgrounded after return and must be deleted.
 enum IMAPIdleListenerResult RunIMAPIdleListener(struct Connection *conn,
     int *commandNumber, BOOL (*notify)(void *), void *context);
 

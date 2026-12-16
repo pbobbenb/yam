@@ -49,6 +49,7 @@ static ULONG pendingSignals;
 static int timerCount;
 static char sent[512];
 static BOOL IsMainThread(void) { return FALSE; }
+static BOOL SetConnectionBackground(struct Connection *conn) { return conn != NULL; }
 static BOOL InitThreadTimer(void) { timerInit++; return TRUE; }
 static void CleanupThreadTimer(void) { timerCleanup++; }
 static LONG ThreadTimerSignal(void) { return 4; }

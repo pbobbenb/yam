@@ -3789,6 +3789,11 @@ enum IMAPIdleListenerResult RunIMAPIdleListener(struct Connection *conn,
   signalMask = timerMask | abortMask | wakeupMask;
   timeout.tv_sec = 29 * 60;
   timeout.tv_usec = 0;
+  if(SetConnectionBackground(conn) == FALSE)
+  {
+    E(DBF_NET, "could not mark IMAP IDLE connection as background");
+    goto out;
+  }
 
   while(stopping == FALSE)
   {

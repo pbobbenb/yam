@@ -1040,6 +1040,60 @@ int GetFQDN(struct Connection *conn, char *name, size_t namelen)
   return result;
 }
 
+static void ConnectionOpened(struct Connection *conn)
+{
+  ObtainSemaphore(G->connectionSemaphore);
+  conn->isConnected = TRUE;
+  conn->isBackground = FALSE;
+  G->activeConnections++;
+  if(G->activeConnections - G->backgroundConnections == 1)
+    PushMethodOnStack(G->App, 1, MUIM_YAMApplication_UpdateAppIcon);
+  ReleaseSemaphore(G->connectionSemaphore);
+}
+
+BOOL SetConnectionBackground(struct Connection *conn)
+{
+  BOOL success = FALSE;
+
+  if(conn != NULL)
+  {
+    ObtainSemaphore(G->connectionSemaphore);
+    if(conn->isConnected)
+    {
+      if(conn->isBackground == FALSE)
+      {
+        conn->isBackground = TRUE;
+        G->backgroundConnections++;
+        if(G->activeConnections == G->backgroundConnections)
+          PushMethodOnStack(G->App, 1, MUIM_YAMApplication_UpdateAppIcon);
+      }
+      success = TRUE;
+    }
+    ReleaseSemaphore(G->connectionSemaphore);
+  }
+  return success;
+}
+
+static void ConnectionClosed(struct Connection *conn)
+{
+  ObtainSemaphore(G->connectionSemaphore);
+  if(conn->isConnected)
+  {
+    BOOL wasForeground = conn->isBackground == FALSE;
+
+    conn->isConnected = FALSE;
+    G->activeConnections--;
+    if(conn->isBackground)
+    {
+      conn->isBackground = FALSE;
+      G->backgroundConnections--;
+    }
+    if(wasForeground && G->activeConnections == G->backgroundConnections)
+      PushMethodOnStack(G->App, 1, MUIM_YAMApplication_UpdateAppIcon);
+  }
+  ReleaseSemaphore(G->connectionSemaphore);
+}
+
 ///
 /// ConnectToHost
 //  Creates a new connection and tries to connect to a internet service
@@ -1220,21 +1274,10 @@ enum ConnectError ConnectToHost(struct Connection *conn, const struct MailServer
 
             if(conn->error == CONNECTERR_SUCCESS)
             {
-              // now we are properly connected
-              conn->isConnected = TRUE;
-
               // save the msn structure for later reference
               conn->server = (struct MailServerNode *)msn;
 
-              // one more active connection
-              ObtainSemaphore(G->connectionSemaphore);
-              G->activeConnections++;
-              if(G->activeConnections == 1)
-              {
-                // update the AppIcon to show that there is an active connection now
-                PushMethodOnStack(G->App, 1, MUIM_YAMApplication_UpdateAppIcon);
-              }
-              ReleaseSemaphore(G->connectionSemaphore);
+              ConnectionOpened(conn);
 
               // reset the buffer pointers
               conn->receiveCount = 0;
@@ -1357,18 +1400,7 @@ void DisconnectFromHost(struct Connection *conn)
 
     if(conn->isConnected == TRUE)
     {
-      // we are no longer connected
-      conn->isConnected = FALSE;
-
-      // one active connection less
-      ObtainSemaphore(G->connectionSemaphore);
-      G->activeConnections--;
-      if(G->activeConnections == 0)
-      {
-        // update the AppIcon to show that there are no active connections anymore
-        PushMethodOnStack(G->App, 1, MUIM_YAMApplication_UpdateAppIcon);
-      }
-      ReleaseSemaphore(G->connectionSemaphore);
+      ConnectionClosed(conn);
     }
   }
 
