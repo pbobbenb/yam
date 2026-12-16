@@ -40,9 +40,11 @@
 #include "Config.h"
 #include "FileInfo.h"
 #include "FolderList.h"
+#include "Locale.h"
 #include "MailList.h"
 #include "MailServers.h"
 #include "MethodStack.h"
+#include "Requesters.h"
 #include "tcp/Connection.h"
 #include "tcp/imap.h"
 #include "tcp/ssl.h"
@@ -128,6 +130,7 @@ enum IMAPSyncOperation
   IMAP_SYNC_MOVE_END,
   IMAP_SYNC_UPLOAD_SELECTED,
   IMAP_SYNC_UPLOAD_MAP,
+  IMAP_SYNC_UPLOAD_CONFIRM_RETRY,
   IMAP_SYNC_END
 };
 
@@ -993,6 +996,7 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPSentUpload(
   size_t remaining;
   int length;
   int commandNumber = 1;
+  BOOL retryConfirmed = FALSE;
   enum IMAPUploadExecutionStatus execution = IMAP_UPLOAD_EXECUTION_ERROR;
 
   if(result == NULL)
@@ -1018,6 +1022,9 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPSentUpload(
      SaveIMAPUploadQueue(request->lockedFolder, server, &queue) == FALSE)
     goto out;
 
+connectForAppend:
+  selection.uidValidity = 0;
+  selection.uidNext = 0;
   if((conn = ConnectToIMAPServer(server, &commandNumber)) == NULL)
   {
     execution = IMAP_UPLOAD_CONNECTION_ERROR;
@@ -1061,6 +1068,26 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPSentUpload(
         execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
         goto out;
       }
+    }
+  }
+  else if(result->status == IMAP_APPEND_UNKNOWN && retryConfirmed == FALSE)
+  {
+    DeleteConnection(conn);
+    conn = NULL;
+    if(SendIMAPSyncRequest(request, IMAP_SYNC_UPLOAD_CONFIRM_RETRY) == TRUE)
+    {
+      retryConfirmed = TRUE;
+      if(SetIMAPUploadRecord(&queue, request->filenameKey, IMAP_UPLOAD_PENDING, 0, 0) == FALSE ||
+         SaveIMAPUploadQueue(request->lockedFolder, server, &queue) == FALSE)
+      {
+        execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
+        goto out;
+      }
+      result->status = IMAP_APPEND_NOT_ATTEMPTED;
+      result->uidValidity = 0;
+      result->uid = 0;
+      commandNumber = 1;
+      goto connectForAppend;
     }
   }
   else if(result->status == IMAP_APPEND_NOT_ATTEMPTED || result->status == IMAP_APPEND_REJECTED)
@@ -2166,6 +2193,18 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
         return FALSE;
     }
     return TRUE;
+  }
+
+  if(request->operation == IMAP_SYNC_UPLOAD_CONFIRM_RETRY)
+  {
+    if(request->lock->uploadKey[0] == '\0' ||
+       strcmp(request->lock->uploadKey, request->filenameKey) != 0 ||
+       request->sentMail == NULL || request->sentMail->Folder != folder ||
+       IMAPSentMailIsPresent(request->sentMail, folder) == FALSE)
+      return FALSE;
+    return MUI_Request(G->App, G->MA->GUI.WI, MUIF_NONE,
+                       tr(MSG_MA_ConfirmReq), tr(MSG_YesNoReq),
+                       tr(MSG_CO_IMAP_SENT_UPLOAD_RETRY_CONFIRM)) == 0;
   }
 
   if(request->operation == IMAP_SYNC_UPLOAD_MAP)

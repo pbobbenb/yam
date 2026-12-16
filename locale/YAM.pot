@@ -10115,3 +10115,7 @@ msgstr ""
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_WARNING (2598//)"
 msgid "The message was sent, but its copy in the IMAP 'Sent' folder could not be confirmed. Check the server before retrying."
 msgstr "The message was sent, but its copy in the IMAP 'Sent' folder could not be confirmed. Check the server before retrying."
+
+msgctxt "MSG_CO_IMAP_SENT_UPLOAD_RETRY_CONFIRM (2599//)"
+msgid "The previous IMAP 'Sent' upload may have succeeded. Check the server's 'Sent' folder first, and retry only if you confirmed no copy is present. Retry now?"
+msgstr "The previous IMAP 'Sent' upload may have succeeded. Check the server's 'Sent' folder first, and retry only if you confirmed no copy is present. Retry now?"

@@ -139,7 +139,9 @@ enum IMAPUploadExecutionStatus {
   IMAP_UPLOAD_EXECUTION_ERROR, IMAP_UPLOAD_ALREADY_RECORDED,
   IMAP_UPLOAD_CONNECTION_ERROR, IMAP_UPLOAD_EXECUTION_FINISHED, IMAP_UPLOAD_FINAL_STATE_ERROR
 };
-enum IMAPSyncOperation { IMAP_SYNC_UPLOAD_SELECTED, IMAP_SYNC_UPLOAD_MAP };
+enum IMAPSyncOperation {
+  IMAP_SYNC_UPLOAD_SELECTED, IMAP_SYNC_UPLOAD_MAP, IMAP_SYNC_UPLOAD_CONFIRM_RETRY
+};
 struct IMAPAppendResult { enum IMAPAppendStatus status; unsigned long uidValidity, uid; };
 struct IMAPUploadRecord {
   struct IMAPUploadRecord *next; char filenameKey[18]; enum IMAPUploadPhase phase;
@@ -159,9 +161,10 @@ struct IMAPSyncRequest {
 struct IMAPSelection { unsigned long uidValidity, uidNext; };
 static struct IMAPUploadRecord disk;
 static int exists, saves, fail_save, appends, load_error, connections, closes, fail_connect;
-static int selections, sync_requests, fail_selection, fail_map;
+static int selections, sync_requests, fail_selection, fail_map, retry_confirmation, retry_prompts;
 static struct Connection connection;
 static struct IMAPAppendResult response;
+static struct IMAPAppendResult retry_response;
 static struct IMAPSelection selection = {7, 1};
 static BOOL ValidIMAPUploadRecord(const char *key, enum IMAPUploadPhase phase,
                                   unsigned long validity, unsigned long uid) {
@@ -231,9 +234,14 @@ static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *request, enum IMAPSyncOp
   if (operation == IMAP_SYNC_UPLOAD_SELECTED) {
     assert(request->selectedUidValidity == selection.uidValidity);
     assert(disk.phase == IMAP_UPLOAD_PENDING);
+  } else if (operation == IMAP_SYNC_UPLOAD_CONFIRM_RETRY) {
+    assert(disk.phase == IMAP_UPLOAD_UNCERTAIN);
+    retry_prompts++;
+    return retry_confirmation;
   } else {
     assert(operation == IMAP_SYNC_UPLOAD_MAP);
-    assert(request->uidValidity == selection.uidValidity && request->uid == response.uid);
+    assert(request->uidValidity == selection.uidValidity &&
+           request->uid == (appends == 2 ? retry_response.uid : response.uid));
     assert(disk.phase == IMAP_UPLOAD_CONFIRMED);
     if (fail_map) return FALSE;
   }
@@ -247,7 +255,7 @@ static struct IMAPAppendResult AppendIMAPMessageLiteral(struct Connection *conn,
   (void)conn; (void)number; (void)mailbox; (void)message;
   assert(exists && disk.phase == IMAP_UPLOAD_UNCERTAIN);
   appends++;
-  return response;
+  return appends == 2 ? retry_response : response;
 }
 '''
         main = r'''
@@ -301,10 +309,22 @@ int main(void) {
   status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
   assert(status == IMAP_UPLOAD_EXECUTION_FINISHED && result.status == IMAP_APPEND_UNKNOWN);
   assert(appends == 1 && disk.phase == IMAP_UPLOAD_UNCERTAIN && saves == 2 && connections == 1 && closes == 1);
+  assert(retry_prompts == 1);
   status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
   assert(status == IMAP_UPLOAD_ALREADY_RECORDED && appends == 1);
 
+  exists = saves = appends = connections = closes = retry_prompts = 0;
+  response.status = IMAP_APPEND_UNKNOWN; response.uidValidity = response.uid = 0;
+  retry_response.status = IMAP_APPEND_CONFIRMED;
+  retry_response.uidValidity = 7; retry_response.uid = 43;
+  retry_confirmation = TRUE;
+  status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
+  assert(status == IMAP_UPLOAD_EXECUTION_FINISHED && result.status == IMAP_APPEND_CONFIRMED);
+  assert(disk.phase == IMAP_UPLOAD_CONFIRMED && disk.uid == 43);
+  assert(appends == 2 && retry_prompts == 1 && connections == 2 && closes == 2 && saves == 5);
+
   exists = saves = appends = 0;
+  retry_confirmation = FALSE;
   response.status = IMAP_APPEND_CONFIRMED; response.uidValidity = 7; response.uid = 42;
   status = ExecuteIMAPSentUpload(&request, &server, "Sent", &result);
   assert(status == IMAP_UPLOAD_EXECUTION_FINISHED && disk.phase == IMAP_UPLOAD_CONFIRMED);

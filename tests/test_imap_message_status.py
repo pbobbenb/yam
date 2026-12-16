@@ -317,12 +317,16 @@ typedef FILE *BPTR;
 #define DOSFALSE 0
 #define ERROR_OBJECT_NOT_FOUND 205
 #define ACCESS_READ 0
+#define MSG_MA_ConfirmReq "confirm"
+#define MSG_YesNoReq "yes-no"
+#define MSG_CO_IMAP_SENT_UPLOAD_RETRY_CONFIRM "retry-confirm"
 #define MUIM_YAMApplication_EnsureIMAPFolder 1
 #define MUIM_NList_InsertSingle 2
 #define MUIM_ReadMailGroup_Clear 3
 #define MUIF_NONE 0
 #define MUIV_NList_Insert_Sorted 0
 #define setFlag(flags, flag) ((flags) |= (flag))
+#define tr(message) (message)
 #define W(...) ((void)0)
 struct Folder { int ID, Flags, Total, Unread, New;
   int imapIconType;
@@ -358,7 +362,8 @@ static struct Folder folder = { .ID = 12, .imapAccountKey = "account", .imapMail
 static struct Folder replacement = { .ID = 12, .imapAccountKey = "account", .imapMailbox = "INBOX" };
 static struct Folder destination = { .ID = 13, .imapAccountKey = "account", .imapMailbox = "Archive" };
 static struct Folder *current = &folder;
-static struct { struct { struct { void *PG_MAILLIST, *MN_EMBEDDEDREADPANE; } GUI; } *MA; void *App, *folders; } global, *G = &global;
+static struct { struct { void *PG_MAILLIST, *MN_EMBEDDEDREADPANE, *WI; } GUI; } mainApp;
+static struct { struct { struct { void *PG_MAILLIST, *MN_EMBEDDEDREADPANE, *WI; } GUI; } *MA; void *App, *folders; } global, *G = &global;
 static struct { BOOL EmbeddedReadPane; } config, *C = &config;
 static int fail_copy, fail_update, fail_new, fail_add, fail_delete, fail_index, delete_count, saves;
 static int track_added;
@@ -377,7 +382,16 @@ static struct TempFile sentFile;
 static struct Mail *renamed_sent;
 static int has_upload_record, fail_upload_load, fail_prepare_sent, closed_sent;
 static int uid_map_saves;
+static int mui_request_result, mui_request_count;
 static struct MailNode currentMailNode;
+static int MUI_Request(void *app, void *window, int flags, const char *title,
+                       const char *gadgets, const char *message, ...) {
+  (void)app; (void)window; (void)flags;
+  assert(strcmp(title, MSG_MA_ConfirmReq) == 0 && strcmp(gadgets, MSG_YesNoReq) == 0);
+  assert(strcmp(message, MSG_CO_IMAP_SENT_UPLOAD_RETRY_CONFIRM) == 0);
+  mui_request_count++;
+  return mui_request_result;
+}
 static void MA_MoveCopy(struct Mail *mail, struct Folder *folder, const char *originator, unsigned long flags) {
   (void)mail; (void)folder; (void)originator; (void)flags;
 }
@@ -633,6 +647,13 @@ int main(void) {
       req.uidValidity = 7;
       strcpy(uploadMapping.filenameKey, "different-file-key");
       assert(!ProcessIMAPSyncRequest(&req));
+      global.MA = (void *)&mainApp;
+      req.operation = IMAP_SYNC_UPLOAD_CONFIRM_RETRY;
+      mui_request_result = 1;
+      assert(!ProcessIMAPSyncRequest(&req));
+      mui_request_result = 0;
+      assert(ProcessIMAPSyncRequest(&req));
+      assert(mui_request_count == 2);
       currentMail = NULL;
       saves = uid_map_saves = 0;
     }

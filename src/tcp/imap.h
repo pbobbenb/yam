@@ -137,7 +137,7 @@ BOOL SetIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey,
                          enum IMAPUploadPhase phase, unsigned long uidValidity, unsigned long uid);
 void RemoveIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey);
 // Retain the mail and server configuration for this call. Check both the
-// execution and APPEND result; never retry an unknown or already recorded copy.
+// execution and APPEND result; retry unknown results only after explicit confirmation.
 enum IMAPUploadExecutionStatus UploadIMAPSentMail(
     struct MailServerNode *server, const char *mailbox, int folderID,
     const struct Mail *mail, struct IMAPAppendResult *result, BOOL *cleanupSucceeded);
