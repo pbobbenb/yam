@@ -1565,6 +1565,157 @@ static int ReadFromHost(struct Connection *conn, char *ptr, const int maxlen)
 }
 
 ///
+enum IdleReadResult ReceiveIdleLine(struct Connection *conn, char *line, size_t capacity,
+                                   size_t *length, const struct timeval *timeout,
+                                   ULONG signalMask, ULONG *receivedSignals)
+{
+  int nread;
+  BOOL wantWrite = FALSE;
+  ULONG signals;
+  LONG ready;
+
+  if(receivedSignals != NULL)
+    *receivedSignals = 0;
+  if(conn == NULL || line == NULL || length == NULL || timeout == NULL ||
+     receivedSignals == NULL || capacity < 2 || *length >= capacity ||
+     timeout->tv_sec < 0 || timeout->tv_usec < 0 || timeout->tv_usec >= 1000000)
+  {
+    W(DBF_NET, "invalid arguments to ReceiveIdleLine");
+    return IDLE_READ_ERROR;
+  }
+  if(conn->isConnected == FALSE || conn->socket == INVALID_SOCKET ||
+     conn->receiveBuffer == NULL || conn->receiveBufferSize <= 0)
+  {
+    conn->error = CONNECTERR_NOT_CONNECTED;
+    return IDLE_READ_ERROR;
+  }
+  if(conn->receiveCount < 0 || (conn->receiveCount > 0 && conn->receivePtr == NULL))
+  {
+    E(DBF_NET, "invalid receive buffer state during IDLE");
+    conn->error = CONNECTERR_UNKNOWN_ERROR;
+    return IDLE_READ_ERROR;
+  }
+  if(ThreadWasAborted() || conn->abort)
+    return IDLE_READ_ABORTED;
+
+  signals = SetSignal(0UL, signalMask);
+  if(signals & signalMask)
+  {
+    *receivedSignals = signals & signalMask;
+    return IDLE_READ_SIGNAL;
+  }
+
+  if(conn->receiveCount <= 0)
+  {
+    GET_SOCKETBASE(conn);
+
+    if(conn->ssl != NULL)
+    {
+      ERR_clear_error();
+      nread = SSL_read(conn->ssl, conn->receiveBuffer, conn->receiveBufferSize);
+      if(nread <= 0)
+      {
+        int err = SSL_get_error(conn->ssl, nread);
+        if(ThreadWasAborted() || conn->abort)
+          return IDLE_READ_ABORTED;
+        if(err == SSL_ERROR_ZERO_RETURN)
+          return IDLE_READ_CLOSED;
+        if(err != SSL_ERROR_WANT_READ && err != SSL_ERROR_WANT_WRITE)
+        {
+          E(DBF_NET, "SSL_read during IDLE failed: %ld", (LONG)err);
+          conn->error = CONNECTERR_UNKNOWN_ERROR;
+          return IDLE_READ_ERROR;
+        }
+        wantWrite = err == SSL_ERROR_WANT_WRITE;
+      }
+    }
+    else
+    {
+      nread = recv(conn->socket, conn->receiveBuffer, conn->receiveBufferSize, 0);
+      if(nread == 0)
+        return IDLE_READ_CLOSED;
+      if(nread < 0)
+      {
+        LONG err = -1;
+        struct TagItem tags[] =
+        {
+          { SBTM_GETREF(SBTC_ERRNO), (IPTR)&err },
+          { TAG_END,                 0          }
+        };
+        if(ThreadWasAborted() || conn->abort)
+          return IDLE_READ_ABORTED;
+        SocketBaseTagList(tags);
+        if(err != EAGAIN && err != EINTR)
+        {
+          E(DBF_NET, "recv during IDLE failed: %ld", err);
+          conn->error = CONNECTERR_UNKNOWN_ERROR;
+          return IDLE_READ_ERROR;
+        }
+        if(err == EINTR)
+          return ThreadWasAborted() || conn->abort ? IDLE_READ_ABORTED : IDLE_READ_PROGRESS;
+      }
+    }
+
+    if(nread > 0)
+    {
+      conn->receiveCount = nread;
+      conn->receivePtr = conn->receiveBuffer;
+    }
+    else
+    {
+      conn->timeout = *timeout;
+      FD_ZERO(&conn->fdset);
+      FD_SET(conn->socket, &conn->fdset);
+      signals = signalMask;
+      if(wantWrite)
+        ready = WaitSelect(conn->socket + 1, NULL, &conn->fdset, NULL, (APTR)&conn->timeout, &signals);
+      else
+        ready = WaitSelect(conn->socket + 1, &conn->fdset, NULL, NULL, (APTR)&conn->timeout, &signals);
+
+      if(ThreadWasAborted() || conn->abort)
+        return IDLE_READ_ABORTED;
+      if(ready < 0)
+      {
+        E(DBF_NET, "WaitSelect during IDLE failed: %ld", ready);
+        conn->error = CONNECTERR_UNKNOWN_ERROR;
+        return IDLE_READ_ERROR;
+      }
+      if(signals & signalMask)
+      {
+        *receivedSignals = signals & signalMask;
+        return IDLE_READ_SIGNAL;
+      }
+      if(ready == 0)
+        return IDLE_READ_TIMEOUT;
+      if(!FD_ISSET(conn->socket, &conn->fdset))
+      {
+        E(DBF_NET, "WaitSelect during IDLE failed: %ld", ready);
+        conn->error = CONNECTERR_UNKNOWN_ERROR;
+        return IDLE_READ_ERROR;
+      }
+      return IDLE_READ_PROGRESS;
+    }
+  }
+
+  while(conn->receiveCount > 0)
+  {
+    char ch = *conn->receivePtr++;
+    conn->receiveCount--;
+    if(ch == '\0' || *length + 1 >= capacity)
+    {
+      W(DBF_NET, "invalid or oversized IDLE response line");
+      conn->error = CONNECTERR_UNKNOWN_ERROR;
+      return IDLE_READ_ERROR;
+    }
+    line[(*length)++] = ch;
+    line[*length] = '\0';
+    if(ch == '\n')
+      return IDLE_READ_LINE;
+  }
+  return IDLE_READ_PROGRESS;
+}
+
+///
 /// ReadFromHostBuffered
 // a buffered implementation of read()/recv() which is somehow compatible
 // to the I/O fgets() function. It will read out data from the socket in

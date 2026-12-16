@@ -29,6 +29,7 @@
 #include <netinet/in.h>
 #include <netinet/ip.h>
 #include <netinet/tcp.h>
+#include <stddef.h>
 #include <sys/socket.h>
 #include <openssl/ssl.h>
 #include <time.h>
@@ -52,6 +53,17 @@ enum ConnectError
   CONNECTERR_INVALID8BIT   = -10,
   CONNECTERR_NO_CONNECTION = -11,
   CONNECTERR_NOT_CONNECTED = -12
+};
+
+enum IdleReadResult
+{
+  IDLE_READ_LINE,
+  IDLE_READ_PROGRESS,
+  IDLE_READ_TIMEOUT,
+  IDLE_READ_SIGNAL,
+  IDLE_READ_ABORTED,
+  IDLE_READ_CLOSED,
+  IDLE_READ_ERROR
 };
 
 // flags for SendToHost()
@@ -127,6 +139,13 @@ void DisconnectFromHost(struct Connection *conn);
 int ReceiveFromHost(struct Connection *conn, char *vptr, const int maxlen);
 int ReceiveBytesFromHost(struct Connection *conn, char *vptr, const int maxlen);
 int ReceiveLineFromHost(struct Connection *conn, char *vptr, const int maxlen);
+// Keep *length and the partial line between calls. Reset it to zero after IDLE_READ_LINE.
+// Recalculate timeout after each call from the caller's absolute deadline.
+// signalMask must include the thread's abort signal and any desired wakeup signals;
+// returned signals are consumed and reported in *receivedSignals.
+enum IdleReadResult ReceiveIdleLine(struct Connection *conn, char *line, size_t capacity,
+                                   size_t *length, const struct timeval *timeout,
+                                   ULONG signalMask, ULONG *receivedSignals);
 int SendToHost(struct Connection *conn, const char *ptr, const int len, const int flags);
 int SendLineToHost(struct Connection *conn, const char *vptr);
 int SendSensitiveLineToHost(struct Connection *conn, const char *vptr);
