@@ -2,6 +2,7 @@
 #define IMAP_H
 
 #include <stddef.h>
+#include <stdio.h>
 
 #include "YAM_stringsizes.h"
 
@@ -21,6 +22,22 @@ struct MailServerNode;
 struct Folder;
 struct Mail;
 struct IMAPSyncRequest;
+struct Connection;
+
+enum IMAPAppendStatus
+{
+  IMAP_APPEND_NOT_ATTEMPTED,
+  IMAP_APPEND_REJECTED,
+  IMAP_APPEND_UNKNOWN,
+  IMAP_APPEND_CONFIRMED
+};
+
+struct IMAPAppendResult
+{
+  enum IMAPAppendStatus status;
+  unsigned long uidValidity;
+  unsigned long uid;
+};
 
 struct IMAPDeleteItem
 {
@@ -69,6 +86,9 @@ void BuildIMAPAccountDirName(const struct MailServerNode *msn, char *dir, size_t
 void BuildIMAPMailboxPath(const char *accountDir, const char *mailbox, char delimiter,
                           char *path, size_t pathSize);
 BOOL TestIMAPConnection(struct MailServerNode *msn);
+BOOL PrepareIMAPSentMessage(FILE *source, FILE *destination);
+struct IMAPAppendResult AppendIMAPMessageLiteral(struct Connection *conn, int *commandNumber,
+                                                 const char *mailbox, FILE *message);
 BOOL DiscoverIMAPMailboxes(struct MailServerNode *msn);
 BOOL SyncIMAPMailboxes(struct MailServerNode *msn);
 int SyncIMAPFolder(struct MailServerNode *msn, const char *mailbox, char delimiter, int folderID);

@@ -12,6 +12,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +23,7 @@
 #include <proto/intuition.h>
 #include <proto/muimaster.h>
 
+#include "extrasrc.h"
 #include "YAM.h"
 #include "YAM_main.h"
 #include "YAM_mainFolder.h"
@@ -371,6 +373,195 @@ static struct Connection *ConnectToIMAPServer(struct MailServerNode *msn, int *c
 failure:
   DeleteConnection(conn);
   return NULL;
+}
+
+// Copy an unpacked message to an empty binary stream, retaining Bcc but excluding local-only headers.
+BOOL PrepareIMAPSentMessage(FILE *source, FILE *destination)
+{
+  char *line = NULL;
+  size_t capacity = 0;
+  ssize_t length;
+  BOOL inHeaders = TRUE;
+  BOOL skipHeader = FALSE;
+  BOOL success = TRUE;
+
+  if(source == NULL || destination == NULL || source == destination)
+    return FALSE;
+
+  while((length = getline(&line, &capacity, source)) >= 0)
+  {
+    size_t count = (size_t)length;
+    BOOL hasNewline = count > 0 && line[count - 1] == '\n';
+
+    if(hasNewline)
+    {
+      count--;
+      if(count > 0 && line[count - 1] == '\r')
+        count--;
+    }
+
+    if(inHeaders)
+    {
+      if(count == 0 && hasNewline)
+      {
+        inHeaders = FALSE;
+        skipHeader = FALSE;
+      }
+      else if(count > 0 && line[0] != ' ' && line[0] != '\t')
+        skipHeader = count >= 6 && strnicmp(line, "X-YAM-", 6) == 0;
+    }
+
+    if(skipHeader == FALSE &&
+       ((count > 0 && fwrite(line, 1, count, destination) != count) ||
+        (hasNewline && fwrite("\r\n", 1, 2, destination) != 2)))
+    {
+      success = FALSE;
+      break;
+    }
+  }
+
+  if(ferror(source) || feof(source) == 0 || fflush(destination) != 0)
+    success = FALSE;
+  free(line);
+  return success;
+}
+
+static BOOL ParseIMAPAppendUID(const char *status, unsigned long *validity, unsigned long *uid)
+{
+  const char *p = status;
+  char *end;
+  unsigned long first, second;
+
+  while(*p == ' ' || *p == '\t')
+    p++;
+  if(strnicmp(p, "[APPENDUID ", 11) != 0)
+    return FALSE;
+  p += 11;
+  if(!isdigit((unsigned char)*p))
+    return FALSE;
+  errno = 0;
+  first = strtoul(p, &end, 10);
+  if(errno == ERANGE || first == 0 || first > 0xffffffffUL || *end != ' ')
+    return FALSE;
+  p = end + 1;
+  if(!isdigit((unsigned char)*p))
+    return FALSE;
+  errno = 0;
+  second = strtoul(p, &end, 10);
+  if(errno == ERANGE || second == 0 || second > 0xffffffffUL || *end != ']' ||
+     (end[1] != ' ' && end[1] != '\r' && end[1] != '\n' && end[1] != '\0'))
+    return FALSE;
+  *validity = first;
+  *uid = second;
+  return TRUE;
+}
+
+static BOOL IMAPAppendTaggedStatus(const char *line, const char *tag, const char **status)
+{
+  size_t length = strlen(tag);
+
+  if(strncmp(line, tag, length) != 0 || line[length] != ' ')
+    return FALSE;
+  *status = line + length + 1;
+  return TRUE;
+}
+
+static BOOL IMAPAppendStatusIs(const char *status, const char *wanted)
+{
+  size_t length = strlen(wanted);
+  return strnicmp(status, wanted, length) == 0 &&
+         (status[length] == ' ' || status[length] == '\r' ||
+          status[length] == '\n' || status[length] == '\0');
+}
+
+// The message stream must already contain the exact CRLF-normalized IMAP literal.
+struct IMAPAppendResult AppendIMAPMessageLiteral(struct Connection *conn, int *commandNumber,
+                                                 const char *mailbox, FILE *message)
+{
+  struct IMAPAppendResult result = { IMAP_APPEND_NOT_ATTEMPTED, 0, 0 };
+  char command[SIZE_PATHFILE + 64];
+  char tag[16];
+  char line[IMAP_RESPONSE_LINE_SIZE];
+  char buffer[4096];
+  char *cursor;
+  const char *status;
+  size_t remaining;
+  long size;
+  unsigned long left;
+  int length;
+  BOOL continuation = FALSE;
+
+  if(conn == NULL || commandNumber == NULL || *commandNumber < 0 || *commandNumber == INT_MAX ||
+     mailbox == NULL || mailbox[0] == '\0' ||
+     message == NULL || fseek(message, 0, SEEK_END) != 0 ||
+     (size = ftell(message)) < 0 || (unsigned long)size > 0xffffffffUL ||
+     fseek(message, 0, SEEK_SET) != 0)
+    return result;
+
+  length = snprintf(tag, sizeof(tag), "A%03d", *commandNumber);
+  if(length < 0 || (size_t)length >= sizeof(tag))
+    return result;
+  length = snprintf(command, sizeof(command), "%s APPEND ", tag);
+  if(length < 0 || (size_t)length >= sizeof(command))
+    return result;
+  cursor = command + length;
+  remaining = sizeof(command) - (size_t)length;
+  if(AppendQuotedString(&cursor, &remaining, mailbox, TRUE) == FALSE)
+    return result;
+  length = snprintf(cursor, remaining, "(\\Seen) {%lu}\r\n", (unsigned long)size);
+  if(length < 0 || (size_t)length >= remaining)
+    return result;
+
+  (*commandNumber)++;
+  if(SendLineToHost(conn, command) != (int)strlen(command))
+    return result;
+
+  while(ReceiveLineFromHost(conn, line, sizeof(line)) > 0)
+  {
+    if(line[0] == '+' && (line[1] == ' ' || line[1] == '\r' ||
+                          line[1] == '\n' || line[1] == '\0'))
+    {
+      continuation = TRUE;
+      break;
+    }
+    if(IMAPAppendTaggedStatus(line, tag, &status))
+    {
+      if(IMAPAppendStatusIs(status, "NO") || IMAPAppendStatusIs(status, "BAD"))
+        result.status = IMAP_APPEND_REJECTED;
+      return result;
+    }
+  }
+  if(continuation == FALSE)
+    return result;
+
+  result.status = IMAP_APPEND_UNKNOWN;
+  left = (unsigned long)size;
+  while(left > 0)
+  {
+    size_t count = left < sizeof(buffer) ? (size_t)left : sizeof(buffer);
+    if(fread(buffer, 1, count, message) != count ||
+       SendToHost(conn, buffer, (int)count, TCPF_SENSITIVE) != (int)count)
+      return result;
+    left -= count;
+  }
+  if(SendToHost(conn, "\r\n", 2, TCPF_FLUSH | TCPF_SENSITIVE) != 2)
+    return result;
+
+  while(ReceiveLineFromHost(conn, line, sizeof(line)) > 0)
+  {
+    if(IMAPAppendTaggedStatus(line, tag, &status))
+    {
+      if(IMAPAppendStatusIs(status, "OK"))
+      {
+        result.status = IMAP_APPEND_CONFIRMED;
+        ParseIMAPAppendUID(status + 2, &result.uidValidity, &result.uid);
+      }
+      else if(IMAPAppendStatusIs(status, "NO") || IMAPAppendStatusIs(status, "BAD"))
+        result.status = IMAP_APPEND_REJECTED;
+      return result;
+    }
+  }
+  return result;
 }
 
 ///
