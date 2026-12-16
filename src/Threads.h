@@ -48,6 +48,7 @@ enum ThreadAction
   TA_ImportMails,
   TA_ExportMails,
   TA_DownloadURL,
+  TA_ListenIMAPInbox,
 };
 
 #define TT_Priority                                0xf001 // priority of the thread
@@ -75,6 +76,8 @@ enum ThreadAction
 #define TT_SyncIMAPFolder_Mailbox     (TAG_STRING | (TAG_USER + 4))
 #define TT_SyncIMAPFolder_AccountKey  (TAG_STRING | (TAG_USER + 5))
 #define TT_SyncIMAPFolder_PollToken                 (TAG_USER + 6)
+#define TT_ListenIMAPInbox_ServerID                  (TAG_USER + 1)
+#define TT_ListenIMAPInbox_ListenerToken             (TAG_USER + 2)
 #define TT_MoveIMAPMessagesToTrash_Batch             (TAG_USER + 1)
 #define TT_RetryIMAPSentUpload_Mail                  (TAG_USER + 1)
 #define TT_RetryIMAPSentUpload_FolderID              (TAG_USER + 2)

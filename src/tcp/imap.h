@@ -198,6 +198,17 @@ enum IMAPIdleListenerResult
 enum IMAPIdleListenerResult RunIMAPIdleListener(struct Connection *conn,
     int *commandNumber, BOOL (*notify)(void *), void *context);
 
+enum IMAPIdleWorkerResult
+{
+  IMAP_IDLE_WORKER_STOPPED,
+  IMAP_IDLE_WORKER_UNSUPPORTED,
+  IMAP_IDLE_WORKER_REJECTED,
+  IMAP_IDLE_WORKER_ABORTED,
+  IMAP_IDLE_WORKER_DISCONNECTED,
+  IMAP_IDLE_WORKER_STALE,
+  IMAP_IDLE_WORKER_ERROR
+};
+
 #define IMAP_STATE_FILE ".imap-sync"
 #define IMAP_STATE_BACKUP ".imap-sync.bak"
 #define IMAP_STATE_TEMP ".imap-sync.tmp"

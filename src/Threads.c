@@ -72,6 +72,8 @@
 #include "Timer.h"
 
 #include "mui/ClassesExtra.h"
+#include "mui/YAMApplication.h"
+#include "tcp/Connection.h"
 #include "tcp/http.h"
 #include "tcp/imap.h"
 #include "tcp/pop3.h"
@@ -208,6 +210,76 @@ static struct TagItem *CloneThreadTags(const struct TagItem *tags)
   return clone;
 }
 
+struct IMAPIdleWorkerContext
+{
+  int serverID;
+  unsigned long listenerToken;
+};
+
+static BOOL NotifyIMAPIdleWorker(void *data)
+{
+  const struct IMAPIdleWorkerContext *context = data;
+  return PushMethodOnStack(G->App, 3, MUIM_YAMApplication_QueueIMAPIdleSync,
+                           context->serverID, context->listenerToken);
+}
+
+static enum IMAPIdleWorkerResult ListenIMAPInbox(int serverID, unsigned long listenerToken)
+{
+  struct IMAPIdleWorkerContext context;
+  struct MailServerNode *msn;
+  struct Connection *conn = NULL;
+  enum IMAPIdleConnectResult connected = IMAP_IDLE_CONNECT_ERROR;
+  enum IMAPIdleWorkerResult result = IMAP_IDLE_WORKER_STALE;
+  BOOL matched = FALSE;
+  int commandNumber = 1;
+
+  if(ThreadWasAborted())
+    return IMAP_IDLE_WORKER_ABORTED;
+  if(listenerToken == 0 || G->Terminating)
+    return result;
+
+  ObtainSemaphoreShared(G->configSemaphore);
+  IterateList(&C->imapServerList, struct MailServerNode *, msn)
+  {
+    if(msn->id == serverID && isServerActive(msn) && msn->imapIdleToken == listenerToken)
+    {
+      matched = TRUE;
+      connected = ConnectIMAPIdleInbox(msn, &conn, &commandNumber);
+      break;
+    }
+  }
+  ReleaseSemaphore(G->configSemaphore);
+
+  if(ThreadWasAborted())
+    result = IMAP_IDLE_WORKER_ABORTED;
+  else if(matched == FALSE)
+    result = IMAP_IDLE_WORKER_STALE;
+  else if(connected == IMAP_IDLE_CONNECT_UNSUPPORTED)
+    result = IMAP_IDLE_WORKER_UNSUPPORTED;
+  else if(connected != IMAP_IDLE_CONNECT_READY)
+    result = IMAP_IDLE_WORKER_ERROR;
+  else
+  {
+    enum IMAPIdleListenerResult listenerResult;
+
+    context.serverID = serverID;
+    context.listenerToken = listenerToken;
+    listenerResult = RunIMAPIdleListener(conn, &commandNumber, NotifyIMAPIdleWorker, &context);
+    switch(listenerResult)
+    {
+      case IMAP_IDLE_LISTENER_STOPPED:      result = IMAP_IDLE_WORKER_STOPPED; break;
+      case IMAP_IDLE_LISTENER_REJECTED:     result = IMAP_IDLE_WORKER_REJECTED; break;
+      case IMAP_IDLE_LISTENER_ABORTED:      result = IMAP_IDLE_WORKER_ABORTED; break;
+      case IMAP_IDLE_LISTENER_DISCONNECTED: result = IMAP_IDLE_WORKER_DISCONNECTED; break;
+      case IMAP_IDLE_LISTENER_ERROR:        result = IMAP_IDLE_WORKER_ERROR; break;
+    }
+  }
+
+  if(conn != NULL)
+    DeleteConnection(conn);
+  return result;
+}
+
 static BOOL IsCurrentIMAPPoll(const struct MailServerNode *msn, unsigned long token)
 {
   return token == 0 || (msn->imapPollToken == token &&
@@ -337,6 +409,11 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
       if(matched == FALSE)
         W(DBF_THREAD, "skipped IMAP folder synchronization because the account changed or was disabled");
     }
+    break;
+
+    case TA_ListenIMAPInbox:
+      result = ListenIMAPInbox(GetTagData(TT_ListenIMAPInbox_ServerID, 0, msg->actionTags),
+                               GetTagData(TT_ListenIMAPInbox_ListenerToken, 0, msg->actionTags));
     break;
 
     case TA_MoveIMAPMessagesToTrash:

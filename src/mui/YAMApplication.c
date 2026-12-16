@@ -78,6 +78,7 @@
 #include "Requesters.h"
 #include "Rexx.h"
 #include "Threads.h"
+#include "Timer.h"
 #include "tcp/imap.h"
 
 #include "gitrev.h"
@@ -2541,6 +2542,13 @@ DECLARE(SaveLayout) // ULONG permanent
 
   RETURN(0);
   return 0;
+}
+
+///
+/// DECLARE(QueueIMAPIdleSync)
+DECLARE(QueueIMAPIdleSync) // LONG serverID, ULONG listenerToken
+{
+  return RequestIMAPIdleSync(msg->serverID, msg->listenerToken);
 }
 
 ///

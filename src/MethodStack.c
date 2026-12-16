@@ -128,10 +128,17 @@ BOOL PushMethodOnStackA(Object *obj, ULONG argCount, struct TagItem *tags)
     pm->argCount = argCount;
     pm->args = memdup((void *)tags, argCount*sizeof(IPTR));
 
-    // push the method on the stack
-    PutMsg(G->methodStack, (struct Message *)pm);
-
-    success = TRUE;
+    if(pm->args != NULL)
+    {
+      // push the method on the stack
+      PutMsg(G->methodStack, (struct Message *)pm);
+      success = TRUE;
+    }
+    else
+    {
+      E(DBF_ALWAYS, "could not allocate pushed method arguments");
+      FreeSysObject(ASOT_MESSAGE, pm);
+    }
   }
 
   RETURN(success);
