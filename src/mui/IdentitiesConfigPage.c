@@ -28,6 +28,8 @@
 
 #include "IdentitiesConfigPage_cl.h"
 
+#include <string.h>
+
 #include <proto/muimaster.h>
 #include <mui/BetterString_mcc.h>
 #include <mui/NBalance_mcc.h>
@@ -47,10 +49,12 @@
 #include "mui/SignatureChooser.h"
 
 #include "Config.h"
+#include "FolderList.h"
 #include "MailServers.h"
 #include "MUIObjects.h"
 #include "Signature.h"
 #include "UserIdentity.h"
+#include "tcp/imap.h"
 
 #include "Debug.h"
 
@@ -94,6 +98,46 @@ struct Data
   Object *CH_IDENTITY_PGPENC_SELF;
 };
 */
+
+static int FindAutomaticIMAPSentFolder(const struct Config *config)
+{
+  struct MailServerNode *server;
+  struct MailServerNode *active = NULL;
+  struct FolderNode *node;
+  char key[SIZE_PATHFILE], name[SIZE_NAME];
+  int folderID = 0;
+
+  IterateList(&config->imapServerList, struct MailServerNode *, server)
+  {
+    if(isServerActive(server))
+    {
+      if(active != NULL)
+        return 0;
+      active = server;
+    }
+  }
+  if(active == NULL)
+    return 0;
+
+  BuildIMAPFolderNames(active, "", key, sizeof(key), name, sizeof(name));
+  LockFolderListShared(G->folders);
+  ForEachFolderNode(G->folders, node)
+  {
+    const struct Folder *folder = node->folder;
+    if(!isGroupFolder(folder) && folder->ID != 0 && folder->imapIconType == FT_SENT &&
+       folder->imapMailbox[0] != '\0' && strcmp(folder->imapAccountKey, key) == 0)
+    {
+      if(folderID != 0)
+      {
+        folderID = 0;
+        break;
+      }
+      folderID = folder->ID;
+    }
+  }
+  UnlockFolderList(G->folders);
+  return folderID;
+}
 
 /* Overloaded Methods */
 /// OVERLOAD(OM_NEW)
@@ -750,6 +794,25 @@ DECLARE(GUIToIdentity)
       GetMUIString(uin->mailReplyTo,  data->ST_IDENTITY_REPLYTO,     sizeof(uin->mailReplyTo));
       GetMUIString(uin->extraHeaders, data->ST_IDENTITY_EXTRAHEADER, sizeof(uin->extraHeaders));
       GetMUIString(uin->photoURL,     data->ST_IDENTITY_PHOTOURL,    sizeof(uin->photoURL));
+
+      if(uin->uploadSentMail == FALSE && GetMUICheck(data->CH_IDENTITY_UPLOADSENTMAIL) == TRUE &&
+         (!GetMUICheck(data->CH_IDENTITY_ALTSENTFOLDER) ||
+          xget(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID) == 0))
+      {
+        int folderID = FindAutomaticIMAPSentFolder(CE);
+        if(folderID != 0)
+        {
+          nnset(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID, folderID);
+          nnset(data->CH_IDENTITY_ALTSENTFOLDER, MUIA_Selected, TRUE);
+        }
+        else
+        {
+          nnset(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID, 0);
+          nnset(data->CH_IDENTITY_ALTSENTFOLDER, MUIA_Selected, TRUE);
+          MUI_Request(_app(obj), _win(obj), MUIF_NONE, NULL, tr(MSG_OkayReq),
+                      tr(MSG_CO_IMAP_SENT_SELECT_FOLDER));
+        }
+      }
 
       if(GetMUICheck(data->CH_IDENTITY_ALTSENTFOLDER))
       {

@@ -10127,3 +10127,7 @@ msgstr "Upload/Retry this message to IMAP 'Sent'"
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_MANUAL_CONFIRM (2601//)"
 msgid "This message may already be present in the server's IMAP 'Sent' folder. Check the server first, and continue only if you confirmed no copy is present. Upload now?"
 msgstr "This message may already be present in the server's IMAP 'Sent' folder. Check the server first, and continue only if you confirmed no copy is present. Upload now?"
+
+msgctxt "MSG_CO_IMAP_SENT_SELECT_FOLDER (2602//)"
+msgid "YAM could not choose an IMAP 'Sent' folder automatically. Please select the correct server folder below."
+msgstr "YAM could not choose an IMAP 'Sent' folder automatically. Please select the correct server folder below."

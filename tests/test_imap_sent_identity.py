@@ -10,6 +10,110 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPSentIdentityTest(unittest.TestCase):
+    def test_sent_folder_auto_selection_preserves_manual_choices(self):
+        source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        start = source.index("static int FindAutomaticIMAPSentFolder(")
+        helper = source[start:source.index("/* Overloaded Methods */", start)]
+        start = source.index("      if(uin->uploadSentMail == FALSE &&")
+        auto_select = source[start:source.index("\n      if(GetMUICheck(data->CH_IDENTITY_ALTSENTFOLDER))", start)]
+        harness = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+#define SIZE_PATHFILE 128
+#define SIZE_NAME 128
+#define FT_SENT 1
+#define MUIA_FolderRequestPopup_FolderID 1
+#define MUIA_Selected 2
+#define MUIF_NONE 0
+#define MSG_OkayReq 1
+#define MSG_CO_IMAP_SENT_SELECT_FOLDER 2
+#define tr(message) (message)
+#define _app(obj) (obj)
+#define _win(obj) (obj)
+struct MailServerNode { struct MailServerNode *next; int active, id; };
+struct Folder { int ID, group, imapIconType; char imapAccountKey[64], imapMailbox[64]; };
+struct FolderNode { struct FolderNode *next; struct Folder *folder; };
+struct Config { struct MailServerNode *imapServerList; };
+struct Widget { int value; };
+struct Data { struct Widget *CH_IDENTITY_UPLOADSENTMAIL, *CH_IDENTITY_ALTSENTFOLDER, *PO_IDENTITY_ALTSENTFOLDER; };
+struct UserIdentityNode { int uploadSentMail; };
+static struct Config config, *CE = &config;
+static struct { struct FolderNode *folders; } global, *G = &global;
+#define IterateList(list, type, node) for ((node) = *(list); (node); (node) = (node)->next)
+#define ForEachFolderNode(list, node) for ((node) = (list); (node); (node) = (node)->next)
+#define isServerActive(server) ((server)->active)
+#define isGroupFolder(folder) ((folder)->group)
+#define LockFolderListShared(list) ((void)0)
+#define UnlockFolderList(list) ((void)0)
+#define GetMUICheck(widget) ((widget)->value)
+#define xget(widget, attr) ((void)(attr), (widget)->value)
+#define nnset(widget, attr, val) ((void)(attr), (widget)->value = (val))
+static int warnings;
+static void MUI_Request(void *app, void *win, int flags, void *title, int buttons, int message) {
+  (void)app; (void)win; (void)flags; (void)title; (void)buttons;
+  assert(message == MSG_CO_IMAP_SENT_SELECT_FOLDER);
+  warnings++;
+}
+static void BuildIMAPFolderNames(const struct MailServerNode *server, const char *mailbox,
+                                 char *key, size_t keySize, char *name, size_t nameSize) {
+  (void)mailbox; (void)name; (void)nameSize;
+  snprintf(key, keySize, "account-%d", server->id);
+}
+'''
+        main = r'''
+static void toggle(struct Data *data, struct UserIdentityNode *uin) {
+  void *obj = NULL;
+'''
+        main += auto_select + r'''
+}
+int main(void) {
+  struct MailServerNode second = { NULL, 0, 2 }, first = { &second, 1, 1 };
+  struct Folder sent = { 7, 0, FT_SENT, "account-1", "Sent Items" };
+  struct Folder other = { 8, 0, FT_SENT, "account-2", "Sent" };
+  struct FolderNode otherNode = { NULL, &other }, sentNode = { &otherNode, &sent };
+  struct Widget upload = { 1 }, alternate = { 0 }, popup = { 0 };
+  struct Data data = { &upload, &alternate, &popup };
+  struct UserIdentityNode identity = { 0 };
+  CE->imapServerList = &first;
+  G->folders = &sentNode;
+  toggle(&data, &identity);
+  assert(alternate.value == 1 && popup.value == 7);
+  popup.value = 42; alternate.value = 1;
+  toggle(&data, &identity);
+  assert(alternate.value == 1 && popup.value == 42);
+  alternate.value = 0; popup.value = 42; identity.uploadSentMail = 1;
+  toggle(&data, &identity);
+  assert(alternate.value == 0 && popup.value == 42);
+  identity.uploadSentMail = 0; upload.value = 0;
+  toggle(&data, &identity);
+  assert(alternate.value == 0 && popup.value == 42);
+  upload.value = 1; popup.value = 0; second.active = 1;
+  toggle(&data, &identity);
+  assert(alternate.value == 1 && popup.value == 0 && warnings == 1);
+  alternate.value = 0; second.active = 0; strcpy(other.imapAccountKey, "account-1");
+  toggle(&data, &identity);
+  assert(alternate.value == 1 && popup.value == 0 && warnings == 2);
+  alternate.value = 0; strcpy(other.imapAccountKey, "account-2"); sent.imapMailbox[0] = '\0';
+  toggle(&data, &identity);
+  assert(alternate.value == 1 && popup.value == 0 && warnings == 3);
+  strcpy(sent.imapMailbox, "Sent Items"); alternate.value = 1;
+  toggle(&data, &identity);
+  assert(alternate.value == 1 && popup.value == 7);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.c"
+            executable = pathlib.Path(tmp) / "test"
+            path.write_text(harness + helper + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_upload_opt_in_is_exposed_and_used_only_for_saved_sent_mail(self):
         config_page = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
         smtp = (ROOT / "src/tcp/smtp.c").read_text()
