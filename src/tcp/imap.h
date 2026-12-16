@@ -182,6 +182,21 @@ enum IMAPIdleConnectResult
 enum IMAPIdleConnectResult ConnectIMAPIdleInbox(struct MailServerNode *server,
     struct Connection **connection, int *commandNumber);
 
+enum IMAPIdleListenerResult
+{
+  IMAP_IDLE_LISTENER_STOPPED,
+  IMAP_IDLE_LISTENER_REJECTED,
+  IMAP_IDLE_LISTENER_ABORTED,
+  IMAP_IDLE_LISTENER_DISCONNECTED,
+  IMAP_IDLE_LISTENER_ERROR
+};
+
+// Run on a worker with no existing thread timer. Wakeup requests a graceful
+// stop; abort closes immediately. notify must enqueue a coalesced Inbox sync
+// without blocking and return FALSE if the request could not be retained.
+enum IMAPIdleListenerResult RunIMAPIdleListener(struct Connection *conn,
+    int *commandNumber, BOOL (*notify)(void *), void *context);
+
 #define IMAP_STATE_FILE ".imap-sync"
 #define IMAP_STATE_BACKUP ".imap-sync.bak"
 #define IMAP_STATE_TEMP ".imap-sync.tmp"

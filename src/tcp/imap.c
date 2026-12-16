@@ -20,6 +20,7 @@
 #include <clib/alib_protos.h>
 #include <mui/NList_mcc.h>
 #include <proto/dos.h>
+#include <proto/exec.h>
 #include <proto/intuition.h>
 #include <proto/muimaster.h>
 
@@ -45,6 +46,7 @@
 #include "MailServers.h"
 #include "MethodStack.h"
 #include "Requesters.h"
+#include "Threads.h"
 #include "tcp/Connection.h"
 #include "tcp/imap.h"
 #include "tcp/ssl.h"
@@ -3737,5 +3739,171 @@ enum IMAPIdleConnectResult ConnectIMAPIdleInbox(struct MailServerNode *server,
   }
 
   DeleteConnection(conn);
+  return result;
+}
+
+static void RestartIMAPIdleTimer(ULONG timerMask, ULONG seconds)
+{
+  StopThreadTimer();
+  SetSignal(0UL, timerMask);
+  StartThreadTimer(seconds, 0);
+}
+
+enum IMAPIdleListenerResult RunIMAPIdleListener(struct Connection *conn,
+    int *commandNumber, BOOL (*notify)(void *), void *context)
+{
+  struct IMAPIdleExchange *exchange;
+  struct timeval timeout;
+  enum IMAPIdleListenerResult result = IMAP_IDLE_LISTENER_ERROR;
+  ULONG timerMask, abortMask, wakeupMask, signalMask;
+  LONG timerBit;
+  BOOL stopping = FALSE;
+
+  if(conn == NULL || commandNumber == NULL || notify == NULL || IsMainThread())
+    return result;
+  if((exchange = calloc(1, sizeof(*exchange))) == NULL)
+  {
+    E(DBF_NET, "could not allocate IMAP IDLE exchange");
+    return result;
+  }
+  if(InitThreadTimer() == FALSE)
+  {
+    E(DBF_NET, "could not initialize IMAP IDLE timer");
+    free(exchange);
+    return result;
+  }
+  timerBit = ThreadTimerSignal();
+  if(timerBit < 0 || (ULONG)timerBit >= sizeof(ULONG) * CHAR_BIT ||
+     ThreadAbortSignal() >= sizeof(ULONG) * CHAR_BIT ||
+     ThreadWakeupSignal() >= sizeof(ULONG) * CHAR_BIT)
+  {
+    E(DBF_NET, "invalid IMAP IDLE signal");
+    CleanupThreadTimer();
+    free(exchange);
+    return result;
+  }
+
+  timerMask = 1UL << timerBit;
+  abortMask = 1UL << ThreadAbortSignal();
+  wakeupMask = 1UL << ThreadWakeupSignal();
+  signalMask = timerMask | abortMask | wakeupMask;
+  timeout.tv_sec = 29 * 60;
+  timeout.tv_usec = 0;
+
+  while(stopping == FALSE)
+  {
+    if(ThreadWasAborted())
+    {
+      result = IMAP_IDLE_LISTENER_ABORTED;
+      break;
+    }
+    if(SetSignal(0UL, wakeupMask) & wakeupMask)
+    {
+      result = IMAP_IDLE_LISTENER_STOPPED;
+      break;
+    }
+    if(StartIMAPIdleExchange(exchange, conn, commandNumber) == FALSE)
+      break;
+    RestartIMAPIdleTimer(timerMask, 60);
+
+    while(TRUE)
+    {
+      enum IMAPIdleExchangeResult step;
+      enum IMAPIdlePhase previous;
+      ULONG signals = 0;
+
+      if(ThreadWasAborted())
+      {
+        result = IMAP_IDLE_LISTENER_ABORTED;
+        goto out;
+      }
+
+      previous = exchange->state.phase;
+      step = AdvanceIMAPIdleExchange(exchange, conn, &timeout, signalMask, &signals);
+      if(previous == IMAP_IDLE_SEND_DONE && step == IMAP_IDLE_EXCHANGE_PROGRESS)
+        RestartIMAPIdleTimer(timerMask, 60);
+
+      if(step == IMAP_IDLE_EXCHANGE_PROGRESS && exchange->state.syncNeeded)
+      {
+        if(notify(context) == FALSE)
+        {
+          E(DBF_NET, "could not retain IMAP IDLE change notification");
+          goto out;
+        }
+        exchange->state.syncNeeded = FALSE;
+      }
+      else if(step == IMAP_IDLE_EXCHANGE_ESTABLISHED)
+      {
+        RestartIMAPIdleTimer(timerMask, 27 * 60);
+        if(stopping == FALSE && notify(context) == FALSE)
+        {
+          E(DBF_NET, "could not retain IMAP IDLE catch-up request");
+          goto out;
+        }
+      }
+      else if(step == IMAP_IDLE_EXCHANGE_SIGNAL)
+      {
+        if(signals & abortMask)
+        {
+          result = IMAP_IDLE_LISTENER_ABORTED;
+          goto out;
+        }
+        if(signals & wakeupMask)
+        {
+          stopping = TRUE;
+          StopIMAPIdle(&exchange->state);
+        }
+        if(signals & timerMask)
+        {
+          if(exchange->state.phase == IMAP_IDLE_WAIT_CONTINUATION ||
+             exchange->state.phase == IMAP_IDLE_WAIT_COMPLETION)
+          {
+            W(DBF_NET, "IMAP IDLE response timed out");
+            goto out;
+          }
+          StopIMAPIdle(&exchange->state);
+        }
+      }
+      else if(step == IMAP_IDLE_EXCHANGE_COMPLETE)
+      {
+        if(exchange->state.syncNeeded && notify(context) == FALSE)
+        {
+          E(DBF_NET, "could not retain IMAP IDLE change notification");
+          goto out;
+        }
+        if(stopping)
+          result = IMAP_IDLE_LISTENER_STOPPED;
+        break;
+      }
+      else if(step == IMAP_IDLE_EXCHANGE_REJECTED)
+      {
+        result = IMAP_IDLE_LISTENER_REJECTED;
+        goto out;
+      }
+      else if(step == IMAP_IDLE_EXCHANGE_ABORTED)
+      {
+        result = IMAP_IDLE_LISTENER_ABORTED;
+        goto out;
+      }
+      else if(step == IMAP_IDLE_EXCHANGE_CLOSED)
+      {
+        result = IMAP_IDLE_LISTENER_DISCONNECTED;
+        goto out;
+      }
+      else if(step == IMAP_IDLE_EXCHANGE_TIMEOUT)
+      {
+        W(DBF_NET, "IMAP IDLE wait timed out");
+        goto out;
+      }
+      else if(step == IMAP_IDLE_EXCHANGE_ERROR)
+        goto out;
+    }
+  }
+
+out:
+  StopThreadTimer();
+  SetSignal(0UL, timerMask);
+  CleanupThreadTimer();
+  free(exchange);
   return result;
 }

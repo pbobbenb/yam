@@ -84,7 +84,8 @@ int main(void) {
                         source.index("static BOOL ValidIMAPUploadRecord(")]
         capabilities = source[source.index("struct IMAPCapabilityData\n"):
                               source.index("int MoveIMAPMessagesToTrash(")]
-        connect = source[source.index("enum IMAPIdleConnectResult ConnectIMAPIdleInbox("):]
+        connect_start = source.index("enum IMAPIdleConnectResult ConnectIMAPIdleInbox(")
+        connect = source[connect_start:source.index("static void RestartIMAPIdleTimer", connect_start)]
         connection_source = (ROOT / "src/tcp/Connection.c").read_text()
         snapshot = connection_source[connection_source.index("BOOL SnapshotIMAPConnectionServer("):
                                      connection_source.index("/// CheckSingleInterface")]
