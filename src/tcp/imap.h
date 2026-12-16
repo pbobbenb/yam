@@ -108,6 +108,32 @@ enum IMAPMailboxKind
   IMAP_MAILBOX_ARCHIVE
 };
 
+enum IMAPIdlePhase
+{
+  IMAP_IDLE_WAIT_CONTINUATION,
+  IMAP_IDLE_ACTIVE,
+  IMAP_IDLE_SEND_DONE,
+  IMAP_IDLE_WAIT_COMPLETION,
+  IMAP_IDLE_COMPLETE,
+  IMAP_IDLE_REJECTED,
+  IMAP_IDLE_FAILED
+};
+
+struct IMAPIdleState
+{
+  char tag[16];
+  enum IMAPIdlePhase phase;
+  BOOL stopRequested;
+  BOOL syncNeeded;
+};
+
+// Feed complete CRLF-terminated response lines after sending the tagged IDLE.
+// Send DONE only in IMAP_IDLE_SEND_DONE and acknowledge the write with IMAPIdleDoneSent.
+BOOL InitIMAPIdle(struct IMAPIdleState *state, const char *tag);
+enum IMAPIdlePhase HandleIMAPIdleResponse(struct IMAPIdleState *state, const char *line);
+enum IMAPIdlePhase StopIMAPIdle(struct IMAPIdleState *state);
+BOOL IMAPIdleDoneSent(struct IMAPIdleState *state);
+
 #define IMAP_STATE_FILE ".imap-sync"
 #define IMAP_STATE_BACKUP ".imap-sync.bak"
 #define IMAP_STATE_TEMP ".imap-sync.tmp"

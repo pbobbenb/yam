@@ -2629,9 +2629,116 @@ ReconcileIMAPStatus(struct Connection *conn, int *commandNumber,
                     struct IMAPSyncRequest *request, struct IMAPUIDMapping *mapping,
                     const unsigned int serverFlags);
 
+BOOL InitIMAPIdle(struct IMAPIdleState *state, const char *tag)
+{
+  size_t length;
+  const unsigned char *p;
+
+  if(state == NULL || tag == NULL || (length = strlen(tag)) == 0 || length >= sizeof(state->tag))
+    return FALSE;
+  for(p = (const unsigned char *)tag; *p != '\0'; p++)
+    if(!isalnum(*p))
+      return FALSE;
+  memset(state, 0, sizeof(*state));
+  memcpy(state->tag, tag, length + 1);
+  state->phase = IMAP_IDLE_WAIT_CONTINUATION;
+  return TRUE;
+}
+
+static BOOL IMAPIdleToken(const char *text, const char *token)
+{
+  size_t length = strlen(token);
+  return strnicmp(text, token, length) == 0 &&
+         (text[length] == ' ' || text[length] == '\r' || text[length] == '\n');
+}
+
+enum IMAPIdlePhase HandleIMAPIdleResponse(struct IMAPIdleState *state, const char *line)
+{
+  size_t length;
+  size_t tagLength;
+  const char *cursor;
+
+  if(state == NULL)
+    return IMAP_IDLE_FAILED;
+  if(state->phase == IMAP_IDLE_COMPLETE || state->phase == IMAP_IDLE_REJECTED ||
+     state->phase == IMAP_IDLE_FAILED)
+    return state->phase;
+
+  if(line == NULL || (length = strlen(line)) < 2 ||
+     line[length - 2] != '\r' || line[length - 1] != '\n' ||
+     memchr(line, '\r', length - 2) != NULL || memchr(line, '\n', length - 2) != NULL)
+    return state->phase = IMAP_IDLE_FAILED;
+
+  if(line[0] == '*' && line[1] == ' ')
+  {
+    cursor = line + 2;
+    if(IMAPIdleToken(cursor, "BYE"))
+      return state->phase = IMAP_IDLE_FAILED;
+
+    if(isdigit((unsigned char)*cursor))
+    {
+      while(isdigit((unsigned char)*cursor))
+        cursor++;
+      if(*cursor == ' ')
+      {
+        cursor++;
+        if(IMAPIdleToken(cursor, "EXISTS") || IMAPIdleToken(cursor, "EXPUNGE") ||
+           IMAPIdleToken(cursor, "FETCH"))
+        {
+          state->syncNeeded = TRUE;
+          if(state->phase == IMAP_IDLE_ACTIVE)
+            state->phase = IMAP_IDLE_SEND_DONE;
+        }
+      }
+    }
+    return state->phase;
+  }
+
+  if(line[0] == '+' && (line[1] == ' ' || line[1] == '\r'))
+  {
+    if(state->phase != IMAP_IDLE_WAIT_CONTINUATION)
+      return state->phase = IMAP_IDLE_FAILED;
+    state->phase = state->syncNeeded || state->stopRequested ?
+                   IMAP_IDLE_SEND_DONE : IMAP_IDLE_ACTIVE;
+    return state->phase;
+  }
+
+  tagLength = strlen(state->tag);
+  if(length > tagLength && strncmp(line, state->tag, tagLength) == 0 && line[tagLength] == ' ')
+  {
+    cursor = line + tagLength + 1;
+    if(IMAPIdleToken(cursor, "NO") || IMAPIdleToken(cursor, "BAD"))
+      return state->phase = IMAP_IDLE_REJECTED;
+    if(state->phase == IMAP_IDLE_WAIT_COMPLETION && IMAPIdleToken(cursor, "OK"))
+      return state->phase = IMAP_IDLE_COMPLETE;
+  }
+
+  return state->phase = IMAP_IDLE_FAILED;
+}
+
+enum IMAPIdlePhase StopIMAPIdle(struct IMAPIdleState *state)
+{
+  if(state == NULL)
+    return IMAP_IDLE_FAILED;
+  if(state->phase == IMAP_IDLE_WAIT_CONTINUATION)
+    state->stopRequested = TRUE;
+  else if(state->phase == IMAP_IDLE_ACTIVE)
+    state->phase = IMAP_IDLE_SEND_DONE;
+  return state->phase;
+}
+
+BOOL IMAPIdleDoneSent(struct IMAPIdleState *state)
+{
+  if(state == NULL || state->phase != IMAP_IDLE_SEND_DONE)
+    return FALSE;
+  state->phase = IMAP_IDLE_WAIT_COMPLETION;
+  return TRUE;
+}
+
 struct IMAPCapabilityData
 {
   BOOL moveSupported;
+  BOOL idleSupported;
 };
 
 static BOOL CollectIMAPCapabilities(const char *line, void *data)
@@ -2656,6 +2763,8 @@ static BOOL CollectIMAPCapabilities(const char *line, void *data)
     length = (size_t)(cursor - start);
     if(length == 4 && strnicmp(start, "MOVE", length) == 0)
       capabilities->moveSupported = TRUE;
+    else if(length == 4 && strnicmp(start, "IDLE", length) == 0)
+      capabilities->idleSupported = TRUE;
   }
 
   return TRUE;
@@ -2665,7 +2774,7 @@ int MoveIMAPMessagesToTrash(struct MailServerNode *msn, struct IMAPDeleteBatch *
 {
   struct Connection *conn = NULL;
   struct IMAPSyncRequest request;
-  struct IMAPCapabilityData capabilities = { FALSE };
+  struct IMAPCapabilityData capabilities = { 0 };
   struct IMAPSelection selection = { 0, 0 };
   BOOL began = FALSE;
   BOOL success = FALSE;
