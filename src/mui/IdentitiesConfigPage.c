@@ -47,6 +47,7 @@
 #include "mui/MailServerChooser.h"
 #include "mui/PGPKeyPopup.h"
 #include "mui/SignatureChooser.h"
+#include "mui/TCPIPConfigPage.h"
 
 #include "Config.h"
 #include "FolderList.h"
@@ -61,6 +62,7 @@
 /* CLASSDATA
 struct Data
 {
+  Object *PG_SERVERS;
   Object *LV_IDENTITY;
   Object *BT_IADD;
   Object *BT_IDEL;
@@ -143,6 +145,7 @@ static int FindAutomaticIMAPSentFolder(const struct Config *config)
 /// OVERLOAD(OM_NEW)
 OVERLOAD(OM_NEW)
 {
+  static const char *sections[3];
   static const char *rtitles[5];
   static const char *quotePosition[3];
   static const char *signaturePosition[3];
@@ -181,8 +184,13 @@ OVERLOAD(OM_NEW)
   Object *CH_IDENTITY_PGPSIGN_ENC;
   Object *CH_IDENTITY_PGPENC_ALL;
   Object *CH_IDENTITY_PGPENC_SELF;
+  Object *PG_SERVERS;
 
   ENTER();
+
+  sections[0] = tr(MSG_CO_CRDIDENTITIES);
+  sections[1] = tr(MSG_CO_MAIL_SERVERS);
+  sections[2] = NULL;
 
   rtitles[0] = tr(MSG_CO_IDENTITY_REGISTER_SETTINGS);
   rtitles[1] = tr(MSG_CO_IDENTITY_REGISTER_COMPOSE);
@@ -202,7 +210,9 @@ OVERLOAD(OM_NEW)
     MUIA_ConfigPage_Page, cp_Identities,
     MUIA_ConfigPage_UseScrollgroup, FALSE,
     MUIA_ConfigPage_AddSpacer, FALSE,
-    MUIA_ConfigPage_Contents, HGroup,
+    MUIA_ConfigPage_Contents, RegisterGroup(sections),
+    MUIA_CycleChain, TRUE,
+    Child, HGroup,
       GroupSpacing(0),
       Child, VGroup,
         MUIA_HorizWeight, 30,
@@ -443,10 +453,13 @@ OVERLOAD(OM_NEW)
       End,
 
     End,
+    Child, PG_SERVERS = TCPIPConfigPageObject, End,
+    End,
   TAG_MORE, inittags(msg))) != NULL)
   {
     GETDATA;
 
+    data->PG_SERVERS =                 PG_SERVERS;
     data->LV_IDENTITY =                LV_IDENTITY;
     data->BT_IADD =                    BT_IADD;
     data->BT_IDEL =                    BT_IDEL;
@@ -559,6 +572,7 @@ OVERLOAD(OM_NEW)
     DoMethod(BT_IDEL,         MUIM_Notify, MUIA_Pressed, FALSE, obj, 1, METHOD(DeleteIdentityEntry));
     DoMethod(BT_IDENTITYUP,   MUIM_Notify, MUIA_Pressed, FALSE, LV_IDENTITY, 3, MUIM_NList_Move, MUIV_NList_Move_Selected, MUIV_NList_Move_Previous);
     DoMethod(BT_IDENTITYDOWN, MUIM_Notify, MUIA_Pressed, FALSE, LV_IDENTITY, 3, MUIM_NList_Move, MUIV_NList_Move_Selected, MUIV_NList_Move_Next);
+    DoMethod(PG_SERVERS, MUIM_Notify, MUIA_ConfigPage_ConfigUpdate, MUIV_EveryTime, obj, 2, MUIM_ConfigPage_ConfigUpdate, MUIV_TriggerValue);
   }
 
   RETURN((IPTR)obj);
@@ -574,6 +588,8 @@ OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
   struct UserIdentityNode *uin;
 
   ENTER();
+
+  DoMethod(data->PG_SERVERS, MUIM_ConfigPage_ConfigToGUI);
 
   // clear the lists first
   set(data->LV_IDENTITY, MUIA_NList_Quiet, TRUE);
@@ -612,6 +628,7 @@ OVERLOAD(MUIM_ConfigPage_GUIToConfig)
   ENTER();
 
   // bring NList elements and Exec list elements into sync
+  DoMethod(data->PG_SERVERS, MUIM_ConfigPage_GUIToConfig);
   SortNListToExecList(data->LV_IDENTITY, &CE->userIdentityList);
 
   RETURN(0);
@@ -629,9 +646,10 @@ OVERLOAD(MUIM_ConfigPage_ConfigUpdate)
 
   switch(sourcePage)
   {
-    case cp_TCPIP:
+    case cp_Identities:
     {
       DoMethod(data->CY_IDENTITY_MAILSERVER, MUIM_MailServerChooser_UpdateMailServers);
+      DoMethod(obj, METHOD(IdentityToGUI));
     }
     break;
 

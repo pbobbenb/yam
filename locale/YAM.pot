@@ -10135,3 +10135,23 @@ msgstr "YAM could not choose an IMAP 'Sent' folder automatically. Please select 
 msgctxt "MSG_CO_IMAP_IDLE (2603//)"
 msgid "Use IMAP IDLE"
 msgstr "Use IMAP IDLE"
+
+msgctxt "MSG_CO_MAIL_SERVERS (2604//)"
+msgid "Shared mail servers"
+msgstr "Shared mail servers"
+
+msgctxt "MSG_CO_SHOW_POP3_SETTINGS (2605//)"
+msgid "Show POP3 settings"
+msgstr "Show POP3 settings"
+
+msgctxt "MSG_CO_SHOW_IMAP_SETTINGS (2606//)"
+msgid "Show IMAP settings"
+msgstr "Show IMAP settings"
+
+msgctxt "MSG_CO_POP3_TAB (2607//)"
+msgid "POP3"
+msgstr "POP3"
+
+msgctxt "MSG_CO_SMTP_TAB (2608//)"
+msgid "SMTP"
+msgstr "SMTP"

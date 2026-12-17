@@ -21,8 +21,8 @@
  YAM Official Support Site : http://www.yam.ch
  YAM OpenSource project     : https://github.com/jens-maus/yam/
 
- Superclass:  MUIC_ConfigPage
- Description: "TCP/IP" configuration page
+ Superclass:  MUIC_Group
+ Description: Shared mail server settings
 
 ***************************************************************************/
 
@@ -59,6 +59,12 @@
 /* CLASSDATA
 struct Data
 {
+  Object *CH_SHOWPOP3;
+  Object *CH_SHOWIMAP;
+  Object *BT_SHOWPOP3;
+  Object *BT_SHOWIMAP;
+  Object *PG_SERVERS;
+  BOOL visibilityInitialized;
   Object *GR_POP3_VIRTROOT;
   Object *LV_POP3;
   Object *BT_PADD;
@@ -145,7 +151,13 @@ OVERLOAD(OM_NEW)
   static const char *smtpAuthMethods[7];
   static const char *pop3AuthMethods[3];
   static const char *preselectionModes[5];
-  static const char *rtitles[4];
+  Object *CH_SHOWPOP3;
+  Object *CH_SHOWIMAP;
+  Object *BT_SHOWPOP3;
+  Object *BT_SHOWIMAP;
+  Object *BT_SHOWSMTP;
+  Object *TX_PROTOCOL;
+  Object *PG_SERVERS;
   Object *GR_POP3_VIRTROOT;
   Object *LV_POP3;
   Object *BT_PADD;
@@ -251,18 +263,26 @@ OVERLOAD(OM_NEW)
   preselectionModes[PSM_ALWAYSLARGE] = tr(MSG_CO_PSAlwaysFast);
   preselectionModes[4] = NULL;
 
-  rtitles[0] = tr(MSG_CO_ReceiveMail);
-  rtitles[1] = tr(MSG_CO_IMAP);
-  rtitles[2] = tr(MSG_CO_SendMail);
-  rtitles[3] = NULL;
-
   if((obj = DoSuperNew(cl, obj,
     MUIA_HelpNode, "Configuration#TCPIP",
-    MUIA_ConfigPage_Page, cp_TCPIP,
-    MUIA_ConfigPage_UseScrollgroup, FALSE,
-    MUIA_ConfigPage_AddSpacer, FALSE,
-    MUIA_ConfigPage_Contents, RegisterGroup(rtitles),
-      MUIA_CycleChain, TRUE,
+    MUIA_Group_Horiz, FALSE,
+    Child, HGroup,
+      Child, MakeCheckGroup(&CH_SHOWPOP3, tr(MSG_CO_SHOW_POP3_SETTINGS)),
+      Child, MakeCheckGroup(&CH_SHOWIMAP, tr(MSG_CO_SHOW_IMAP_SETTINGS)),
+      Child, HSpace(0),
+    End,
+    Child, HGroup,
+      Child, BT_SHOWPOP3 = MakeButton(tr(MSG_CO_POP3_TAB)),
+      Child, BT_SHOWIMAP = MakeButton(tr(MSG_CO_IMAP)),
+      Child, BT_SHOWSMTP = MakeButton(tr(MSG_CO_SMTP_TAB)),
+      Child, HSpace(0),
+    End,
+    Child, TX_PROTOCOL = TextObject,
+      MUIA_Text_PreParse, "\033b",
+      MUIA_Text_Contents, tr(MSG_CO_SMTP_TAB),
+    End,
+    Child, PG_SERVERS = PageGroup,
+      MUIA_Group_ActivePage, 2,
 
       // Receive MailServer List (POP3/IMAP)
       Child, ScrollgroupObject,
@@ -674,6 +694,11 @@ OVERLOAD(OM_NEW)
   {
     GETDATA;
 
+    data->CH_SHOWPOP3 =               CH_SHOWPOP3;
+    data->CH_SHOWIMAP =               CH_SHOWIMAP;
+    data->BT_SHOWPOP3 =               BT_SHOWPOP3;
+    data->BT_SHOWIMAP =               BT_SHOWIMAP;
+    data->PG_SERVERS =                PG_SERVERS;
     data->GR_POP3_VIRTROOT =          GR_POP3_VIRTROOT;
     data->LV_POP3 =                   LV_POP3;
     data->BT_PADD =                   BT_PADD;
@@ -748,6 +773,15 @@ OVERLOAD(OM_NEW)
     #endif // __amigaos4__
     data->GR_POP3_SSLCERTWARNINGS =   GR_POP3_SSLCERTWARNINGS;
     data->GR_SMTP_SSLCERTWARNINGS =   GR_SMTP_SSLCERTWARNINGS;
+
+    DoMethod(CH_SHOWPOP3, MUIM_Notify, MUIA_Selected, MUIV_EveryTime, obj, 2, METHOD(UpdateProtocolVisibility), CH_SHOWPOP3);
+    DoMethod(CH_SHOWIMAP, MUIM_Notify, MUIA_Selected, MUIV_EveryTime, obj, 2, METHOD(UpdateProtocolVisibility), CH_SHOWIMAP);
+    DoMethod(BT_SHOWPOP3, MUIM_Notify, MUIA_Pressed, FALSE, PG_SERVERS, 3, MUIM_Set, MUIA_Group_ActivePage, 0);
+    DoMethod(BT_SHOWIMAP, MUIM_Notify, MUIA_Pressed, FALSE, PG_SERVERS, 3, MUIM_Set, MUIA_Group_ActivePage, 1);
+    DoMethod(BT_SHOWSMTP, MUIM_Notify, MUIA_Pressed, FALSE, PG_SERVERS, 3, MUIM_Set, MUIA_Group_ActivePage, 2);
+    DoMethod(PG_SERVERS, MUIM_Notify, MUIA_Group_ActivePage, 0, TX_PROTOCOL, 3, MUIM_Set, MUIA_Text_Contents, tr(MSG_CO_POP3_TAB));
+    DoMethod(PG_SERVERS, MUIM_Notify, MUIA_Group_ActivePage, 1, TX_PROTOCOL, 3, MUIM_Set, MUIA_Text_Contents, tr(MSG_CO_IMAP));
+    DoMethod(PG_SERVERS, MUIM_Notify, MUIA_Group_ActivePage, 2, TX_PROTOCOL, 3, MUIM_Set, MUIA_Text_Contents, tr(MSG_CO_SMTP_TAB));
 
     SetHelp(ST_SMTPDESC,               MSG_HELP_CO_ST_SMTPDESC);
     SetHelp(ST_SMTPHOST,               MSG_HELP_CO_ST_SMTPHOST);
@@ -879,6 +913,7 @@ OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
   int numPOP = 0;
   int numIMAP = 0;
   int numSMTP = 0;
+  BOOL configuredPOP = FALSE;
   struct MailServerNode *msn;
 
   ENTER();
@@ -896,6 +931,9 @@ OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
   IterateList(&CE->pop3ServerList, struct MailServerNode *, msn)
   {
     DoMethod(data->LV_POP3, MUIM_NList_InsertSingle, msn, MUIV_NList_Insert_Bottom);
+    if(msn->hostname[0] != '\0' || msn->username[0] != '\0' ||
+       msn->password[0] != '\0' || msn->description[0] != '\0')
+      configuredPOP = TRUE;
     numPOP++;
   }
   IterateList(&CE->smtpServerList, struct MailServerNode *, msn)
@@ -922,7 +960,40 @@ OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
   set(data->BT_IDEL, MUIA_Disabled, numIMAP == 0);
   set(data->BT_SDEL, MUIA_Disabled, numSMTP < 2);
 
+  if(data->visibilityInitialized == FALSE)
+  {
+    nnset(data->CH_SHOWPOP3, MUIA_Selected, configuredPOP || numPOP > 1);
+    nnset(data->CH_SHOWIMAP, MUIA_Selected, numIMAP > 0);
+    DoMethod(obj, METHOD(UpdateProtocolVisibility), NULL);
+    if(configuredPOP || numPOP > 1)
+      set(data->PG_SERVERS, MUIA_Group_ActivePage, 0);
+    else if(numIMAP > 0)
+      set(data->PG_SERVERS, MUIA_Group_ActivePage, 1);
+    data->visibilityInitialized = TRUE;
+  }
+
   RETURN(0);
+  return 0;
+}
+
+///
+/// DECLARE(UpdateProtocolVisibility)
+DECLARE(UpdateProtocolVisibility) // Object *checkbox
+{
+  GETDATA;
+  BOOL showPOP = GetMUICheck(data->CH_SHOWPOP3);
+  BOOL showIMAP = GetMUICheck(data->CH_SHOWIMAP);
+  ULONG active = xget(data->PG_SERVERS, MUIA_Group_ActivePage);
+
+  set(data->BT_SHOWPOP3, MUIA_ShowMe, showPOP);
+  set(data->BT_SHOWIMAP, MUIA_ShowMe, showIMAP);
+  if(msg->checkbox == data->CH_SHOWPOP3 && showPOP)
+    set(data->PG_SERVERS, MUIA_Group_ActivePage, 0);
+  else if(msg->checkbox == data->CH_SHOWIMAP && showIMAP)
+    set(data->PG_SERVERS, MUIA_Group_ActivePage, 1);
+  else if((active == 0 && !showPOP) || (active == 1 && !showIMAP))
+    set(data->PG_SERVERS, MUIA_Group_ActivePage, 2);
+
   return 0;
 }
 
@@ -1541,7 +1612,7 @@ DECLARE(GUIToIMAP)
         snprintf(msn->description, sizeof(msn->description), "%s@%s", msn->username, msn->hostname);
 
       set(data->CY_IMAPSECURE, MUIA_Disabled, G->sslCtx == NULL || msn->useCount > 0);
-      set(obj, MUIA_ConfigPage_ConfigUpdate, cp_TCPIP);
+      set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Identities);
       DoMethod(data->LV_IMAP, MUIM_NList_Redraw, p);
     }
   }
@@ -1955,7 +2026,7 @@ DECLARE(GUIToSMTP)
       // we also have to update the SMTP Server Array
       // in case the user changes to the Identities
       // config page
-      set(obj, MUIA_ConfigPage_ConfigUpdate, cp_TCPIP);
+      set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Identities);
 
       // redraw the list
       DoMethod(data->LV_SMTP, MUIM_NList_Redraw, p);
@@ -2046,6 +2117,7 @@ DECLARE(AddSMTPEntry)
     // set as the new active object of the window as that gadget will be used
     // to automatically set the account name.
     set(data->LV_SMTP, MUIA_NList_Active, MUIV_List_Active_Bottom);
+    set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Identities);
     set(_win(obj), MUIA_Window_ActiveObject, data->ST_SMTPHOST);
   }
 
@@ -2068,12 +2140,22 @@ DECLARE(DeleteSMTPEntry)
   if(msn != NULL &&
      xget(data->LV_SMTP, MUIA_NList_Entries) > 1)
   {
+    struct UserIdentityNode *uin;
+    struct MailServerNode *replacement;
+
     DoMethod(data->LV_SMTP, MUIM_NList_Remove, MUIV_NList_Remove_Active);
 
     // remove it from the internal mail server list as well.
     Remove((struct Node *)msn);
+    replacement = GetMailServer(&CE->smtpServerList, 0);
+    IterateList(&CE->userIdentityList, struct UserIdentityNode *, uin)
+    {
+      if(uin->smtpServer == msn)
+        uin->smtpServer = replacement;
+    }
 
     FreeSysObject(ASOT_NODE, msn);
+    set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Identities);
   }
 
   RETURN(0);

@@ -103,7 +103,7 @@ Relevant commits include:
 - Added optional configurable periodic Inbox polling for 1–240 minutes.
 - Polling is disabled by default.
 - Existing synchronization is used for periodic checks.
-- Polling preferences are persisted and exposed in the TCP/IP config page.
+- Polling preferences are persisted and exposed in the shared mail server settings.
 - Polling state and timers are restarted safely after configuration changes and at startup.
 
 Relevant commits:
@@ -152,7 +152,7 @@ Relevant commits include:
 
 ## Configuration behavior
 
-The TCP/IP account page now exposes:
+The shared mail server settings under Identities expose:
 
 - IMAP account enable/disable
 - Periodic Inbox checking

@@ -59,7 +59,6 @@ OVERLOAD(OM_NEW)
   page = (enum ConfigPage)GetTagData(ATTR(Page), (IPTR)cp_Max, inittags(msg));
   switch(page)
   {
-    case cp_TCPIP:        imageID = "config_network_big";    image = CI_NETWORKBIG;    title = tr(MSG_CO_TCPIP_TITLE);      summary = tr(MSG_CO_TCPIP_SUMMARY);      break;
     case cp_Identities:   imageID = "config_identities_big"; image = CI_IDENTITIESBIG; title = tr(MSG_CO_IDENTITIES_TITLE); summary = tr(MSG_CO_IDENTITIES_SUMMARY); break;
     case cp_Filters:      imageID = "config_filters_big";    image = CI_FILTERSBIG;    title = tr(MSG_CO_FILTER_TITLE);     summary = tr(MSG_CO_FILTER_SUMMARY);     break;
     case cp_Spam:         imageID = "config_spam_big";       image = CI_SPAMBIG;       title = tr(MSG_CO_SPAMFILTER_TITLE); summary = tr(MSG_CO_SPAMFILTER_SUMMARY); break;

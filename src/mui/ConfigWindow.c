@@ -52,7 +52,6 @@
 #include "mui/SignatureConfigPage.h"
 #include "mui/SpamConfigPage.h"
 #include "mui/StartupQuitConfigPage.h"
-#include "mui/TCPIPConfigPage.h"
 #include "mui/UpdateConfigPage.h"
 #include "mui/WriteConfigPage.h"
 #include "mui/YAMApplication.h"
@@ -181,7 +180,7 @@ OVERLOAD(OM_NEW)
 
   ENTER();
 
-  for(i = cp_TCPIP; i < cp_Max; i++)
+  for(i = cp_Identities; i < cp_Max; i++)
   {
     page[i].Offset = i;
     pages[i] = &page[i];
@@ -189,7 +188,6 @@ OVERLOAD(OM_NEW)
   pages[cp_Max] = NULL;
 
   // put some labels on our configpagelist objects
-  page[cp_TCPIP       ].PageLabel = MSG_CO_CrdTCPIP;
   page[cp_Identities  ].PageLabel = MSG_CO_CRDIDENTITIES;
   page[cp_Filters     ].PageLabel = MSG_CO_CrdFilters;
   page[cp_Spam        ].PageLabel = MSG_CO_CRDSPAMFILTER;
@@ -244,7 +242,6 @@ OVERLOAD(OM_NEW)
         Child, GR_PAGE = PageGroup,
           NoFrame,
           MUIA_Group_ActivePage, 0,
-          Child, PG_PAGES[cp_TCPIP]        = TCPIPConfigPageObject, End,
           Child, PG_PAGES[cp_Identities]   = IdentitiesConfigPageObject, End,
           Child, PG_PAGES[cp_Filters   ]   = FiltersConfigPageObject, End,
           Child, PG_PAGES[cp_Spam]         = SpamConfigPageObject, End,
@@ -309,7 +306,7 @@ OVERLOAD(OM_NEW)
     DoMethod(obj,        MUIM_Notify, MUIA_Window_CloseRequest, TRUE,            obj, 2, METHOD(Close), MUIV_ConfigWindow_Close_Cancel);
 
     // set up a cross-page notification to let all pages react on changes on all other pages
-    // currently only the TCPIP and Signature pages cause an update on the Identities page
+    // currently only the Signature page causes an update on the Identities page
     for(i = 0; i < cp_Max; i++)
     {
       LONG j;
@@ -322,8 +319,8 @@ OVERLOAD(OM_NEW)
     }
 
     // Set up the first visible page
-    DoMethod(PG_PAGES[cp_TCPIP], MUIM_ConfigPage_ConfigToGUI, CE);
-    data->visitedPages[cp_TCPIP] = TRUE;
+    DoMethod(PG_PAGES[cp_Identities], MUIM_ConfigPage_ConfigToGUI, CE);
+    data->visitedPages[cp_Identities] = TRUE;
   }
 
   RETURN((IPTR)obj);
@@ -357,7 +354,7 @@ DECLARE(ConfigToGUI) // enum ConfigPage page
 
   ENTER();
 
-  if(msg->page >= cp_TCPIP && msg->page < cp_Max)
+  if(msg->page >= cp_Identities && msg->page < cp_Max)
   {
     DoMethod(data->PG_PAGES[msg->page], MUIM_ConfigPage_ConfigToGUI, CE);
   }
@@ -374,7 +371,7 @@ DECLARE(GUIToConfig) // enum ConfigPage page
 
   ENTER();
 
-  if(msg->page >= cp_TCPIP && msg->page < cp_Max)
+  if(msg->page >= cp_Identities && msg->page < cp_Max)
   {
     DoMethod(data->PG_PAGES[msg->page], MUIM_ConfigPage_GUIToConfig);
   }
@@ -392,7 +389,7 @@ DECLARE(ChangePage) // enum ConfigPage page
 
   ENTER();
 
-  if(msg->page >= cp_TCPIP && msg->page < cp_Max)
+  if(msg->page >= cp_Identities && msg->page < cp_Max)
   {
     // save the settings of the formerly visible page first
     DoMethod(data->PG_PAGES[data->visiblePage], MUIM_ConfigPage_GUIToConfig);

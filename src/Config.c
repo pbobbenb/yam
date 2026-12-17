@@ -88,7 +88,6 @@
 #include "mui/SignatureTextEdit.h"
 #include "mui/SpamConfigPage.h"
 #include "mui/StartupQuitConfigPage.h"
-#include "mui/TCPIPConfigPage.h"
 #include "mui/UpdateConfigPage.h"
 #include "mui/WriteConfigPage.h"
 #include "mui/WriteWindow.h"
@@ -721,7 +720,7 @@ void SetDefaultConfig(struct Config *co, enum ConfigPage page)
     strlcpy(co->DefaultLocalCodeset, sysCodesetName, sizeof(co->DefaultLocalCodeset));
   }
 
-  if(page == cp_TCPIP || page == cp_AllPages)
+  if(page == cp_Identities || page == cp_AllPages)
   {
     // we have to free the POP3, IMAP and SMTP server lists
     FreeMailServerList(&co->pop3ServerList);
@@ -3545,7 +3544,7 @@ void ValidateConfig(struct Config *co, BOOL update, BOOL saveChanges)
       DoMethod(G->MA->GUI.PG_MAILLIST, MUIM_NList_Redraw, MUIV_NList_Redraw_All);
     }
 
-    if(visited[cp_TCPIP] == TRUE || updateAll == TRUE)
+    if(visited[cp_Identities] == TRUE || updateAll == TRUE)
     {
       DoMethod(G->MA->GUI.TO_TOOLBAR, MUIM_MainWindowToolbar_UpdateServerControls);
 
