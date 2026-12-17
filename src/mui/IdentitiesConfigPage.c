@@ -746,6 +746,9 @@ DECLARE(IdentityToGUI)
     struct MinList *incomingList = uin->incomingType == MST_IMAP ? &CE->imapServerList : &CE->pop3ServerList;
     struct MailServerNode *incoming = FindIncomingServer(incomingList, uin->incomingServerID);
 
+    DoMethod(data->PG_SERVERS, MUIM_TCPIPConfigPage_SelectIncomingType,
+             uin->incomingType == MST_IMAP ? MST_IMAP : MST_POP3);
+
     // all notifies here are nnset() notifies so that we don't trigger any additional
     // notify or otherwise we would run into problems.
 

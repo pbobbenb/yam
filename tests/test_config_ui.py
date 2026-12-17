@@ -372,55 +372,123 @@ int main(void) {
         self.assertIn("DoMethod(data->PG_SERVERS, MUIM_ConfigPage_GUIToConfig)", identities)
         self.assertIn("visited[cp_Identities] == TRUE || updateAll == TRUE", config)
 
-    def test_protocol_visibility_does_not_change_accounts(self):
+    def test_server_tabs_follow_identity_type_and_preserve_smtp(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
-        start = source.index("DECLARE(UpdateProtocolVisibility) // Object *checkbox")
+        start = source.index("DECLARE(SelectIncomingType) // ULONG type")
         end = source.index("\n///", start)
         implementation = source[start:end]
         harness = r'''
 #include <assert.h>
-typedef int BOOL;
 typedef unsigned long ULONG;
-typedef struct Object { ULONG selected, visible, active; } Object;
-enum { MUIA_Group_ActivePage, MUIA_ShowMe };
-struct Data { Object *CH_SHOWPOP3, *CH_SHOWIMAP, *BT_SHOWPOP3, *BT_SHOWIMAP, *PG_SERVERS; };
-struct Message { Object *checkbox; };
+typedef struct Object { ULONG active; } Object;
+enum { MUIA_Group_ActivePage };
+enum { MST_POP3 = 2, MST_IMAP };
+struct Data { Object *PG_PROTOCOL_TABS, *RG_POP3_TABS, *RG_IMAP_TABS, *PG_SERVERS; };
+struct Message { ULONG type; };
 static struct Data *current;
 #define GETDATA struct Data *data = current
 #define DECLARE(name) static int name(struct Message *msg)
-#define GetMUICheck(obj) ((obj)->selected)
 #define xget(obj, attr) ((void)(attr), (obj)->active)
 static void set(Object *obj, int attr, ULONG value) {
-  if(attr == MUIA_ShowMe) obj->visible = value;
-  else obj->active = value;
+  (void)attr; obj->active = value;
 }
+#define nnset set
 '''
         main = r'''
 int main(void) {
-  Object pop = {0}, imap = {0}, popButton = {0}, imapButton = {0}, pages = {0};
-  struct Data data = { &pop, &imap, &popButton, &imapButton, &pages };
-  struct Message msg = {0};
+  Object protocols = {0}, pop = {0}, imap = {0}, pages = {0};
+  struct Data data = { &protocols, &pop, &imap, &pages };
+  struct Message msg = {MST_IMAP};
   current = &data;
-  UpdateProtocolVisibility(&msg);
-  assert(!popButton.visible && !imapButton.visible && pages.active == 2);
-  pop.selected = 1; msg.checkbox = &pop;
-  UpdateProtocolVisibility(&msg);
-  assert(popButton.visible && !imapButton.visible && pages.active == 0);
-  imap.selected = 1; msg.checkbox = &imap;
-  UpdateProtocolVisibility(&msg);
-  assert(popButton.visible && imapButton.visible && pages.active == 1);
-  pop.selected = 0; msg.checkbox = &pop;
-  UpdateProtocolVisibility(&msg);
-  assert(!popButton.visible && imapButton.visible && pages.active == 1);
-  imap.selected = 0; msg.checkbox = &imap;
-  UpdateProtocolVisibility(&msg);
-  assert(!popButton.visible && !imapButton.visible && pages.active == 2);
+  SelectIncomingType(&msg);
+  assert(protocols.active == 1 && pages.active == 1);
+  assert(pop.active == 0 && imap.active == 0);
+  pages.active = 2; msg.type = MST_POP3;
+  SelectIncomingType(&msg);
+  assert(protocols.active == 0 && pages.active == 2);
+  assert(pop.active == 1 && imap.active == 1);
+  pages.active = 0; msg.type = MST_IMAP;
+  SelectIncomingType(&msg);
+  assert(protocols.active == 1 && pages.active == 1);
+  assert(pop.active == 0 && imap.active == 0);
   return 0;
 }
 '''
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "visibility.c"
             executable = pathlib.Path(tmp) / "visibility"
+            path.write_text(harness + implementation + main)
+            subprocess.run(
+                ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                 str(path), "-o", str(executable)],
+                check=True,
+            )
+            subprocess.run([str(executable)], check=True)
+
+    def test_create_server_opens_matching_tab(self):
+        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        start = source.index("DECLARE(CreateServer) // ULONG type")
+        end = source.index("\n///", start)
+        implementation = source[start:end]
+        harness = r'''
+#include <assert.h>
+#include <stdarg.h>
+#include <stddef.h>
+typedef unsigned long ULONG;
+enum { MST_POP3 = 2, MST_IMAP, MST_SMTP };
+enum { MUIA_Group_ActivePage, MUIA_NList_Entries };
+enum { SelectIncomingType, AddPOP3Entry, AddIMAPEntry, AddSMTPEntry, MUIM_NList_GetEntry };
+enum { MUIV_NList_GetEntry_Active };
+typedef struct Object { ULONG active, count; } Object;
+struct MailServerNode { int type; } server;
+struct Data { Object *LV_POP3, *LV_IMAP, *LV_SMTP, *RG_POP3_TABS, *RG_IMAP_TABS, *PG_SERVERS; };
+struct Message { ULONG type; struct MailServerNode **server; };
+static struct Data *current;
+#define GETDATA struct Data *data = current
+#define DECLARE(name) static int name(struct Message *msg)
+#define METHOD(name) name
+#define obj NULL
+#define MSG_CO_SERVER_CREATE_FAILED 0
+#define tr(x) (x)
+#define ER_NewError(x) assert(0)
+static ULONG xget(Object *o, int attr) { return attr == MUIA_NList_Entries ? o->count : o->active; }
+static void set(Object *o, int attr, ULONG value) { (void)attr; o->active = value; }
+#define nnset set
+static void DoMethod(Object *target, int method, ...) {
+  va_list args;
+  va_start(args, method);
+  if(method == AddPOP3Entry) current->LV_POP3->count++;
+  else if(method == AddIMAPEntry) current->LV_IMAP->count++;
+  else if(method == AddSMTPEntry) current->LV_SMTP->count++;
+  else if(method == MUIM_NList_GetEntry) {
+    (void)va_arg(args, int);
+    *va_arg(args, struct MailServerNode **) = &server;
+  }
+  (void)target;
+  va_end(args);
+}
+'''
+        main = r'''
+int main(void) {
+  Object pop = {0}, imap = {0}, smtp = {0}, popTabs = {1, 0}, imapTabs = {1, 0}, pages = {2, 0};
+  struct Data data = { &pop, &imap, &smtp, &popTabs, &imapTabs, &pages };
+  struct MailServerNode *selected = NULL;
+  struct Message msg = {MST_IMAP, &selected};
+  current = &data;
+  CreateServer(&msg);
+  assert(selected == &server && imap.count == 1 && pages.active == 1 && imapTabs.active == 0);
+  msg.type = MST_SMTP; selected = NULL;
+  CreateServer(&msg);
+  assert(selected == &server && smtp.count == 1 && pages.active == 2 && popTabs.active == 1 && imapTabs.active == 1);
+  msg.type = MST_POP3; selected = NULL;
+  CreateServer(&msg);
+  assert(selected == &server && pop.count == 1 && pages.active == 0 && popTabs.active == 0);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "create-server.c"
+            executable = pathlib.Path(tmp) / "create-server"
             path.write_text(harness + implementation + main)
             subprocess.run(
                 ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
