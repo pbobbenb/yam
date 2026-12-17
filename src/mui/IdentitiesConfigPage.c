@@ -348,16 +348,12 @@ OVERLOAD(OM_NEW)
 
               Child, HSpace(1),
               Child, VGroup,
-                Child, ColGroup(2),
-
-                  Child, CH_IDENTITY_SAVESENTMAIL = MakeCheck(tr(MSG_CO_IDENTITY_SAVESENTMAIL)),
-                  Child, LLabel1(tr(MSG_CO_IDENTITY_SAVESENTMAIL)),
-
-                  Child, HSpace(0),
-                  Child, PG_SENT_FOLDERS = PageGroup,
+                Child, PG_SENT_FOLDERS = PageGroup,
                     NoFrame,
                     Child, VGroup,
                       Child, ColGroup(2),
+                        Child, CH_IDENTITY_SAVESENTMAIL = MakeCheck(tr(MSG_CO_IDENTITY_SAVESENTMAIL)),
+                        Child, LLabel1(tr(MSG_CO_IDENTITY_SAVESENTMAIL)),
                         Child, Label2(tr(MSG_CO_SMTP_SENTFOLDER)),
                         Child, PO_IDENTITY_POP_SENTFOLDER = FolderRequestPopupObject, End,
                       End,
@@ -365,11 +361,12 @@ OVERLOAD(OM_NEW)
                     Child, ColGroup(2),
                       Child, CH_IDENTITY_UPLOADSENTMAIL = MakeCheck(tr(MSG_CO_IDENTITY_UPLOADSENTMAIL)),
                       Child, LLabel1(tr(MSG_CO_IDENTITY_UPLOADSENTMAIL)),
-                      Child, HSpace(0),
+                      Child, Label2(tr(MSG_CO_SMTP_SENTFOLDER)),
                       Child, PO_IDENTITY_ALTSENTFOLDER = FolderRequestPopupObject, End,
                     End,
                   End,
 
+                Child, ColGroup(2),
                   Child, CH_IDENTITY_QUOTEMAILS = MakeCheck(tr(MSG_CO_IDENTITY_COMPOSE_QUOTE)),
                   Child, LLabel1(tr(MSG_CO_IDENTITY_COMPOSE_QUOTE)),
 
@@ -842,11 +839,11 @@ DECLARE(IdentityToGUI)
     data->CH_IDENTITY_PGPENC_SELF,
     NULL);
 
-  DoMethod(_win(obj), MUIM_MultiSet, MUIA_Disabled, uin == NULL || uin->saveSentMail == FALSE,
+  DoMethod(_win(obj), MUIM_MultiSet, MUIA_Disabled, uin == NULL,
     data->CH_IDENTITY_UPLOADSENTMAIL,
     data->PO_IDENTITY_ALTSENTFOLDER,
-    data->PO_IDENTITY_POP_SENTFOLDER,
     NULL);
+  set(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_Disabled, uin == NULL || uin->saveSentMail == FALSE);
 
   RETURN(0);
   return 0;
@@ -1048,16 +1045,19 @@ DECLARE(GUIToIdentity)
       GetMUIString(uin->extraHeaders, data->ST_IDENTITY_EXTRAHEADER, sizeof(uin->extraHeaders));
       GetMUIString(uin->photoURL,     data->ST_IDENTITY_PHOTOURL,    sizeof(uin->photoURL));
 
-      if(uin->incomingType == MST_IMAP && uin->uploadSentMail == FALSE && GetMUICheck(data->CH_IDENTITY_UPLOADSENTMAIL) == TRUE &&
-         xget(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID) == 0)
+      if(uin->incomingType == MST_IMAP && uin->uploadSentMail == FALSE && GetMUICheck(data->CH_IDENTITY_UPLOADSENTMAIL) == TRUE)
       {
-        int folderID = FindAutomaticIMAPSentFolder(CE);
-        if(folderID != 0)
-          nnset(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID, folderID);
-        else
+        int selectedID = xget(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID);
+        struct Folder *selectedFolder = selectedID != 0 ? FindFolderByID(G->folders, selectedID) : NULL;
+
+        if(selectedFolder == NULL || selectedFolder->imapMailbox[0] == '\0')
         {
-          MUI_Request(_app(obj), _win(obj), MUIF_NONE, NULL, tr(MSG_OkayReq),
-                      tr(MSG_CO_IMAP_SENT_SELECT_FOLDER));
+          int folderID = FindAutomaticIMAPSentFolder(CE);
+          if(folderID != 0)
+            nnset(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID, folderID);
+          else
+            MUI_Request(_app(obj), _win(obj), MUIF_NONE, NULL, tr(MSG_OkayReq),
+                        tr(MSG_CO_IMAP_SENT_SELECT_FOLDER));
         }
       }
 
@@ -1072,8 +1072,10 @@ DECLARE(GUIToIdentity)
         strlcpy(uin->sentFolderName, (char *)xget(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_FolderRequestPopup_FolderName), sizeof(uin->sentFolderName));
       }
 
-      uin->saveSentMail = GetMUICheck(data->CH_IDENTITY_SAVESENTMAIL);
-      uin->uploadSentMail = GetMUICheck(data->CH_IDENTITY_UPLOADSENTMAIL);
+      if(uin->incomingType == MST_IMAP)
+        uin->uploadSentMail = GetMUICheck(data->CH_IDENTITY_UPLOADSENTMAIL);
+      else
+        uin->saveSentMail = GetMUICheck(data->CH_IDENTITY_SAVESENTMAIL);
       uin->quoteMails = GetMUICheck(data->CH_IDENTITY_QUOTEMAILS);
       uin->quotePosition = GetMUICycle(data->CY_IDENTITY_QUOTEPOS);
       uin->signaturePosition = GetMUICycle(data->CY_IDENTITY_SIGPOS);
@@ -1102,11 +1104,7 @@ DECLARE(GUIToIdentity)
         data->CH_IDENTITY_PGPENC_SELF,
         NULL);
 
-      DoMethod(_win(obj), MUIM_MultiSet, MUIA_Disabled, uin->saveSentMail == FALSE,
-        data->CH_IDENTITY_UPLOADSENTMAIL,
-        data->PO_IDENTITY_ALTSENTFOLDER,
-        data->PO_IDENTITY_POP_SENTFOLDER,
-        NULL);
+      set(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_Disabled, uin->saveSentMail == FALSE);
 
       // if the user hasn't yet entered an own account name or the default
       // account name is still present we go and set an automatic generated one

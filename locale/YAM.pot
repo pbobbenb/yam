@@ -10097,8 +10097,8 @@ msgstr "Please wait until the IMAP upload to '%s' has finished before changing, 
 
 #. CONFIG
 msgctxt "MSG_CO_IDENTITY_UPLOADSENTMAIL (2596//)"
-msgid "Upload sent mail to the selected IMAP 'Sent' folder"
-msgstr "Upload sent mail to the selected IMAP 'Sent' folder"
+msgid "Save a copy on the server; YAM automatically chooses a folder."
+msgstr "Save a copy on the server; YAM automatically chooses a folder."
 
 #. HELP
 msgctxt "MSG_HELP_CO_CH_IDENTITY_UPLOADSENTMAIL (2597//)"

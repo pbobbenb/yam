@@ -10,6 +10,43 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPSentIdentityTest(unittest.TestCase):
+    def test_imap_defaults_to_keep_sent_mail(self):
+        source = (ROOT / "src/mui/WriteWindow.c").read_text()
+        start = source.index("    set(data->CH_DELSENT, MUIA_Selected, msg->uin->incomingType")
+        assignment = source[start:source.index("\n", start)]
+        harness = r'''
+#include <assert.h>
+enum { MST_POP3, MST_IMAP };
+#define FALSE 0
+#define MUIA_Selected 0
+struct UserIdentityNode { int incomingType, saveSentMail; };
+struct Message { struct UserIdentityNode *uin; };
+struct Data { int *CH_DELSENT; };
+#define set(widget, attr, value) (*(widget) = (value))
+static void update(struct Data *data, struct Message *msg) {
+'''
+        main = r'''
+}
+int main(void) {
+  int del = -1;
+  struct Data data = { &del };
+  struct UserIdentityNode uin = { MST_POP3, 0 };
+  struct Message msg = { &uin };
+  update(&data, &msg); assert(del == 1);
+  uin.saveSentMail = 1; update(&data, &msg); assert(del == 0);
+  uin.incomingType = MST_IMAP; uin.saveSentMail = 0;
+  update(&data, &msg); assert(del == 0);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "keep-sent.c"
+            executable = pathlib.Path(tmp) / "keep-sent"
+            path.write_text(harness + assignment + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_pop_folder_choice_changes_only_selected_identity(self):
         source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
         start = source.index("\nDECLARE(POP3SentFolderChanged)\n") + 1
@@ -126,6 +163,14 @@ static void BuildIMAPFolderNames(const struct MailServerNode *server, const char
   (void)mailbox; (void)name; (void)nameSize;
   snprintf(key, keySize, "account-%d", server->id);
 }
+static struct Folder *FindFolderByID(struct FolderNode *list, int id) {
+  static struct Folder manual = {42, 0, FT_SENT, "account-1", "Manual"};
+  struct FolderNode *node;
+  if(id == 42) return &manual;
+  for(node = list; node; node = node->next)
+    if(node->folder->ID == id) return node->folder;
+  return NULL;
+}
 '''
         main = r'''
 static void toggle(struct Data *data, struct UserIdentityNode *uin) {
@@ -166,6 +211,9 @@ int main(void) {
   strcpy(sent.imapMailbox, "Sent Items");
   toggle(&data, &identity);
   assert(popup.value == 7);
+  popup.value = 99;
+  toggle(&data, &identity);
+  assert(popup.value == 7);
   popup.value = 0; identity.incomingType = MST_POP3;
   toggle(&data, &identity);
   assert(popup.value == 0 && warnings == 3);
@@ -186,12 +234,13 @@ int main(void) {
         self.assertIn("CH_IDENTITY_UPLOADSENTMAIL = MakeCheck", config_page)
         self.assertIn("nnset(data->CH_IDENTITY_UPLOADSENTMAIL,MUIA_Selected,                    uin->uploadSentMail)", config_page)
         self.assertIn("uin->uploadSentMail = GetMUICheck(data->CH_IDENTITY_UPLOADSENTMAIL)", config_page)
-        self.assertIn("uin == NULL || uin->saveSentMail == FALSE,\n    data->CH_IDENTITY_UPLOADSENTMAIL,\n    data->PO_IDENTITY_ALTSENTFOLDER", config_page)
+        self.assertIn("uin == NULL,\n    data->CH_IDENTITY_UPLOADSENTMAIL,\n    data->PO_IDENTITY_ALTSENTFOLDER", config_page)
         self.assertNotIn("CH_IDENTITY_ALTSENTFOLDER", config_page)
         self.assertIn("uin->sentFolderID = xget(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID)", config_page)
         section = config_page[config_page.index("Child, CH_IDENTITY_UPLOADSENTMAIL = MakeCheck"):
                               config_page.index("Child, CH_IDENTITY_QUOTEMAILS = MakeCheck")]
         self.assertIn("Child, PO_IDENTITY_ALTSENTFOLDER = FolderRequestPopupObject", section)
+        self.assertIn("Child, Label2(tr(MSG_CO_SMTP_SENTFOLDER))", section)
         self.assertNotIn("MakeCheck(tr(MSG_CO_IDENTITY_ALTSENTFOLDER))", section)
         self.assertIn("set(data->PG_SENT_FOLDERS, MUIA_Group_ActivePage, uin->incomingType == MST_IMAP ? 1 : 0)", config_page)
         self.assertIn("struct Folder *sentFolder = FO_GetFolderByType(FT_SENT, NULL)", config_page)
@@ -203,6 +252,9 @@ int main(void) {
         self.assertNotIn("HBarT(tr(MSG_CO_SMTP_FOLDERS))", pop_section)
         swedish = (ROOT / "locale/swedish.po").read_text()
         self.assertIn("Spara en kopia, som standard sparas den i mappen 'Skickat'", swedish)
+        self.assertIn("Spara en kopia på servern, YAM väljer automatiskt vilken mapp.", swedish)
+        write_window = (ROOT / "src/mui/WriteWindow.c").read_text()
+        self.assertIn("msg->uin->incomingType != MST_IMAP && msg->uin->saveSentMail == FALSE", write_window)
 
         upload = smtp[smtp.index("static void UploadSentMailToIMAP("):
                       smtp.index("enum SMTPCommand", smtp.index("static void UploadSentMailToIMAP("))]

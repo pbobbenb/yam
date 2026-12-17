@@ -4862,7 +4862,7 @@ DECLARE(IdentityChanged) // struct UserIdentityNode *uin;
     set(data->CY_SIGNATURE, MUIA_SignatureChooser_Signature, msg->uin->signature);
     set(data->ST_REPLYTO, MUIA_String_Contents, msg->uin->mailReplyTo);
     set(data->ST_EXTHEADER, MUIA_String_Contents, msg->uin->extraHeaders);
-    set(data->CH_DELSENT, MUIA_Selected, msg->uin->saveSentMail == FALSE);
+    set(data->CH_DELSENT, MUIA_Selected, msg->uin->incomingType != MST_IMAP && msg->uin->saveSentMail == FALSE);
     set(data->CH_ADDINFO, MUIA_Selected, msg->uin->addPersonalInfo);
     set(data->CH_MDN, MUIA_Selected, msg->uin->requestMDN);
     set(data->ST_REPLYTO, MUIA_RecipientString_ActiveIdentity, msg->uin);

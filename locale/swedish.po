@@ -11069,6 +11069,10 @@ msgstr ""
 "Tillåter att ställa in en annan mapp, där brev\n"
 "lagras efter de har skickats iväg."
 
+msgctxt "MSG_CO_IDENTITY_UPLOADSENTMAIL (2596//)"
+msgid "Save a copy on the server; YAM automatically chooses a folder."
+msgstr "Spara en kopia på servern, YAM väljer automatiskt vilken mapp."
+
 msgctxt "MSG_CO_IDENTITY_SAVESENTMAIL (2511//)"
 msgid "Save a copy; by default it is stored in the 'Sent' folder"
 msgstr "Spara en kopia, som standard sparas den i mappen 'Skickat'"
