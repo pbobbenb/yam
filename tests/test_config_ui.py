@@ -1,6 +1,7 @@
 """Host checks for configuration page structure."""
 
 import pathlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -10,6 +11,123 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class ConfigUITest(unittest.TestCase):
+    def test_account_lists_use_drag_sort_instead_of_reorder_buttons(self):
+        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        account_list = (ROOT / "src/mui/AccountList.c").read_text()
+        self.assertIn("MUIA_NList_DragSortable, TRUE", account_list)
+        for protocol, config_list in (("POP3", "pop3"), ("IMAP", "imap"), ("SMTP", "smtp")):
+            self.assertIn("LV_%s = AccountListObject" % protocol, source)
+            self.assertIn("SortNListToExecList(data->LV_%s, &CE->%sServerList)" % (protocol, config_list), source)
+        for name in ("BT_POPUP", "BT_POPDOWN", "BT_SMTPUP", "BT_SMTPDOWN"):
+            self.assertNotIn(name, source)
+
+    def test_pop3_and_smtp_empty_and_selected_forms(self):
+        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        pop = source[source.index("\nDECLARE(POP3ToGUI)\n") + 1:source.index("/// DECLARE(GUIToPOP3)")]
+        smtp = source[source.index("\nDECLARE(SMTPToGUI)\n") + 1:source.index("/// DECLARE(GUIToSMTP)")]
+        fields = sorted(set(re.findall(r"data->(\w+)", pop + smtp)))
+        declarations = "\n".join("  Object *%s;" % field for field in fields)
+        bindings = "\n".join("  data.%s = &objects[%d];" % (field, i) for i, field in enumerate(fields))
+        harness = r'''
+#include <assert.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <string.h>
+typedef long LONG;
+typedef unsigned long ULONG;
+typedef struct Object { intptr_t value[8]; } Object;
+struct MailServerNode {
+  int port, flags, downloadInterval, largeMailSizeLimit, preselection, notifyByRequester;
+  int notifyBySound, notifyByCommand, mailStoreFolderID;
+  char description[64], hostname[64], username[64], password[64], notifySound[64], notifyCommand[64];
+};
+struct Data {
+'''
+        harness += declarations + r'''
+};
+static struct Data *current;
+static struct MailServerNode *selected;
+static struct { void *sslCtx; } globals, *G = &globals;
+enum { MUIA_Disabled, MUIA_Selected, MUIA_String_Contents, MUIA_String_Integer,
+       MUIA_Numeric_Value, MUIA_Cycle_Active, MUIA_Text_Contents, MUIA_FolderRequestPopup_FolderID,
+       MUIA_NoNotify = 100 };
+enum { MUIM_NList_GetEntry, ShowSSLCertWarnings };
+#define MUIV_NList_GetEntry_Active 0
+#define DOWNLOAD_INTERVAL_DEFAULT 10
+#define FALSE 0
+#define TRUE 1
+#define GETDATA struct Data *data = current
+#define DECLARE(name) static int name(void)
+#define METHOD(name) name
+#define obj NULL
+#define ENTER() ((void)0)
+#define RETURN(x) ((void)(x))
+#define isServerActive(s) ((s)->flags & 1)
+#define hasServerSSL(s) (((s)->flags & 2) != 0)
+#define hasServerTLS(s) (((s)->flags & 4) != 0)
+#define hasServerAuth(s) ((s)->flags & 8)
+#define hasServer8bit(s) 0
+#define hasServerAPOP(s) 0
+#define hasServerDownloadOnStartup(s) 0
+#define hasServerDownloadPeriodically(s) 0
+#define hasServerDownloadLargeMails(s) 0
+#define hasServerApplyRemoteFilters(s) 0
+#define hasServerPurge(s) 0
+#define MSF2SMTPSecMethod(s) (hasServerSSL(s) ? 2 : hasServerTLS(s) ? 1 : 0)
+#define MSF2SMTPAuthMethod(s) 0
+#define set(o, attr, val) ((o)->value[(attr)] = (intptr_t)(val))
+#define nnset(o, attr, val) set(o, attr, val)
+#define xset(o, a, b, c, d, e, f) (set(o, c, d), set(o, e, f))
+static void DoMethod(void *target, int method, ...) {
+  va_list args;
+  (void)target;
+  va_start(args, method);
+  if(method == MUIM_NList_GetEntry) {
+    (void)va_arg(args, int);
+    *va_arg(args, struct MailServerNode **) = selected;
+  }
+  va_end(args);
+}
+'''
+        main = r'''
+int main(void) {
+  struct Data data;
+  Object objects[OBJECT_COUNT] = {{{0}}};
+  struct MailServerNode server = {0};
+  current = &data;
+BINDINGS
+  POP3ToGUI(); SMTPToGUI();
+  assert(data.GR_POP3_SETTINGS->value[MUIA_Disabled]);
+  assert(data.GR_SMTP_SETTINGS->value[MUIA_Disabled]);
+  assert(data.ST_POPPORT->value[MUIA_String_Integer] == 110);
+  assert(data.ST_SMTPPORT->value[MUIA_String_Integer] == 25);
+  assert(!strcmp((char *)data.LB_POPPORT->value[MUIA_Text_Contents], "110"));
+  assert(!strcmp((char *)data.LB_SMTPPORT->value[MUIA_Text_Contents], "25"));
+  server.port = 1234; server.flags = 2; selected = &server;
+  POP3ToGUI(); SMTPToGUI();
+  assert(!data.GR_POP3_SETTINGS->value[MUIA_Disabled]);
+  assert(!data.GR_SMTP_SETTINGS->value[MUIA_Disabled]);
+  assert(data.ST_POPPORT->value[MUIA_String_Integer] == 1234);
+  assert(data.ST_SMTPPORT->value[MUIA_String_Integer] == 1234);
+  assert(!strcmp((char *)data.LB_POPPORT->value[MUIA_Text_Contents], "995"));
+  assert(!strcmp((char *)data.LB_SMTPPORT->value[MUIA_Text_Contents], "465"));
+  selected = NULL; POP3ToGUI(); SMTPToGUI();
+  assert(data.GR_POP3_SETTINGS->value[MUIA_Disabled] && data.GR_SMTP_SETTINGS->value[MUIA_Disabled]);
+  assert(data.ST_POPPORT->value[MUIA_String_Integer] == 110 && data.ST_SMTPPORT->value[MUIA_String_Integer] == 25);
+  return 0;
+}
+'''.replace("OBJECT_COUNT", str(len(fields))).replace("BINDINGS", bindings)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "empty-servers.c"
+            executable = pathlib.Path(tmp) / "empty-servers"
+            path.write_text(harness + pop + smtp + main)
+            subprocess.run(
+                ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                 str(path), "-o", str(executable)],
+                check=True,
+            )
+            subprocess.run([str(executable)], check=True)
+
     def test_unassigned_smtp_survives_reload(self):
         source = (ROOT / "src/Config.c").read_text()
         start = source.index('else if(stricmp(q, "MailServerID") == 0)')

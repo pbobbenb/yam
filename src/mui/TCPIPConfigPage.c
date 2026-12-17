@@ -68,11 +68,10 @@ struct Data
   Object *SC_SMTP;
   Object *smtpParent;
   Object *GR_POP3_VIRTROOT;
+  Object *GR_POP3_SETTINGS;
   Object *LV_POP3;
   Object *BT_PADD;
   Object *BT_PDEL;
-  Object *BT_POPUP;
-  Object *BT_POPDOWN;
   Object *CH_POPENABLED;
   Object *ST_POPDESC;
   Object *ST_POPHOST;
@@ -100,6 +99,7 @@ struct Data
   Object *PO_POP3_NOTIFY_CMD;
   Object *ST_POP3_NOTIFY_CMD;
   Object *GR_SMTP_VIRTROOT;
+  Object *GR_SMTP_SETTINGS;
   Object *LV_SMTP;
   Object *GR_IMAP_VIRTROOT;
   Object *LV_IMAP;
@@ -121,8 +121,6 @@ struct Data
   Object *GR_IMAP_SSLCERTWARNINGS;
   Object *BT_SADD;
   Object *BT_SDEL;
-  Object *BT_SMTPUP;
-  Object *BT_SMTPDOWN;
   Object *CH_SMTPENABLED;
   Object *ST_SMTPDESC;
   Object *ST_SMTPHOST;
@@ -176,11 +174,10 @@ OVERLOAD(OM_NEW)
   Object *GR_IMAP_SMTP;
   Object *SC_SMTP;
   Object *GR_POP3_VIRTROOT;
+  Object *GR_POP3_SETTINGS;
   Object *LV_POP3;
   Object *BT_PADD;
   Object *BT_PDEL;
-  Object *BT_POPUP;
-  Object *BT_POPDOWN;
   Object *CH_POPENABLED;
   Object *ST_POPDESC;
   Object *ST_POPHOST;
@@ -208,6 +205,7 @@ OVERLOAD(OM_NEW)
   Object *PO_POP3_NOTIFY_CMD;
   Object *ST_POP3_NOTIFY_CMD;
   Object *GR_SMTP_VIRTROOT;
+  Object *GR_SMTP_SETTINGS;
   Object *LV_SMTP;
   Object *GR_IMAP_VIRTROOT;
   Object *LV_IMAP;
@@ -229,8 +227,6 @@ OVERLOAD(OM_NEW)
   Object *GR_IMAP_SSLCERTWARNINGS;
   Object *BT_SADD;
   Object *BT_SDEL;
-  Object *BT_SMTPUP;
-  Object *BT_SMTPDOWN;
   Object *CH_SMTPENABLED;
   Object *ST_SMTPDESC;
   Object *ST_SMTPHOST;
@@ -312,21 +308,11 @@ OVERLOAD(OM_NEW)
                   End,
                 End,
 
-                Child, HGroup,
-                  Child, ColGroup(2),
-                    MUIA_Group_Spacing, 1,
-                    MUIA_Group_SameWidth, TRUE,
-                    MUIA_Weight, 1,
-                    Child, BT_PADD = MakeButton(MUIX_B "+" MUIX_N),
-                    Child, BT_PDEL = MakeButton(MUIX_B "-" MUIX_N),
-                  End,
-                  Child, HSpace(0),
-                  Child, ColGroup(2),
-                    MUIA_Group_Spacing, 1,
-                    MUIA_Group_SameWidth, TRUE,
-                    Child, BT_POPUP = PopButton(MUII_ArrowUp),
-                    Child, BT_POPDOWN = PopButton(MUII_ArrowDown),
-                  End,
+                Child, ColGroup(2),
+                  MUIA_Group_Spacing, 1,
+                  MUIA_Group_SameWidth, TRUE,
+                  Child, BT_PADD = MakeButton(MUIX_B "+" MUIX_N),
+                  Child, BT_PDEL = MakeButton(MUIX_B "-" MUIX_N),
                 End,
               End,
 
@@ -337,7 +323,7 @@ OVERLOAD(OM_NEW)
               Child, VGroup,
                 MUIA_HorizWeight, 70,
 
-                Child, ColGroup(2), GroupFrameT(tr(MSG_CO_POP_SERVERSETTINGS)),
+                Child, GR_POP3_SETTINGS = ColGroup(2), GroupFrameT(tr(MSG_CO_POP_SERVERSETTINGS)),
 
                   Child, HSpace(1),
                   Child, MakeCheckGroup(&CH_POPENABLED, tr(MSG_CO_POPActive)),
@@ -356,12 +342,12 @@ OVERLOAD(OM_NEW)
                       MUIA_FixWidthTxt,         "00000",
                       MUIA_String_MaxLen,       5+1,
                       MUIA_String_AdvanceOnCR,  TRUE,
-                      MUIA_String_Integer,      0,
+                      MUIA_String_Integer,      110,
                       MUIA_String_Accept,       "0123456789",
                       MUIA_ControlChar,         ShortCut(tr(MSG_CO_POP_PORT)),
                     End,
                     Child, Label2(tr(MSG_CO_POP_PORT_STANDARD)),
-                    Child, LB_POPPORT = LLabel2("000"),
+                    Child, LB_POPPORT = LLabel2("110"),
                     Child, HSpace(0),
                   End,
 
@@ -507,21 +493,11 @@ OVERLOAD(OM_NEW)
                     End,
                   End,
 
-                  Child, HGroup,
-                    Child, ColGroup(2),
-                      MUIA_Group_Spacing, 1,
-                      MUIA_Group_SameWidth, TRUE,
-                      MUIA_Weight, 1,
-                      Child, BT_SADD = MakeButton(MUIX_B "+" MUIX_N),
-                      Child, BT_SDEL = MakeButton(MUIX_B "-" MUIX_N),
-                    End,
-                    Child, HSpace(0),
-                    Child, ColGroup(2),
-                      MUIA_Group_Spacing, 1,
-                      MUIA_Group_SameWidth, TRUE,
-                      Child, BT_SMTPUP = PopButton(MUII_ArrowUp),
-                      Child, BT_SMTPDOWN = PopButton(MUII_ArrowDown),
-                    End,
+                  Child, ColGroup(2),
+                    MUIA_Group_Spacing, 1,
+                    MUIA_Group_SameWidth, TRUE,
+                    Child, BT_SADD = MakeButton(MUIX_B "+" MUIX_N),
+                    Child, BT_SDEL = MakeButton(MUIX_B "-" MUIX_N),
                   End,
                 End,
 
@@ -532,7 +508,7 @@ OVERLOAD(OM_NEW)
                 Child, VGroup,
                   MUIA_HorizWeight, 70,
 
-                  Child, ColGroup(2), GroupFrameT(tr(MSG_CO_SMTP_SERVERSETTINGS)),
+                  Child, GR_SMTP_SETTINGS = ColGroup(2), GroupFrameT(tr(MSG_CO_SMTP_SERVERSETTINGS)),
 
                     Child, HSpace(1),
                     Child, MakeCheckGroup(&CH_SMTPENABLED, tr(MSG_CO_SMTP_ACTIVE)),
@@ -551,12 +527,12 @@ OVERLOAD(OM_NEW)
                         MUIA_FixWidthTxt,         "00000",
                         MUIA_String_MaxLen,       5+1,
                         MUIA_String_AdvanceOnCR,  TRUE,
-                        MUIA_String_Integer,      0,
+                        MUIA_String_Integer,      25,
                         MUIA_String_Accept,       "0123456789",
                         MUIA_ControlChar,         ShortCut(tr(MSG_CO_SMTP_PORT)),
                       End,
                       Child, Label2(tr(MSG_CO_SMTP_PORT_STANDARD)),
-                      Child, LB_SMTPPORT = LLabel2("000"),
+                      Child, LB_SMTPPORT = LLabel2("25"),
                       Child, HSpace(0),
                     End,
 
@@ -719,11 +695,10 @@ OVERLOAD(OM_NEW)
     data->SC_SMTP =                   SC_SMTP;
     data->smtpParent =                GR_POP3_SMTP;
     data->GR_POP3_VIRTROOT =          GR_POP3_VIRTROOT;
+    data->GR_POP3_SETTINGS =          GR_POP3_SETTINGS;
     data->LV_POP3 =                   LV_POP3;
     data->BT_PADD =                   BT_PADD;
     data->BT_PDEL =                   BT_PDEL;
-    data->BT_POPUP =                  BT_POPUP;
-    data->BT_POPDOWN =                BT_POPDOWN;
     data->CH_POPENABLED =             CH_POPENABLED;
     data->ST_POPDESC =                ST_POPDESC;
     data->ST_POPHOST =                ST_POPHOST;
@@ -751,6 +726,7 @@ OVERLOAD(OM_NEW)
     data->PO_POP3_NOTIFY_CMD =        PO_POP3_NOTIFY_CMD;
     data->ST_POP3_NOTIFY_CMD =        ST_POP3_NOTIFY_CMD;
     data->GR_SMTP_VIRTROOT =          GR_SMTP_VIRTROOT;
+    data->GR_SMTP_SETTINGS =          GR_SMTP_SETTINGS;
     data->LV_SMTP =                   LV_SMTP;
     data->GR_IMAP_VIRTROOT =          GR_IMAP_VIRTROOT;
     data->LV_IMAP =                   LV_IMAP;
@@ -772,8 +748,6 @@ OVERLOAD(OM_NEW)
     data->GR_IMAP_SSLCERTWARNINGS =   GR_IMAP_SSLCERTWARNINGS;
     data->BT_SADD =                   BT_SADD;
     data->BT_SDEL =                   BT_SDEL;
-    data->BT_SMTPUP =                 BT_SMTPUP;
-    data->BT_SMTPDOWN =               BT_SMTPDOWN;
     data->CH_SMTPENABLED =            CH_SMTPENABLED;
     data->ST_SMTPDESC =               ST_SMTPDESC;
     data->ST_SMTPHOST =               ST_SMTPHOST;
@@ -854,8 +828,6 @@ OVERLOAD(OM_NEW)
     DoMethod(CY_PRESELECTION,           MUIM_Notify, MUIA_Cycle_Active,     MUIV_EveryTime, obj, 1, METHOD(GUIToPOP3));
     DoMethod(BT_PADD,                   MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(AddPOP3Entry));
     DoMethod(BT_PDEL,                   MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(DeletePOP3Entry));
-    DoMethod(BT_POPUP,                  MUIM_Notify, MUIA_Pressed,          FALSE,          LV_POP3, 3, MUIM_NList_Move, MUIV_NList_Move_Selected, MUIV_NList_Move_Previous);
-    DoMethod(BT_POPDOWN,                MUIM_Notify, MUIA_Pressed,          FALSE,          LV_POP3, 3, MUIM_NList_Move, MUIV_NList_Move_Selected, MUIV_NList_Move_Next);
     DoMethod(CY_POPSECURE,              MUIM_Notify, MUIA_Cycle_Active,     MUIV_EveryTime, obj, 1, METHOD(GUIToPOP3));
     DoMethod(CH_POP3_NOTIFY_REQ,        MUIM_Notify, MUIA_Selected,         MUIV_EveryTime, obj, 1, METHOD(GUIToPOP3));
     #if defined(__amigaos4__)
@@ -896,16 +868,8 @@ OVERLOAD(OM_NEW)
     DoMethod(CH_SMTP8BIT,           MUIM_Notify, MUIA_Selected,         MUIV_EveryTime, obj, 1, METHOD(GUIToSMTP));
     DoMethod(BT_SADD,               MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(AddSMTPEntry));
     DoMethod(BT_SDEL,               MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(DeleteSMTPEntry));
-    DoMethod(BT_SMTPUP,             MUIM_Notify, MUIA_Pressed,          FALSE,          LV_SMTP, 3, MUIM_NList_Move, MUIV_NList_Move_Selected, MUIV_NList_Move_Previous);
-    DoMethod(BT_SMTPDOWN,           MUIM_Notify, MUIA_Pressed,          FALSE,          LV_SMTP, 3, MUIM_NList_Move, MUIV_NList_Move_Selected, MUIV_NList_Move_Next);
     DoMethod(CY_SMTPSECURE,         MUIM_Notify, MUIA_Cycle_Active,     MUIV_EveryTime, obj, 1, METHOD(GUIToSMTP));
     DoMethod(PO_SMTP_SENTFOLDER,    MUIM_Notify, MUIA_FolderRequestPopup_FolderChanged, MUIV_EveryTime, obj, 1, METHOD(GUIToSMTP));
-
-    // set some additional cyclechain data
-    set(BT_POPUP,    MUIA_CycleChain, TRUE);
-    set(BT_POPDOWN,  MUIA_CycleChain, TRUE);
-    set(BT_SMTPUP,   MUIA_CycleChain, TRUE);
-    set(BT_SMTPDOWN, MUIA_CycleChain, TRUE);
 
     set(BT_POP3_NOTIFY_SOUND, MUIA_CycleChain, TRUE);
     DoMethod(BT_POP3_NOTIFY_SOUND, MUIM_Notify, MUIA_Pressed, FALSE, obj, 2, METHOD(PlaySound), ST_POP3_NOTIFY_SOUND);
@@ -960,6 +924,9 @@ OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
                       MUIA_NList_Active, MUIV_NList_Active_Top);
   xset(data->LV_SMTP, MUIA_NList_Quiet, FALSE,
                       MUIA_NList_Active, MUIV_NList_Active_Top);
+  DoMethod(obj, METHOD(POP3ToGUI));
+  DoMethod(obj, METHOD(IMAPToGUI));
+  DoMethod(obj, METHOD(SMTPToGUI));
 
   // set the enabled stated of the del button according to the number of available accounts
   set(data->BT_PDEL, MUIA_Disabled, numPOP == 0);
@@ -1170,7 +1137,6 @@ DECLARE(POP3ToGUI)
 {
   GETDATA;
   struct MailServerNode *msn = NULL;
-  LONG pos = MUIV_NList_GetPos_Start;
 
   ENTER();
 
@@ -1183,13 +1149,7 @@ DECLARE(POP3ToGUI)
   else
     set(data->BT_PDEL, MUIA_Disabled, FALSE);
 
-  if(msn != NULL)
-    DoMethod(data->LV_POP3, MUIM_NList_GetPos, msn, &pos);
-  else
-    pos = 0;
-
-  set(data->BT_POPUP, MUIA_Disabled, pos == 0);
-  set(data->BT_POPDOWN, MUIA_Disabled, pos == (LONG)xget(data->LV_POP3, MUIA_NList_Entries) - 1);
+  set(data->GR_POP3_SETTINGS, MUIA_Disabled, msn == NULL);
 
   if(msn != NULL)
   {
@@ -1249,9 +1209,37 @@ DECLARE(POP3ToGUI)
       nnset(data->LB_POPPORT, MUIA_Text_Contents, "995");
     else
       nnset(data->LB_POPPORT, MUIA_Text_Contents, "110");
-
-    DoMethod(obj, METHOD(ShowSSLCertWarnings), data->GR_POP3_VIRTROOT, data->GR_POP3_SSLCERTWARNINGS, msn);
   }
+  else
+  {
+    nnset(data->CH_POPENABLED, MUIA_Selected, FALSE);
+    nnset(data->ST_POPDESC, MUIA_String_Contents, "");
+    nnset(data->ST_POPHOST, MUIA_String_Contents, "");
+    nnset(data->ST_POPPORT, MUIA_String_Integer, 110);
+    nnset(data->LB_POPPORT, MUIA_Text_Contents, "110");
+    nnset(data->ST_POPUSERID, MUIA_String_Contents, "");
+    nnset(data->ST_PASSWD, MUIA_String_Contents, "");
+    nnset(data->CY_POPSECURE, MUIA_Cycle_Active, 0);
+    nnset(data->CY_POPAUTH, MUIA_Cycle_Active, 0);
+    nnset(data->CY_PRESELECTION, MUIA_Cycle_Active, 0);
+    nnset(data->CH_DOWNLOADONSTARTUP, MUIA_Selected, FALSE);
+    nnset(data->CH_INTERVAL, MUIA_Selected, FALSE);
+    nnset(data->NM_INTERVAL, MUIA_Numeric_Value, DOWNLOAD_INTERVAL_DEFAULT);
+    nnset(data->CH_DLLARGE, MUIA_Selected, FALSE);
+    nnset(data->ST_WARNSIZE, MUIA_String_Integer, 0);
+    nnset(data->CH_APPLYREMOTEFILTERS, MUIA_Selected, FALSE);
+    nnset(data->CH_DELETE, MUIA_Selected, FALSE);
+    nnset(data->CH_POP3_NOTIFY_REQ, MUIA_Selected, FALSE);
+    #if defined(__amigaos4__)
+    nnset(data->CH_POP3_NOTIFY_OS41SYSTEM, MUIA_Selected, FALSE);
+    #endif
+    nnset(data->CH_POP3_NOTIFY_SOUND, MUIA_Selected, FALSE);
+    nnset(data->CH_POP3_NOTIFY_CMD, MUIA_Selected, FALSE);
+    nnset(data->ST_POP3_NOTIFY_SOUND, MUIA_String_Contents, "");
+    nnset(data->ST_POP3_NOTIFY_CMD, MUIA_String_Contents, "");
+    nnset(data->PO_POP_INCOMINGFOLDER, MUIA_FolderRequestPopup_FolderID, 0);
+  }
+  DoMethod(obj, METHOD(ShowSSLCertWarnings), data->GR_POP3_VIRTROOT, data->GR_POP3_SSLCERTWARNINGS, msn);
 
   RETURN(0);
   return 0;
@@ -1572,7 +1560,6 @@ DECLARE(IMAPToGUI)
     set(data->BT_IMAPTEST, MUIA_Disabled, msn->useCount > 0);
     set(data->BT_IMAPSYNC, MUIA_Disabled, msn->useCount > 0);
     set(data->BT_IDEL, MUIA_Disabled, msn->useCount > 0);
-    DoMethod(obj, METHOD(ShowSSLCertWarnings), data->GR_IMAP_VIRTROOT, data->GR_IMAP_SSLCERTWARNINGS, msn);
   }
   else
   {
@@ -1602,6 +1589,7 @@ DECLARE(IMAPToGUI)
     set(data->BT_IMAPSYNC, MUIA_Disabled, TRUE);
     set(data->BT_IDEL, MUIA_Disabled, TRUE);
   }
+  DoMethod(obj, METHOD(ShowSSLCertWarnings), data->GR_IMAP_VIRTROOT, data->GR_IMAP_SSLCERTWARNINGS, msn);
 
   RETURN(0);
   return 0;
@@ -1849,7 +1837,6 @@ DECLARE(SMTPToGUI)
 {
   GETDATA;
   struct MailServerNode *msn = NULL;
-  LONG pos = MUIV_NList_GetPos_Start;
 
   ENTER();
 
@@ -1862,13 +1849,7 @@ DECLARE(SMTPToGUI)
   else
     set(data->BT_SDEL, MUIA_Disabled, FALSE);
 
-  if(msn != NULL)
-    DoMethod(data->LV_SMTP, MUIM_NList_GetPos, msn, &pos);
-  else
-    pos = 0;
-
-  set(data->BT_SMTPUP, MUIA_Disabled, pos == 0);
-  set(data->BT_SMTPDOWN, MUIA_Disabled, pos == (LONG)xget(data->LV_SMTP, MUIA_NList_Entries) - 1);
+  set(data->GR_SMTP_SETTINGS, MUIA_Disabled, msn == NULL);
 
   if(msn != NULL)
   {
@@ -1899,9 +1880,22 @@ DECLARE(SMTPToGUI)
       nnset(data->LB_SMTPPORT, MUIA_Text_Contents, "587");
     else
       nnset(data->LB_SMTPPORT, MUIA_Text_Contents, "25");
-
-    DoMethod(obj, METHOD(ShowSSLCertWarnings), data->GR_SMTP_VIRTROOT, data->GR_SMTP_SSLCERTWARNINGS, msn);
   }
+  else
+  {
+    nnset(data->CH_SMTPENABLED, MUIA_Selected, FALSE);
+    nnset(data->ST_SMTPDESC, MUIA_String_Contents, "");
+    nnset(data->ST_SMTPHOST, MUIA_String_Contents, "");
+    nnset(data->ST_SMTPPORT, MUIA_String_Integer, 25);
+    nnset(data->LB_SMTPPORT, MUIA_Text_Contents, "25");
+    nnset(data->ST_SMTPAUTHUSER, MUIA_String_Contents, "");
+    nnset(data->ST_SMTPAUTHPASS, MUIA_String_Contents, "");
+    nnset(data->CH_SMTP8BIT, MUIA_Selected, FALSE);
+    nnset(data->CY_SMTPSECURE, MUIA_Cycle_Active, 0);
+    nnset(data->CY_SMTPAUTH, MUIA_Cycle_Active, 0);
+    nnset(data->PO_SMTP_SENTFOLDER, MUIA_FolderRequestPopup_FolderID, 0);
+  }
+  DoMethod(obj, METHOD(ShowSSLCertWarnings), data->GR_SMTP_VIRTROOT, data->GR_SMTP_SSLCERTWARNINGS, msn);
 
   RETURN(0);
   return 0;
@@ -2289,7 +2283,7 @@ DECLARE(ShowSSLCertWarnings) // Object *vroot, Object *group, struct MailServerN
   {
     if(DoMethod(msg->group, MUIM_Group_InitChange))
     {
-      int failures = msg->msn->certFailures;
+      int failures = msg->msn != NULL ? msg->msn->certFailures : SSL_CERT_ERR_NONE;
       struct List *childList = (struct List *)xget(msg->group, MUIA_Group_ChildList);
       Object *cstate = (Object *)childList->lh_Head;
       Object *child;
