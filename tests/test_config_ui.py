@@ -10,6 +10,342 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class ConfigUITest(unittest.TestCase):
+    def test_unassigned_smtp_survives_reload(self):
+        source = (ROOT / "src/Config.c").read_text()
+        start = source.index('else if(stricmp(q, "MailServerID") == 0)')
+        end = source.index('else if(stricmp(q, "IncomingType") == 0)', start)
+        implementation = source[start:end].replace("else if", "if", 1)
+        harness = r'''
+#include <assert.h>
+#include <stdlib.h>
+#include <strings.h>
+#define stricmp strcasecmp
+struct Server { int id; };
+struct Config { struct Server smtpServerList; };
+struct UserIdentity { struct Server *smtpServer; };
+static struct Server *FindMailServer(struct Server *server, int id) {
+  return server->id == id ? server : NULL;
+}
+static void readValue(struct Config *co, struct UserIdentity *uin, const char *q, const char *value) {
+'''
+        main = r'''
+}
+int main(void) {
+  struct Config config = {{42}};
+  struct UserIdentity identity = {&config.smtpServerList};
+  readValue(&config, &identity, "MailServerID", "00000000");
+  assert(identity.smtpServer == NULL);
+  readValue(&config, &identity, "MailServerID", "0000002a");
+  assert(identity.smtpServer == &config.smtpServerList);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "smtp-config.c"
+            executable = pathlib.Path(tmp) / "smtp-config"
+            path.write_text(harness + implementation + main)
+            subprocess.run(
+                ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                 str(path), "-o", str(executable)],
+                check=True,
+            )
+            subprocess.run([str(executable)], check=True)
+
+    def test_missing_incoming_server_does_not_select_another_server(self):
+        source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        start = source.index("static struct MailServerNode *FindIncomingServer(")
+        end = source.index("/// DECLARE(IdentityToGUI)", start)
+        implementation = source[start:end]
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+struct MailServerNode { struct MailServerNode *next; int id; };
+struct MinList { struct MailServerNode *first; };
+#define IterateList(list, type, var) for((var) = (list)->first; (var); (var) = (var)->next)
+#define W(...) ((void)0)
+#define DBF_GUI 0
+'''
+        main = r'''
+int main(void) {
+  struct MailServerNode second = {NULL, 22}, first = {&second, 11};
+  struct MinList servers = {&first};
+  assert(FindIncomingServer(&servers, 22) == &second);
+  assert(FindIncomingServer(&servers, 0) == NULL);
+  assert(FindIncomingServer(&servers, 33) == NULL);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "find-incoming.c"
+            executable = pathlib.Path(tmp) / "find-incoming"
+            path.write_text(harness + implementation + main)
+            subprocess.run(
+                ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                 str(path), "-o", str(executable)],
+                check=True,
+            )
+            subprocess.run([str(executable)], check=True)
+
+    def test_incoming_association_persists_independent_of_key_order(self):
+        source = (ROOT / "src/Config.c").read_text()
+        lines = source.splitlines()
+        reads = [line.strip() for line in lines if 'stricmp(q, "IncomingType")' in line
+                 or 'stricmp(q, "IncomingServerID")' in line]
+        writes = [line.strip() for line in lines if 'fprintf(fh, "ID%02d.IncomingType' in line
+                  or 'fprintf(fh, "ID%02d.IncomingServerID' in line]
+        self.assertEqual(len(reads), 2)
+        self.assertEqual(len(writes), 2)
+        reads[0] = reads[0].replace("else if", "if", 1)
+        harness = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#define stricmp strcasecmp
+struct UserIdentityNode { int incomingType, incomingServerID; };
+static void readValue(struct UserIdentityNode *uin, const char *q, const char *value) {
+'''
+        harness += "\n".join(reads) + "\n}\n"
+        harness += r'''
+int main(void) {
+  struct UserIdentityNode identity = {0, 0}, *uin = &identity;
+  FILE *fh = tmpfile();
+  int i = 0;
+  char result[256];
+  size_t size;
+  assert(fh && identity.incomingType == 0 && identity.incomingServerID == 0);
+  readValue(uin, "IncomingServerID", "000012ab");
+  readValue(uin, "IncomingType", "3");
+  assert(identity.incomingType == 3 && identity.incomingServerID == 0x12ab);
+'''
+        harness += "\n".join(writes) + "\n"
+        harness += r'''
+  rewind(fh);
+  size = fread(result, 1, sizeof(result) - 1, fh);
+  assert(size > 0);
+  result[size] = '\0';
+  assert(strstr(result, "IncomingType") && strstr(result, "IncomingServerID"));
+  fclose(fh);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "identity-config.c"
+            executable = pathlib.Path(tmp) / "identity-config"
+            path.write_text(harness)
+            subprocess.run(
+                ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                 str(path), "-o", str(executable)],
+                check=True,
+            )
+            subprocess.run([str(executable)], check=True)
+
+    def test_removing_incoming_server_clears_only_matching_associations(self):
+        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        start = source.index("static void ClearIncomingServerAssociations(")
+        end = source.index("/* Overloaded Methods */", start)
+        implementation = source[start:end]
+        harness = r'''
+#include <assert.h>
+struct MailServerNode { int id, type; };
+struct UserIdentityNode { struct UserIdentityNode *next; int incomingType, incomingServerID; };
+struct Config { struct UserIdentityNode *userIdentityList; };
+#define IterateList(list, type, var) for((var) = *(list); (var); (var) = (var)->next)
+'''
+        main = r'''
+int main(void) {
+  struct UserIdentityNode third = {0, 2, 0}, second = {&third, 3, 42}, first = {&second, 2, 42};
+  struct Config config = {&first};
+  struct MailServerNode server = {42, 2};
+  ClearIncomingServerAssociations(&config, &server);
+  assert(first.incomingServerID == 0 && second.incomingServerID == 42);
+  server.id = 0;
+  ClearIncomingServerAssociations(&config, &server);
+  assert(third.incomingServerID == 0 && second.incomingServerID == 42);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "unlink.c"
+            executable = pathlib.Path(tmp) / "unlink"
+            path.write_text(harness + implementation + main)
+            subprocess.run(
+                ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                 str(path), "-o", str(executable)],
+                check=True,
+            )
+            subprocess.run([str(executable)], check=True)
+
+    def test_server_chooser_includes_unassigned_and_create(self):
+        source = (ROOT / "src/mui/MailServerChooser.c").read_text()
+        start = source.index("\nDECLARE(UpdateMailServers)\n") + 1
+        end = source.index("\n///", start)
+        implementation = source[start:end]
+        harness = r'''
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+typedef struct MailServerNode { struct MailServerNode *next; char description[32]; } Node;
+struct MinList { Node *first; };
+typedef struct Object { char **entries; int active; } Object;
+struct Data { struct MinList *serverList; Node *curServer; char **serverArray; unsigned long createIndex; };
+static struct Data *current;
+static Object widget;
+#define obj (&widget)
+#define GETDATA struct Data *data = current
+#define DECLARE(name) static int name(void)
+#define ENTER() ((void)0)
+#define RETURN(x) ((void)(x))
+#define E(...) abort()
+#define DBF_GUI 0
+#define MSG_CO_SERVER_UNASSIGNED "Not assigned"
+#define MSG_CO_CREATE_SERVER "Create new server..."
+#define tr(x) (x)
+#define MUIA_Cycle_Entries 1
+#define MUIA_Cycle_Active 2
+#define IterateList(list, type, var) for((var) = (list)->first; (var); (var) = (var)->next)
+#define nnset(o, attr, value) mock_set((o), (attr), (unsigned long)(value))
+static void mock_set(Object *o, int attr, unsigned long value) {
+  if(attr == MUIA_Cycle_Entries) o->entries = (char **)value;
+  else o->active = (int)value;
+}
+static void FreeStrArray(char **entries) {
+  int i;
+  if(entries) { for(i = 0; entries[i]; i++) free(entries[i]); free(entries); }
+}
+'''
+        main = r'''
+int main(void) {
+  Node second = {NULL, "Second"}, first = {&second, "First"};
+  struct MinList servers = {NULL};
+  struct Data data = { &servers, NULL, NULL, 0 };
+  current = &data;
+  UpdateMailServers();
+  assert(data.createIndex == 1 && widget.active == 0);
+  assert(!strcmp(widget.entries[0], "Not assigned"));
+  assert(!strcmp(widget.entries[1], "Create new server...") && !widget.entries[2]);
+  servers.first = &first; data.curServer = &second;
+  UpdateMailServers();
+  assert(data.createIndex == 3 && widget.active == 2);
+  assert(!strcmp(widget.entries[1], "First") && !strcmp(widget.entries[2], "Second"));
+  assert(!strcmp(widget.entries[3], "Create new server...") && !widget.entries[4]);
+  first.next = NULL; UpdateMailServers();
+  assert(data.curServer == NULL && data.createIndex == 2 && widget.active == 0);
+  FreeStrArray(data.serverArray);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "chooser.c"
+            executable = pathlib.Path(tmp) / "chooser"
+            path.write_text(harness + implementation + main)
+            subprocess.run(
+                ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                 str(path), "-o", str(executable)],
+                check=True,
+            )
+            subprocess.run([str(executable)], check=True)
+
+    def test_identity_server_selection_and_creation(self):
+        source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        start = source.index("static void EnsureIncomingServerID(")
+        end = source.index("/// DECLARE(GUIToIdentity)", start)
+        implementation = source[start:end]
+        harness = r'''
+#include <assert.h>
+#include <stdarg.h>
+#include <stdlib.h>
+typedef unsigned long ULONG;
+enum { MST_UNKNOWN, MST_SMTP, MST_POP3, MST_IMAP };
+enum { MUIA_Cycle_Active, MUIA_Group_ActivePage, MUIA_MailServerChooser_CreateIndex };
+enum { MUIM_NList_GetEntry, MUIM_TCPIPConfigPage_CreateServer, IdentityToGUI };
+enum { MUIV_NList_GetEntry_Active };
+typedef struct Object { ULONG active, createIndex; } Object;
+struct MailServerNode { struct MailServerNode *next; int id; };
+struct MinList { struct MailServerNode *first; };
+struct UserIdentityNode { int incomingType, incomingServerID; struct MailServerNode *smtpServer; };
+struct Config { struct MinList pop3ServerList, imapServerList, smtpServerList; } config, *CE = &config;
+struct Data { Object *CY_INCOMING_TYPE, *CY_INCOMING_SERVER, *CY_IDENTITY_MAILSERVER, *LV_IDENTITY, *PG_SERVERS, *RG_SECTIONS; };
+static struct Data *current;
+static struct UserIdentityNode *identity;
+static struct MailServerNode *created;
+static int createdType, refreshes;
+#define GETDATA struct Data *data = current
+#define DECLARE(name) static int name(void)
+#define METHOD(name) name
+#define obj NULL
+#define GetMUICycle(o) ((o)->active)
+static ULONG xget(Object *o, int attr) {
+  return attr == MUIA_MailServerChooser_CreateIndex ? o->createIndex : o->active;
+}
+static void set(Object *o, int attr, ULONG value) { (void)attr; o->active = value; }
+static struct MailServerNode *GetMailServer(struct MinList *list, ULONG index) {
+  struct MailServerNode *server = list->first;
+  while(server && index--) server = server->next;
+  return server;
+}
+static int IsUniqueMailServerID(const struct MinList *list, int id) {
+  struct MailServerNode *server = list->first;
+  while(server) { if(server->id == id) return 0; server = server->next; }
+  return 1;
+}
+static void DoMethod(Object *target, int method, ...) {
+  va_list args;
+  (void)target;
+  va_start(args, method);
+  if(method == MUIM_NList_GetEntry) {
+    (void)va_arg(args, int);
+    *va_arg(args, struct UserIdentityNode **) = identity;
+  } else if(method == MUIM_TCPIPConfigPage_CreateServer) {
+    createdType = va_arg(args, int);
+    *va_arg(args, struct MailServerNode **) = created;
+  } else if(method == IdentityToGUI)
+    refreshes++;
+  va_end(args);
+}
+'''
+        main = r'''
+int main(void) {
+  Object type = {0}, incoming = {0, 3}, smtp = {0, 2}, list = {0}, editor = {0}, sections = {0};
+  struct Data data = { &type, &incoming, &smtp, &list, &editor, &sections };
+  struct MailServerNode pop2 = {NULL, 22}, pop1 = {&pop2, 11}, imap = {NULL, 33}, out = {NULL, 44}, newServer = {NULL, 0};
+  struct UserIdentityNode uin = { MST_UNKNOWN, 0, &out };
+  current = &data; identity = &uin;
+  CE->pop3ServerList.first = &pop1; CE->imapServerList.first = &imap; CE->smtpServerList.first = &out;
+  incoming.active = 2; IncomingServerChanged();
+  assert(uin.incomingType == MST_POP3 && uin.incomingServerID == 22);
+  type.active = 1; IncomingTypeChanged();
+  assert(uin.incomingType == MST_IMAP && uin.incomingServerID == 0);
+  incoming.active = 1; IncomingServerChanged();
+  assert(uin.incomingServerID == 33);
+  incoming.active = 3; created = NULL; IncomingServerChanged();
+  assert(uin.incomingServerID == 33 && createdType == MST_IMAP);
+  imap.next = &newServer; created = &newServer; IncomingServerChanged();
+  assert(uin.incomingServerID != 0 && uin.incomingType == MST_IMAP && sections.active == 1);
+  smtp.active = 0; SMTPServerChanged(); assert(uin.smtpServer == NULL);
+  smtp.active = 1; SMTPServerChanged(); assert(uin.smtpServer == &out);
+  smtp.active = 2; created = &newServer; SMTPServerChanged();
+  assert(uin.smtpServer == &newServer && createdType == MST_SMTP && refreshes > 0);
+  return 0;
+}
+'''
+        # SMTP selection refreshes the chooser separately from the form.
+        harness = harness.replace(
+            "enum { MUIM_NList_GetEntry, MUIM_TCPIPConfigPage_CreateServer, IdentityToGUI };",
+            "enum { MUIM_NList_GetEntry, MUIM_TCPIPConfigPage_CreateServer, IdentityToGUI, MUIM_MailServerChooser_UpdateMailServers };",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "identity-servers.c"
+            executable = pathlib.Path(tmp) / "identity-servers"
+            path.write_text(harness + implementation + main)
+            subprocess.run(
+                ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                 str(path), "-o", str(executable)],
+                check=True,
+            )
+            subprocess.run([str(executable)], check=True, timeout=5)
+
     def test_first_steps_page_is_not_registered(self):
         window = (ROOT / "src/mui/ConfigWindow.c").read_text()
         page_list = (ROOT / "src/mui/ConfigPageList.c").read_text()

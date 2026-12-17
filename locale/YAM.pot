@@ -10155,3 +10155,31 @@ msgstr "POP3"
 msgctxt "MSG_CO_SMTP_TAB (2608//)"
 msgid "SMTP"
 msgstr "SMTP"
+
+msgctxt "MSG_CO_ACCOUNT_TYPE (2609//)"
+msgid "Account type"
+msgstr "Account type"
+
+msgctxt "MSG_CO_SERVER_POP3 (2610//)"
+msgid "Server (POP3)"
+msgstr "Server (POP3)"
+
+msgctxt "MSG_CO_SERVER_IMAP (2611//)"
+msgid "Server (IMAP)"
+msgstr "Server (IMAP)"
+
+msgctxt "MSG_CO_SERVER_SMTP (2612//)"
+msgid "Server (SMTP)"
+msgstr "Server (SMTP)"
+
+msgctxt "MSG_CO_SERVER_UNASSIGNED (2613//)"
+msgid "Not assigned"
+msgstr "Not assigned"
+
+msgctxt "MSG_CO_CREATE_SERVER (2614//)"
+msgid "Create new server..."
+msgstr "Create new server..."
+
+msgctxt "MSG_CO_SERVER_CREATE_FAILED (2615//)"
+msgid "Could not create the mail server."
+msgstr "Could not create the mail server."

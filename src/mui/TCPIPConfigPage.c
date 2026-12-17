@@ -39,6 +39,7 @@
 #include <mui/NListview_mcc.h>
 
 #include "YAM.h"
+#include "YAM_error.h"
 
 #include "mui/AccountList.h"
 #include "mui/ConfigPage.h"
@@ -141,6 +142,20 @@ struct Data
   Object *GR_SMTP_SSLCERTWARNINGS;
 };
 */
+
+static void ClearIncomingServerAssociations(struct Config *config, const struct MailServerNode *server)
+{
+  struct UserIdentityNode *uin;
+
+  if(server->id != 0)
+  {
+    IterateList(&config->userIdentityList, struct UserIdentityNode *, uin)
+    {
+      if(uin->incomingType == server->type && uin->incomingServerID == server->id)
+        uin->incomingServerID = 0;
+    }
+  }
+}
 
 /* Overloaded Methods */
 /// OVERLOAD(OM_NEW)
@@ -998,6 +1013,51 @@ DECLARE(UpdateProtocolVisibility) // Object *checkbox
 }
 
 ///
+/// DECLARE(CreateServer)
+DECLARE(CreateServer) // ULONG type, struct MailServerNode **server
+{
+  GETDATA;
+  Object *list;
+  ULONG count;
+
+  *msg->server = NULL;
+  if(msg->type == MST_POP3)
+  {
+    list = data->LV_POP3;
+    set(data->CH_SHOWPOP3, MUIA_Selected, TRUE);
+    set(data->PG_SERVERS, MUIA_Group_ActivePage, 0);
+  }
+  else if(msg->type == MST_IMAP)
+  {
+    list = data->LV_IMAP;
+    set(data->CH_SHOWIMAP, MUIA_Selected, TRUE);
+    set(data->PG_SERVERS, MUIA_Group_ActivePage, 1);
+  }
+  else if(msg->type == MST_SMTP)
+  {
+    list = data->LV_SMTP;
+    set(data->PG_SERVERS, MUIA_Group_ActivePage, 2);
+  }
+  else
+    return 0;
+
+  count = xget(list, MUIA_NList_Entries);
+  if(msg->type == MST_POP3)
+    DoMethod(obj, METHOD(AddPOP3Entry));
+  else if(msg->type == MST_IMAP)
+    DoMethod(obj, METHOD(AddIMAPEntry));
+  else
+    DoMethod(obj, METHOD(AddSMTPEntry));
+
+  if(xget(list, MUIA_NList_Entries) > count)
+    DoMethod(list, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, msg->server);
+  else
+    ER_NewError(tr(MSG_CO_SERVER_CREATE_FAILED));
+
+  return 0;
+}
+
+///
 /// OVERLOAD(MUIM_ConfigPage_GUIToConfig)
 OVERLOAD(MUIM_ConfigPage_GUIToConfig)
 {
@@ -1335,6 +1395,7 @@ DECLARE(GUIToPOP3)
       set(data->BT_POP3_NOTIFY_SOUND, MUIA_Disabled, msn == NULL || msn->notifyBySound == FALSE);
       set(data->PO_POP3_NOTIFY_CMD, MUIA_Disabled, msn == NULL || msn->notifyByCommand == FALSE);
 
+      set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Identities);
       DoMethod(data->LV_POP3, MUIM_NList_Redraw, p);
     }
   }
@@ -1435,6 +1496,7 @@ DECLARE(DeletePOP3Entry)
   if(msn != NULL &&
      xget(data->LV_POP3, MUIA_NList_Entries) > 1)
   {
+    ClearIncomingServerAssociations(CE, msn);
     DoMethod(data->LV_POP3, MUIM_NList_Remove, MUIV_NList_Remove_Active);
 
     // remove it from the internal mail server list as well.
@@ -1444,6 +1506,7 @@ DECLARE(DeletePOP3Entry)
     DeleteUIDLfile(msn);
 
     FreeSysObject(ASOT_NODE, msn);
+    set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Identities);
   }
 
   RETURN(0);
@@ -1747,9 +1810,11 @@ DECLARE(DeleteIMAPEntry)
   DoMethod(data->LV_IMAP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &msn);
   if(msn != NULL && msn->useCount == 0)
   {
+    ClearIncomingServerAssociations(CE, msn);
     DoMethod(data->LV_IMAP, MUIM_NList_Remove, MUIV_NList_Remove_Active);
     Remove((struct Node *)msn);
     DeleteMailServer(msn);
+    set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Identities);
   }
 
   RETURN(0);

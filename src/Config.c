@@ -1444,7 +1444,13 @@ int LoadConfig(struct Config *co, const char *fname)
                 else if(stricmp(q, "Realname") == 0)             strlcpy(uin->realname, value, sizeof(uin->realname));
                 else if(stricmp(q, "Address") == 0)              strlcpy(uin->address, value, sizeof(uin->address));
                 else if(stricmp(q, "Organization") == 0)         strlcpy(uin->organization, value, sizeof(uin->organization));
-                else if(stricmp(q, "MailServerID") == 0)         uin->smtpServer = FindMailServer(&co->smtpServerList, strtoul(value, NULL, 16));
+                else if(stricmp(q, "MailServerID") == 0)
+                {
+                  int serverID = strtoul(value, NULL, 16);
+                  uin->smtpServer = serverID != 0 ? FindMailServer(&co->smtpServerList, serverID) : NULL;
+                }
+                else if(stricmp(q, "IncomingType") == 0)         uin->incomingType = atoi(value);
+                else if(stricmp(q, "IncomingServerID") == 0)     uin->incomingServerID = strtoul(value, NULL, 16);
                 else if(stricmp(q, "SignatureID") == 0)          uin->signature = FindSignatureByID(&co->signatureList, strtoul(value, NULL, 16));
                 else if(stricmp(q, "MailCC") == 0)               strlcpy(uin->mailCC, value, sizeof(uin->mailCC));
                 else if(stricmp(q, "MailBCC") == 0)              strlcpy(uin->mailBCC, value, sizeof(uin->mailBCC));
@@ -2540,6 +2546,8 @@ BOOL SaveConfig(struct Config *co, const char *fname, BOOL savePrivateData)
       fprintf(fh, "ID%02d.Address            = %s\n", i, uin->address);
       fprintf(fh, "ID%02d.Organization       = %s\n", i, uin->organization);
       fprintf(fh, "ID%02d.MailServerID       = %08x\n", i, uin->smtpServer != NULL ? uin->smtpServer->id : 0);
+      fprintf(fh, "ID%02d.IncomingType       = %d\n", i, uin->incomingType);
+      fprintf(fh, "ID%02d.IncomingServerID   = %08x\n", i, uin->incomingServerID);
       fprintf(fh, "ID%02d.SignatureID        = %08x\n", i, uin->signature != NULL ? uin->signature->id : 0);
       fprintf(fh, "ID%02d.MailCC             = %s\n", i, uin->mailCC);
       fprintf(fh, "ID%02d.MailBCC            = %s\n", i, uin->mailBCC);

@@ -45,6 +45,7 @@ struct Data
   struct MinList *serverList;       // list of servers
   struct MailServerNode *curServer; // ptr to currently active mail server
   char **serverArray;               // titles for the different servers that can be selected
+  ULONG createIndex;
 };
 */
 
@@ -120,6 +121,7 @@ OVERLOAD(OM_SET)
       case ATTR(MailServerList):
       {
         data->serverList = (struct MinList *)tag->ti_Data;
+        data->curServer = NULL;
         DoMethod(obj, METHOD(UpdateMailServers));
       }
       break;
@@ -128,29 +130,28 @@ OVERLOAD(OM_SET)
       {
         struct MailServerNode *newServer = (struct MailServerNode *)tag->ti_Data;
 
-        if(newServer != data->curServer && data->serverList != NULL)
+        if(data->serverList != NULL)
         {
           int j = 0;
 
           // find the new server and set it as active entry
           if(newServer != NULL)
           {
-            int i = 0;
+            int i = 1;
             struct MailServerNode *msn;
 
             IterateList(data->serverList, struct MailServerNode *, msn)
             {
-              if(msn->id == newServer->id)
+              if(msn == newServer)
               {
                 j = i;
                 break;
               }
-              else if(isServerActive(msn))
-                i++;
+              i++;
             }
           }
 
-          data->curServer = newServer;
+          data->curServer = j != 0 ? newServer : NULL;
 
           // set the new active item without triggering notifications
           nnset(obj, MUIA_Cycle_Active, j);
@@ -162,10 +163,12 @@ OVERLOAD(OM_SET)
       {
         if(data->serverList != NULL)
         {
-          struct MailServerNode *newServer = GetMailServer(data->serverList, tag->ti_Data);
-
-          // set the new server and trigger possible notifications
-          set(obj, ATTR(MailServer), newServer);
+          if(tag->ti_Data < data->createIndex)
+          {
+            struct MailServerNode *newServer = tag->ti_Data == 0 ? NULL :
+              GetMailServer(data->serverList, tag->ti_Data - 1);
+            set(obj, ATTR(MailServer), newServer);
+          }
         }
       }
       break;
@@ -186,6 +189,7 @@ OVERLOAD(OM_GET)
   switch(((struct opGet *)msg)->opg_AttrID)
   {
     case ATTR(MailServer): *store = (IPTR)data->curServer; return TRUE;
+    case ATTR(CreateIndex): *store = data->createIndex; return TRUE;
   }
 
   return DoSuperMethodA(cl, obj, msg);
@@ -204,53 +208,60 @@ DECLARE(UpdateMailServers)
 
   ENTER();
 
-  // we have to sync the content of the server list
-  // with the GUI elements of the write window
-  FreeStrArray(data->serverArray);
-
   if(data->serverList != NULL)
   {
     struct MailServerNode *msn;
     int numServers = 0;
+    int i = 1;
+    int selected = 0;
+    char **entries;
 
     // first we find out how many entries the server list has
     IterateList(data->serverList, struct MailServerNode *, msn)
     {
-      if(isServerActive(msn))
-        numServers++;
+      numServers++;
     }
 
-    // allocate enough space +1 for NUL termination
-    if((data->serverArray = calloc(MAX(2, numServers+1), sizeof(char *))) != NULL)
+    if((entries = calloc(numServers + 3, sizeof(char *))) != NULL)
     {
-    // set a single empty entry if no active servers were found
-    // this works around a bug in MUI4 of MorphOS which uses a non-static
-    // replacement entry on the stack instead otherwise
-      if(numServers == 0)
+      entries[0] = strdup(tr(MSG_CO_SERVER_UNASSIGNED));
+      IterateList(data->serverList, struct MailServerNode *, msn)
       {
-        data->serverArray[0] = strdup("");
+        entries[i] = strdup(msn->description);
+        if(msn == data->curServer)
+          selected = i;
+        i++;
       }
-      else
+      entries[i] = strdup(tr(MSG_CO_CREATE_SERVER));
+      if(entries[0] != NULL && entries[i] != NULL)
       {
-        int i;
-
-        // now we walk through the serverList again
-        // and clone the description string
-        i = 0;
-        IterateList(data->serverList, struct MailServerNode *, msn)
+        int j;
+        for(j = 1; j < i && entries[j] != NULL; j++)
+          ;
+        if(j == i)
         {
-          if(isServerActive(msn))
-          {
-            data->serverArray[i] = strdup(msn->description);
-
-            i++;
-          }
+          char **oldEntries = data->serverArray;
+          data->serverArray = entries;
+          data->createIndex = i;
+          if(selected == 0)
+            data->curServer = NULL;
+          nnset(obj, MUIA_Cycle_Entries, data->serverArray);
+          nnset(obj, MUIA_Cycle_Active, selected);
+          FreeStrArray(oldEntries);
+          entries = NULL;
         }
       }
-
-      // update the entry strings and set the active entry
-      nnset(obj, MUIA_Cycle_Entries, data->serverArray);
+      if(entries != NULL)
+      {
+        int j;
+        for(j = 0; j <= i; j++)
+          free(entries[j]);
+        free(entries);
+        E(DBF_GUI, "could not allocate mail server chooser entries");
+      }
     }
+    else
+      E(DBF_GUI, "could not allocate mail server chooser");
   }
 
   RETURN(0);

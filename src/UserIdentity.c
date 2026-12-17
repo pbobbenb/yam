@@ -157,6 +157,8 @@ static BOOL CompareUserIdentityNodes(const struct Node *n1, const struct Node *n
      strcmp(uin1->address, uin2->address) != 0 ||
      strcmp(uin1->organization, uin2->organization) != 0 ||
      (uin1->smtpServer != NULL ? uin1->smtpServer->id : -1) != (uin2->smtpServer != NULL ? uin2->smtpServer->id : -1) ||
+     uin1->incomingType != uin2->incomingType ||
+     uin1->incomingServerID != uin2->incomingServerID ||
      (uin1->signature != NULL ? uin1->signature->id : -1) != (uin2->signature != NULL ? uin2->signature->id : -1) ||
      strcmp(uin1->mailCC, uin2->mailCC) != 0 ||
      strcmp(uin1->mailBCC, uin2->mailBCC) != 0 ||

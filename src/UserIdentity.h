@@ -51,6 +51,8 @@ struct UserIdentityNode
   char address[SIZE_ADDRESS];        // email address
   char organization[SIZE_DEFAULT];   // organization
   struct MailServerNode *smtpServer; // ptr to SMTP server node
+  int incomingType;                  // POP3 or IMAP, or MST_UNKNOWN
+  int incomingServerID;              // zero when no incoming server is assigned
   struct SignatureNode *signature;   // ptr to Signature node (or NULL)
   char mailCC[SIZE_LARGE];           // predefined CC address field
   char mailBCC[SIZE_LARGE];          // predefined BCC address field

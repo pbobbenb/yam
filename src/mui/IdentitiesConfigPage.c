@@ -29,6 +29,7 @@
 #include "IdentitiesConfigPage_cl.h"
 
 #include <string.h>
+#include <stdlib.h>
 
 #include <proto/muimaster.h>
 #include <mui/BetterString_mcc.h>
@@ -63,6 +64,10 @@
 struct Data
 {
   Object *PG_SERVERS;
+  Object *RG_SECTIONS;
+  Object *CY_INCOMING_TYPE;
+  Object *CY_INCOMING_SERVER;
+  Object *TX_INCOMING_SERVER;
   Object *LV_IDENTITY;
   Object *BT_IADD;
   Object *BT_IDEL;
@@ -146,6 +151,7 @@ static int FindAutomaticIMAPSentFolder(const struct Config *config)
 OVERLOAD(OM_NEW)
 {
   static const char *sections[3];
+  static const char *incomingTypes[3];
   static const char *rtitles[5];
   static const char *quotePosition[3];
   static const char *signaturePosition[3];
@@ -185,12 +191,19 @@ OVERLOAD(OM_NEW)
   Object *CH_IDENTITY_PGPENC_ALL;
   Object *CH_IDENTITY_PGPENC_SELF;
   Object *PG_SERVERS;
+  Object *RG_SECTIONS;
+  Object *CY_INCOMING_TYPE;
+  Object *CY_INCOMING_SERVER;
+  Object *TX_INCOMING_SERVER;
 
   ENTER();
 
   sections[0] = tr(MSG_CO_CRDIDENTITIES);
   sections[1] = tr(MSG_CO_MAIL_SERVERS);
   sections[2] = NULL;
+  incomingTypes[0] = tr(MSG_CO_POP3_TAB);
+  incomingTypes[1] = tr(MSG_CO_IMAP);
+  incomingTypes[2] = NULL;
 
   rtitles[0] = tr(MSG_CO_IDENTITY_REGISTER_SETTINGS);
   rtitles[1] = tr(MSG_CO_IDENTITY_REGISTER_COMPOSE);
@@ -210,7 +223,7 @@ OVERLOAD(OM_NEW)
     MUIA_ConfigPage_Page, cp_Identities,
     MUIA_ConfigPage_UseScrollgroup, FALSE,
     MUIA_ConfigPage_AddSpacer, FALSE,
-    MUIA_ConfigPage_Contents, RegisterGroup(sections),
+    MUIA_ConfigPage_Contents, RG_SECTIONS = RegisterGroup(sections),
     MUIA_CycleChain, TRUE,
     Child, HGroup,
       GroupSpacing(0),
@@ -274,7 +287,15 @@ OVERLOAD(OM_NEW)
               Child, Label2(tr(MSG_CO_Organization)),
               Child, ST_IDENTITY_ORGANIZATION = MakeString(SIZE_DEFAULT, tr(MSG_CO_Organization)),
 
-              Child, Label2(tr(MSG_CO_IDENTITY_MAILSERVER)),
+              Child, Label2(tr(MSG_CO_ACCOUNT_TYPE)),
+              Child, CY_INCOMING_TYPE = MakeCycle(incomingTypes, tr(MSG_CO_ACCOUNT_TYPE)),
+
+              Child, TX_INCOMING_SERVER = Label2(tr(MSG_CO_SERVER_POP3)),
+              Child, CY_INCOMING_SERVER = MailServerChooserObject,
+                MUIA_MailServerChooser_MailServerList, &CE->pop3ServerList,
+              End,
+
+              Child, Label2(tr(MSG_CO_SERVER_SMTP)),
               Child, CY_IDENTITY_MAILSERVER = MailServerChooserObject,
                 MUIA_MailServerChooser_MailServerList, &CE->smtpServerList,
                 MUIA_ControlChar, ShortCut(tr(MSG_CO_IDENTITY_MAILSERVER)),
@@ -460,6 +481,10 @@ OVERLOAD(OM_NEW)
     GETDATA;
 
     data->PG_SERVERS =                 PG_SERVERS;
+    data->RG_SECTIONS =                RG_SECTIONS;
+    data->CY_INCOMING_TYPE =           CY_INCOMING_TYPE;
+    data->CY_INCOMING_SERVER =         CY_INCOMING_SERVER;
+    data->TX_INCOMING_SERVER =         TX_INCOMING_SERVER;
     data->LV_IDENTITY =                LV_IDENTITY;
     data->BT_IADD =                    BT_IADD;
     data->BT_IDEL =                    BT_IDEL;
@@ -542,7 +567,9 @@ OVERLOAD(OM_NEW)
     DoMethod(ST_IDENTITY_REALNAME,          MUIM_Notify, MUIA_String_Contents,                      MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
     DoMethod(ST_IDENTITY_EMAIL,             MUIM_Notify, MUIA_String_Contents,                      MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
     DoMethod(ST_IDENTITY_ORGANIZATION,      MUIM_Notify, MUIA_String_Contents,                      MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
-    DoMethod(CY_IDENTITY_MAILSERVER,        MUIM_Notify, MUIA_Cycle_Active,                         MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
+    DoMethod(CY_INCOMING_TYPE,             MUIM_Notify, MUIA_Cycle_Active, MUIV_EveryTime, obj, 1, METHOD(IncomingTypeChanged));
+    DoMethod(CY_INCOMING_SERVER,           MUIM_Notify, MUIA_Cycle_Active, MUIV_EveryTime, obj, 1, METHOD(IncomingServerChanged));
+    DoMethod(CY_IDENTITY_MAILSERVER,       MUIM_Notify, MUIA_Cycle_Active, MUIV_EveryTime, obj, 1, METHOD(SMTPServerChanged));
     DoMethod(CY_IDENTITY_SIGNATURE,         MUIM_Notify, MUIA_Cycle_Active,                         MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
     DoMethod(ST_IDENTITY_CC,                MUIM_Notify, MUIA_String_Contents,                      MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
     DoMethod(ST_IDENTITY_BCC,               MUIM_Notify, MUIA_String_Contents,                      MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
@@ -670,6 +697,22 @@ OVERLOAD(MUIM_ConfigPage_ConfigUpdate)
   return 0;
 }
 
+static struct MailServerNode *FindIncomingServer(const struct MinList *servers, int id)
+{
+  struct MailServerNode *server;
+
+  if(id != 0)
+  {
+    IterateList(servers, struct MailServerNode *, server)
+    {
+      if(server->id == id)
+        return server;
+    }
+    W(DBF_GUI, "incoming mail server with id %08lx not found", (unsigned long)id);
+  }
+  return NULL;
+}
+
 ///
 /// DECLARE(IdentityToGUI)
 // fills form with data from selected list entry
@@ -700,6 +743,9 @@ DECLARE(IdentityToGUI)
 
   if(uin != NULL)
   {
+    struct MinList *incomingList = uin->incomingType == MST_IMAP ? &CE->imapServerList : &CE->pop3ServerList;
+    struct MailServerNode *incoming = FindIncomingServer(incomingList, uin->incomingServerID);
+
     // all notifies here are nnset() notifies so that we don't trigger any additional
     // notify or otherwise we would run into problems.
 
@@ -708,6 +754,10 @@ DECLARE(IdentityToGUI)
     nnset(data->ST_IDENTITY_REALNAME,      MUIA_String_Contents,             uin->realname);
     nnset(data->ST_IDENTITY_EMAIL,         MUIA_String_Contents,             uin->address);
     nnset(data->ST_IDENTITY_ORGANIZATION,  MUIA_String_Contents,             uin->organization);
+    nnset(data->CY_INCOMING_TYPE,          MUIA_Cycle_Active,                uin->incomingType == MST_IMAP ? 1 : 0);
+    set(data->TX_INCOMING_SERVER, MUIA_Text_Contents, tr(uin->incomingType == MST_IMAP ? MSG_CO_SERVER_IMAP : MSG_CO_SERVER_POP3));
+    set(data->CY_INCOMING_SERVER, MUIA_MailServerChooser_MailServerList, incomingList);
+    nnset(data->CY_INCOMING_SERVER, MUIA_MailServerChooser_MailServer, incoming);
     nnset(data->ST_IDENTITY_CC,            MUIA_String_Contents,             uin->mailCC);
     nnset(data->ST_IDENTITY_BCC,           MUIA_String_Contents,             uin->mailBCC);
     nnset(data->ST_IDENTITY_REPLYTO,       MUIA_String_Contents,             uin->mailReplyTo);
@@ -732,16 +782,8 @@ DECLARE(IdentityToGUI)
     nnset(data->CH_IDENTITY_PGPENC_ALL,    MUIA_Selected,                    uin->pgpEncryptAll);
     nnset(data->CH_IDENTITY_PGPENC_SELF,   MUIA_Selected,                    uin->pgpSelfEncrypt);
 
-    // we have to set the correct mail server in the GUI so we browse through
-    // the SMTP server list and match the ids
-    if(uin->smtpServer != NULL)
-    {
-      struct MailServerNode *msn;
-
-      // we match the ids because the pointers may be different
-      if((msn = FindMailServer(&CE->smtpServerList, uin->smtpServer->id)) != NULL)
-        nnset(data->CY_IDENTITY_MAILSERVER, MUIA_MailServerChooser_MailServer, msn);
-    }
+    // show the selected SMTP server, or the unassigned entry
+    nnset(data->CY_IDENTITY_MAILSERVER, MUIA_MailServerChooser_MailServer, uin->smtpServer);
 
     // we have to set the correct signature in the GUI so we browse through
     // the signature list and match the ids
@@ -758,6 +800,9 @@ DECLARE(IdentityToGUI)
   }
 
   set(data->CY_IDENTITY_QUOTEPOS, MUIA_Disabled, uin == NULL || uin->quoteMails == FALSE);
+  set(data->CY_INCOMING_TYPE, MUIA_Disabled, uin == NULL);
+  set(data->CY_INCOMING_SERVER, MUIA_Disabled, uin == NULL);
+  set(data->CY_IDENTITY_MAILSERVER, MUIA_Disabled, uin == NULL);
   set(data->CY_IDENTITY_SIGPOS, MUIA_Disabled, uin == NULL || uin->quotePosition == QPOS_BELOW || uin->quoteMails == FALSE);
 
   DoMethod(_win(obj), MUIM_MultiSet, MUIA_Disabled, uin == NULL || uin->usePGP == FALSE,
@@ -779,6 +824,107 @@ DECLARE(IdentityToGUI)
     NULL);
 
   RETURN(0);
+  return 0;
+}
+
+static void EnsureIncomingServerID(struct MailServerNode *server, const struct MinList *servers)
+{
+  if(server != NULL && server->id == 0)
+  {
+    int id;
+
+    do
+      id = rand();
+    while(id == 0 || !IsUniqueMailServerID(servers, id));
+    server->id = id;
+  }
+}
+
+///
+/// DECLARE(IncomingTypeChanged)
+DECLARE(IncomingTypeChanged)
+{
+  GETDATA;
+  struct UserIdentityNode *uin = NULL;
+  int type = GetMUICycle(data->CY_INCOMING_TYPE) == 1 ? MST_IMAP : MST_POP3;
+
+  DoMethod(data->LV_IDENTITY, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &uin);
+  if(uin != NULL)
+  {
+    if(uin->incomingType != type)
+    {
+      uin->incomingType = type;
+      uin->incomingServerID = 0;
+    }
+    DoMethod(obj, METHOD(IdentityToGUI));
+  }
+  return 0;
+}
+
+///
+/// DECLARE(IncomingServerChanged)
+DECLARE(IncomingServerChanged)
+{
+  GETDATA;
+  struct UserIdentityNode *uin = NULL;
+  struct MailServerNode *server = NULL;
+  int type = GetMUICycle(data->CY_INCOMING_TYPE) == 1 ? MST_IMAP : MST_POP3;
+  struct MinList *servers = type == MST_IMAP ? &CE->imapServerList : &CE->pop3ServerList;
+  ULONG selected = xget(data->CY_INCOMING_SERVER, MUIA_Cycle_Active);
+
+  DoMethod(data->LV_IDENTITY, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &uin);
+  if(uin == NULL)
+    return 0;
+
+  if(selected == xget(data->CY_INCOMING_SERVER, MUIA_MailServerChooser_CreateIndex))
+  {
+    set(data->RG_SECTIONS, MUIA_Group_ActivePage, 1);
+    DoMethod(data->PG_SERVERS, MUIM_TCPIPConfigPage_CreateServer, type, &server);
+    if(server == NULL)
+    {
+      DoMethod(obj, METHOD(IdentityToGUI));
+      return 0;
+    }
+  }
+  else if(selected > 0)
+    server = GetMailServer(servers, selected - 1);
+
+  EnsureIncomingServerID(server, servers);
+  uin->incomingType = type;
+  uin->incomingServerID = server != NULL ? server->id : 0;
+  DoMethod(obj, METHOD(IdentityToGUI));
+  return 0;
+}
+
+///
+/// DECLARE(SMTPServerChanged)
+DECLARE(SMTPServerChanged)
+{
+  GETDATA;
+  struct UserIdentityNode *uin = NULL;
+  struct MailServerNode *server = NULL;
+  ULONG selected = xget(data->CY_IDENTITY_MAILSERVER, MUIA_Cycle_Active);
+
+  DoMethod(data->LV_IDENTITY, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &uin);
+  if(uin == NULL)
+    return 0;
+
+  if(selected == xget(data->CY_IDENTITY_MAILSERVER, MUIA_MailServerChooser_CreateIndex))
+  {
+    set(data->RG_SECTIONS, MUIA_Group_ActivePage, 1);
+    DoMethod(data->PG_SERVERS, MUIM_TCPIPConfigPage_CreateServer, MST_SMTP, &server);
+    if(server == NULL)
+    {
+      DoMethod(obj, METHOD(IdentityToGUI));
+      return 0;
+    }
+  }
+  else if(selected > 0)
+    server = GetMailServer(&CE->smtpServerList, selected - 1);
+
+  uin->smtpServer = server;
+  DoMethod(data->CY_IDENTITY_MAILSERVER, MUIM_MailServerChooser_UpdateMailServers);
+  DoMethod(obj, METHOD(IdentityToGUI));
   return 0;
 }
 
