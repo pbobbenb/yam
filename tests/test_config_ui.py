@@ -11,6 +11,20 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class ConfigUITest(unittest.TestCase):
+    def test_identity_list_uses_full_width_add_remove_and_drag_sort(self):
+        source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        identity_list = (ROOT / "src/mui/IdentityList.c").read_text()
+        controls = source[source.index("Child, NListviewObject,"):
+                          source.index("Child, NBalanceObject,")]
+        self.assertIn("MUIA_NList_DragSortable, TRUE", identity_list)
+        self.assertIn("SortNListToExecList(data->LV_IDENTITY, &CE->userIdentityList)", source)
+        self.assertNotIn("BT_IDENTITYUP", source)
+        self.assertNotIn("BT_IDENTITYDOWN", source)
+        self.assertIn('Child, BT_IADD = MakeButton(MUIX_B "+" MUIX_N)', controls)
+        self.assertIn('Child, BT_IDEL = MakeButton(MUIX_B "-" MUIX_N)', controls)
+        self.assertNotIn("MUIA_Weight, 1", controls)
+        self.assertNotIn("HSpace(0)", controls)
+
     def test_account_lists_use_drag_sort_instead_of_reorder_buttons(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
         account_list = (ROOT / "src/mui/AccountList.c").read_text()

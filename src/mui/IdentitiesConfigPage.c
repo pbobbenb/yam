@@ -74,8 +74,6 @@ struct Data
   Object *LV_IDENTITY;
   Object *BT_IADD;
   Object *BT_IDEL;
-  Object *BT_IDENTITYUP;
-  Object *BT_IDENTITYDOWN;
   Object *CH_IDENTITY_ENABLED;
   Object *ST_IDENTITY_DESCRIPTION;
   Object *ST_IDENTITY_REALNAME;
@@ -162,8 +160,6 @@ OVERLOAD(OM_NEW)
   Object *LV_IDENTITY;
   Object *BT_IADD;
   Object *BT_IDEL;
-  Object *BT_IDENTITYUP;
-  Object *BT_IDENTITYDOWN;
   Object *CH_IDENTITY_ENABLED;
   Object *ST_IDENTITY_DESCRIPTION;
   Object *ST_IDENTITY_REALNAME;
@@ -243,21 +239,11 @@ OVERLOAD(OM_NEW)
           End,
         End,
 
-        Child, HGroup,
-          Child, ColGroup(2),
-            MUIA_Group_Spacing, 1,
-            MUIA_Group_SameWidth, TRUE,
-            MUIA_Weight, 1,
-            Child, BT_IADD = MakeButton(MUIX_B "+" MUIX_N),
-            Child, BT_IDEL = MakeButton(MUIX_B "-" MUIX_N),
-          End,
-          Child, HSpace(0),
-          Child, ColGroup(2),
-            MUIA_Group_Spacing, 1,
-            MUIA_Group_SameWidth, TRUE,
-            Child, BT_IDENTITYUP = PopButton(MUII_ArrowUp),
-            Child, BT_IDENTITYDOWN = PopButton(MUII_ArrowDown),
-          End,
+        Child, ColGroup(2),
+          MUIA_Group_Spacing, 1,
+          MUIA_Group_SameWidth, TRUE,
+          Child, BT_IADD = MakeButton(MUIX_B "+" MUIX_N),
+          Child, BT_IDEL = MakeButton(MUIX_B "-" MUIX_N),
         End,
       End,
 
@@ -502,8 +488,6 @@ OVERLOAD(OM_NEW)
     data->LV_IDENTITY =                LV_IDENTITY;
     data->BT_IADD =                    BT_IADD;
     data->BT_IDEL =                    BT_IDEL;
-    data->BT_IDENTITYUP =              BT_IDENTITYUP;
-    data->BT_IDENTITYDOWN =            BT_IDENTITYDOWN;
     data->CH_IDENTITY_ENABLED =        CH_IDENTITY_ENABLED;
     data->ST_IDENTITY_DESCRIPTION =    ST_IDENTITY_DESCRIPTION;
     data->ST_IDENTITY_REALNAME =       ST_IDENTITY_REALNAME;
@@ -535,10 +519,6 @@ OVERLOAD(OM_NEW)
     data->CH_IDENTITY_PGPSIGN_ENC =    CH_IDENTITY_PGPSIGN_ENC;
     data->CH_IDENTITY_PGPENC_ALL =     CH_IDENTITY_PGPENC_ALL;
     data->CH_IDENTITY_PGPENC_SELF =    CH_IDENTITY_PGPENC_SELF;
-
-    // enhance the CycleChain
-    set(BT_IDENTITYUP,   MUIA_CycleChain, TRUE);
-    set(BT_IDENTITYDOWN, MUIA_CycleChain, TRUE);
 
     // set help text to objects
     SetHelp(CH_IDENTITY_ENABLED,           MSG_HELP_CO_CH_IDENTITY_ENABLED);
@@ -612,8 +592,6 @@ OVERLOAD(OM_NEW)
 
     DoMethod(BT_IADD,         MUIM_Notify, MUIA_Pressed, FALSE, obj, 1, METHOD(AddIdentityEntry));
     DoMethod(BT_IDEL,         MUIM_Notify, MUIA_Pressed, FALSE, obj, 1, METHOD(DeleteIdentityEntry));
-    DoMethod(BT_IDENTITYUP,   MUIM_Notify, MUIA_Pressed, FALSE, LV_IDENTITY, 3, MUIM_NList_Move, MUIV_NList_Move_Selected, MUIV_NList_Move_Previous);
-    DoMethod(BT_IDENTITYDOWN, MUIM_Notify, MUIA_Pressed, FALSE, LV_IDENTITY, 3, MUIM_NList_Move, MUIV_NList_Move_Selected, MUIV_NList_Move_Next);
     DoMethod(PG_SERVERS, MUIM_Notify, MUIA_ConfigPage_ConfigUpdate, MUIV_EveryTime, obj, 2, MUIM_ConfigPage_ConfigUpdate, MUIV_TriggerValue);
   }
 
@@ -735,7 +713,6 @@ DECLARE(IdentityToGUI)
 {
   GETDATA;
   struct UserIdentityNode *uin = NULL;
-  LONG pos = MUIV_NList_GetPos_Start;
 
   ENTER();
 
@@ -747,14 +724,6 @@ DECLARE(IdentityToGUI)
     set(data->BT_IDEL, MUIA_Disabled, TRUE);
   else
     set(data->BT_IDEL, MUIA_Disabled, FALSE);
-
-  if(uin != NULL)
-    DoMethod(data->LV_IDENTITY, MUIM_NList_GetPos, uin, &pos);
-  else
-    pos = 0;
-
-  set(data->BT_IDENTITYUP, MUIA_Disabled, pos == 0);
-  set(data->BT_IDENTITYDOWN, MUIA_Disabled, pos == (LONG)xget(data->LV_IDENTITY, MUIA_NList_Entries) - 1);
 
   if(uin != NULL)
   {
