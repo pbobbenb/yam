@@ -357,7 +357,6 @@ OVERLOAD(OM_NEW)
                   Child, PG_SENT_FOLDERS = PageGroup,
                     NoFrame,
                     Child, VGroup,
-                      Child, HBarT(tr(MSG_CO_SMTP_FOLDERS)), End,
                       Child, ColGroup(2),
                         Child, Label2(tr(MSG_CO_SMTP_SENTFOLDER)),
                         Child, PO_IDENTITY_POP_SENTFOLDER = FolderRequestPopupObject, End,

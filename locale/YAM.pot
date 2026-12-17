@@ -9664,8 +9664,8 @@ msgid ""
 msgstr "Allows to set a different folder where mails\nwill be stored after being sent out."
 
 msgctxt "MSG_CO_IDENTITY_SAVESENTMAIL (2511//)"
-msgid "After transfer store mails in 'Sent' folder"
-msgstr "After transfer store mails in 'Sent' folder"
+msgid "Save a copy; by default it is stored in the 'Sent' folder"
+msgstr "Save a copy; by default it is stored in the 'Sent' folder"
 
 msgctxt "MSG_HELP_CO_CH_IDENTITY_SAVESENTMAIL (2512//)"
 msgid ""

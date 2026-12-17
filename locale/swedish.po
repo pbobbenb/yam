@@ -11070,8 +11070,8 @@ msgstr ""
 "lagras efter de har skickats iväg."
 
 msgctxt "MSG_CO_IDENTITY_SAVESENTMAIL (2511//)"
-msgid "After transfer store mails in 'Sent' folder"
-msgstr "Efter skickande, lagra brev i mappen 'Skickat'"
+msgid "Save a copy; by default it is stored in the 'Sent' folder"
+msgstr "Spara en kopia, som standard sparas den i mappen 'Skickat'"
 
 msgctxt "MSG_HELP_CO_CH_IDENTITY_SAVESENTMAIL (2512//)"
 msgid ""

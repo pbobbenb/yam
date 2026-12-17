@@ -195,6 +195,11 @@ int main(void) {
         self.assertNotIn("MakeCheck(tr(MSG_CO_IDENTITY_ALTSENTFOLDER))", section)
         self.assertIn("set(data->PG_SENT_FOLDERS, MUIA_Group_ActivePage, uin->incomingType == MST_IMAP ? 1 : 0)", config_page)
         self.assertNotIn("PO_SMTP_SENTFOLDER", (ROOT / "src/mui/TCPIPConfigPage.c").read_text())
+        pop_section = config_page[config_page.index("Child, PG_SENT_FOLDERS = PageGroup"):
+                                  config_page.index("Child, CH_IDENTITY_QUOTEMAILS = MakeCheck")]
+        self.assertNotIn("HBarT(tr(MSG_CO_SMTP_FOLDERS))", pop_section)
+        swedish = (ROOT / "locale/swedish.po").read_text()
+        self.assertIn("Spara en kopia, som standard sparas den i mappen 'Skickat'", swedish)
 
         upload = smtp[smtp.index("static void UploadSentMailToIMAP("):
                       smtp.index("enum SMTPCommand", smtp.index("static void UploadSentMailToIMAP("))]
