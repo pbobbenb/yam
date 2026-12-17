@@ -194,6 +194,9 @@ int main(void) {
         self.assertIn("Child, PO_IDENTITY_ALTSENTFOLDER = FolderRequestPopupObject", section)
         self.assertNotIn("MakeCheck(tr(MSG_CO_IDENTITY_ALTSENTFOLDER))", section)
         self.assertIn("set(data->PG_SENT_FOLDERS, MUIA_Group_ActivePage, uin->incomingType == MST_IMAP ? 1 : 0)", config_page)
+        self.assertIn("struct Folder *sentFolder = FO_GetFolderByType(FT_SENT, NULL)", config_page)
+        self.assertIn("popSentFolderID = sentFolder->ID", config_page)
+        self.assertIn("uin->sentFolderID = xget(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_FolderRequestPopup_FolderID)", config_page)
         self.assertNotIn("PO_SMTP_SENTFOLDER", (ROOT / "src/mui/TCPIPConfigPage.c").read_text())
         pop_section = config_page[config_page.index("Child, PG_SENT_FOLDERS = PageGroup"):
                                   config_page.index("Child, CH_IDENTITY_QUOTEMAILS = MakeCheck")]

@@ -779,9 +779,21 @@ DECLARE(IdentityToGUI)
     nnset(data->CH_IDENTITY_SAVESENTMAIL,  MUIA_Selected,                    uin->saveSentMail);
     nnset(data->CH_IDENTITY_UPLOADSENTMAIL,MUIA_Selected,                    uin->uploadSentMail);
     nnset(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID, uin->sentFolderID);
-    nnset(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_FolderRequestPopup_FolderID,
-          uin->sentFolderID != 0 ? uin->sentFolderID :
-          uin->smtpServer != NULL ? uin->smtpServer->mailStoreFolderID : 0);
+    if(uin->incomingType != MST_IMAP)
+    {
+      int popSentFolderID = uin->sentFolderID;
+
+      if(popSentFolderID == 0 && uin->smtpServer != NULL)
+        popSentFolderID = uin->smtpServer->mailStoreFolderID;
+      if(popSentFolderID == 0)
+      {
+        struct Folder *sentFolder = FO_GetFolderByType(FT_SENT, NULL);
+        if(sentFolder != NULL)
+          popSentFolderID = sentFolder->ID;
+      }
+
+      nnset(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_FolderRequestPopup_FolderID, popSentFolderID);
+    }
     set(data->PG_SENT_FOLDERS, MUIA_Group_ActivePage, uin->incomingType == MST_IMAP ? 1 : 0);
     nnset(data->CH_IDENTITY_QUOTEMAILS,    MUIA_Selected,                    uin->quoteMails);
     nnset(data->CY_IDENTITY_QUOTEPOS,      MUIA_Cycle_Active,                uin->quotePosition);
@@ -1053,6 +1065,11 @@ DECLARE(GUIToIdentity)
       {
         uin->sentFolderID = xget(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID);
         strlcpy(uin->sentFolderName, (char *)xget(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderName), sizeof(uin->sentFolderName));
+      }
+      else
+      {
+        uin->sentFolderID = xget(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_FolderRequestPopup_FolderID);
+        strlcpy(uin->sentFolderName, (char *)xget(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_FolderRequestPopup_FolderName), sizeof(uin->sentFolderName));
       }
 
       uin->saveSentMail = GetMUICheck(data->CH_IDENTITY_SAVESENTMAIL);
