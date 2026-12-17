@@ -412,7 +412,8 @@ static BOOL ValidIMAPUploadRecord(const char *key, enum IMAPUploadPhase phase,
 
   if(key == NULL || strlen(key) != 17 || key[12] != '.' || key[16] != ',' ||
      !isdigit((unsigned char)key[13]) ||
-     phase < IMAP_UPLOAD_PENDING || phase > IMAP_UPLOAD_CONFIRMED ||
+     (phase != IMAP_UPLOAD_PENDING && phase != IMAP_UPLOAD_UNCERTAIN &&
+      phase != IMAP_UPLOAD_CONFIRMED) ||
      validity > 0xffffffffUL || uid > 0xffffffffUL ||
      ((validity == 0) != (uid == 0)) ||
      (phase != IMAP_UPLOAD_CONFIRMED && (validity != 0 || uid != 0)))
@@ -2871,7 +2872,7 @@ int MoveIMAPMessagesToTrash(struct MailServerNode *msn, struct IMAPDeleteBatch *
 {
   struct Connection *conn = NULL;
   struct IMAPSyncRequest request;
-  struct IMAPCapabilityData capabilities = { 0 };
+  struct IMAPCapabilityData capabilities = { FALSE, FALSE };
   struct IMAPSelection selection = { 0, 0 };
   BOOL began = FALSE;
   BOOL success = FALSE;
@@ -3707,7 +3708,7 @@ enum IMAPIdleConnectResult ConnectIMAPIdleInbox(struct MailServerNode *server,
     struct Connection **connection, int *commandNumber)
 {
   struct Connection *conn;
-  struct IMAPCapabilityData capabilities = { 0 };
+  struct IMAPCapabilityData capabilities = { FALSE, FALSE };
   enum IMAPIdleConnectResult result = IMAP_IDLE_CONNECT_ERROR;
 
   if(connection != NULL)

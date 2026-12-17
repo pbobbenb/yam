@@ -46,7 +46,11 @@ typedef int BOOL;
 #define FD_ZERO(fds) ((fds)->set = 0)
 #define FD_SET(fd, fds) ((void)(fd), (fds)->set = 1)
 #define FD_ISSET(fd, fds) ((void)(fd), (fds)->set)
+#ifdef UNSIGNED_TIMEVAL
+struct timeval { unsigned long tv_sec, tv_usec; };
+#else
 struct timeval { long tv_sec, tv_usec; };
+#endif
 struct fake_fdset { int set; };
 struct TagItem { int ti_Tag; IPTR ti_Data; };
 struct Connection {
@@ -168,6 +172,15 @@ int main(void) {
   conn.receiveCount = 1; conn.receivePtr = NULL;
   assert(ReceiveIdleLine(&conn, line, sizeof(line), &length, &timeout, 4, &signals) == IDLE_READ_ERROR);
   assert(ReceiveIdleLine(NULL, line, sizeof(line), &length, &timeout, 4, &signals) == IDLE_READ_ERROR);
+  conn.receiveCount = 0; conn.receivePtr = network;
+  timeout.tv_usec = 1000000;
+  assert(ReceiveIdleLine(&conn, line, sizeof(line), &length, &timeout, 4, &signals) == IDLE_READ_ERROR);
+#ifndef UNSIGNED_TIMEVAL
+  timeout.tv_usec = 0; timeout.tv_sec = -1;
+  assert(ReceiveIdleLine(&conn, line, sizeof(line), &length, &timeout, 4, &signals) == IDLE_READ_ERROR);
+  timeout.tv_sec = 0; timeout.tv_usec = -1;
+  assert(ReceiveIdleLine(&conn, line, sizeof(line), &length, &timeout, 4, &signals) == IDLE_READ_ERROR);
+#endif
   return 0;
 }
 '''
@@ -175,12 +188,13 @@ int main(void) {
             path = pathlib.Path(tmp) / "transport.c"
             executable = pathlib.Path(tmp) / "transport"
             path.write_text(harness + result_enum + implementation + main)
-            subprocess.run(
-                ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
-                 "-Wdeclaration-after-statement", str(path), "-o", str(executable)],
-                check=True,
-            )
-            subprocess.run([str(executable)], check=True)
+            for define in ([], ["-DUNSIGNED_TIMEVAL"]):
+                subprocess.run(
+                    ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                     "-Wdeclaration-after-statement", *define, str(path), "-o", str(executable)],
+                    check=True,
+                )
+                subprocess.run([str(executable)], check=True)
 
 
 if __name__ == "__main__":

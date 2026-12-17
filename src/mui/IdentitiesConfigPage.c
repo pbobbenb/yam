@@ -55,6 +55,7 @@
 #include "FolderList.h"
 #include "MailServers.h"
 #include "MUIObjects.h"
+#include "Requesters.h"
 #include "Signature.h"
 #include "UserIdentity.h"
 #include "tcp/imap.h"

@@ -1633,9 +1633,11 @@ enum IdleReadResult ReceiveIdleLine(struct Connection *conn, char *line, size_t 
 
   if(receivedSignals != NULL)
     *receivedSignals = 0;
+  // timeval fields are unsigned on some platforms and signed on others.
   if(conn == NULL || line == NULL || length == NULL || timeout == NULL ||
      receivedSignals == NULL || capacity < 2 || *length >= capacity ||
-     timeout->tv_sec < 0 || timeout->tv_usec < 0 || timeout->tv_usec >= 1000000)
+     (timeout->tv_sec != 0 && !(timeout->tv_sec > 0)) ||
+     (timeout->tv_usec != 0 && !(timeout->tv_usec > 0)) || timeout->tv_usec >= 1000000)
   {
     W(DBF_NET, "invalid arguments to ReceiveIdleLine");
     return IDLE_READ_ERROR;

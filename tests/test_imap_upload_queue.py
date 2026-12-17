@@ -101,6 +101,8 @@ int main(void) {
   assert(LoadIMAPUploadQueue(&folder, &server, "Sent/\"Work\"", &queue));
   assert(!queue.records);
   assert(!SetIMAPUploadRecord(&queue, "short", IMAP_UPLOAD_PENDING, 0, 0));
+  assert(!SetIMAPUploadRecord(&queue, one, (enum IMAPUploadPhase)-1, 0, 0));
+  assert(!SetIMAPUploadRecord(&queue, one, (enum IMAPUploadPhase)3, 0, 0));
   assert(!SetIMAPUploadRecord(&queue, one, IMAP_UPLOAD_PENDING, 1, 2));
   assert(!SetIMAPUploadRecord(&queue, one, IMAP_UPLOAD_CONFIRMED, 1, 0));
   assert(SetIMAPUploadRecord(&queue, one, IMAP_UPLOAD_PENDING, 0, 0));
