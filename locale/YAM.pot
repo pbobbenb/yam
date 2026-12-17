@@ -10183,3 +10183,7 @@ msgstr "Create new server..."
 msgctxt "MSG_CO_SERVER_CREATE_FAILED (2615//)"
 msgid "Could not create the mail server."
 msgstr "Could not create the mail server."
+
+msgctxt "MSG_CO_ADD_IDENTITY (2616//)"
+msgid "Would you like to add an Identity?"
+msgstr "Would you like to add an Identity?"

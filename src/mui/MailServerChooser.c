@@ -227,7 +227,7 @@ DECLARE(UpdateMailServers)
       entries[0] = strdup(tr(MSG_CO_SERVER_UNASSIGNED));
       IterateList(data->serverList, struct MailServerNode *, msn)
       {
-        entries[i] = strdup(msn->description);
+        entries[i] = strdup(msn->description[0] == '\0' || strcmp(msn->description, "@") == 0 ? tr(MSG_NewEntry) : msn->description);
         if(msn == data->curServer)
           selected = i;
         i++;

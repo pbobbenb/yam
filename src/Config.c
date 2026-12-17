@@ -2965,8 +2965,17 @@ BOOL IsValidConfig(const struct Config *co)
 
   if(valid == FALSE)
   {
-    DoMethod(G->App, MUIM_YAMApplication_OpenConfigWindow);
-    MUI_Request(G->App, G->MA != NULL ? G->MA->GUI.WI : NULL, MUIF_NONE, NULL, tr(MSG_OkayReq), tr(MSG_CO_InvalidConf));
+    if(firstIdentity == NULL || firstIdentity->address[0] == '\0' || firstIdentity->realname[0] == '\0')
+    {
+      // without an identity the server settings cannot be completed either
+      if(MUI_Request(G->App, G->MA != NULL ? G->MA->GUI.WI : NULL, MUIF_NONE, NULL, tr(MSG_YesNoReq), tr(MSG_CO_ADD_IDENTITY)) != 0)
+        DoMethod(G->App, MUIM_YAMApplication_OpenConfigWindow);
+    }
+    else
+    {
+      DoMethod(G->App, MUIM_YAMApplication_OpenConfigWindow);
+      MUI_Request(G->App, G->MA != NULL ? G->MA->GUI.WI : NULL, MUIF_NONE, NULL, tr(MSG_OkayReq), tr(MSG_CO_InvalidConf));
+    }
   }
 
   RETURN(valid);
@@ -3064,7 +3073,7 @@ void ValidateConfig(struct Config *co, BOOL update, BOOL saveChanges)
         strlcpy(msn->username, firstIdentity->address, p ? (unsigned int)(p - firstIdentity->address + 1) : sizeof(msn->username));
       }
 
-      if(msn->description[0] == '\0')
+      if(msn->description[0] == '\0' && (msn->username[0] != '\0' || msn->hostname[0] != '\0'))
         snprintf(msn->description, sizeof(msn->description), "%s@%s", msn->username, msn->hostname);
     }
 
@@ -3078,7 +3087,7 @@ void ValidateConfig(struct Config *co, BOOL update, BOOL saveChanges)
       if(msn->port == 0)
         msn->port = 25;
 
-      if(msn->description[0] == '\0')
+      if(msn->description[0] == '\0' && (msn->username[0] != '\0' || msn->hostname[0] != '\0'))
         snprintf(msn->description, sizeof(msn->description), "%s@%s", msn->username, msn->hostname);
     }
   }

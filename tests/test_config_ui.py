@@ -201,6 +201,7 @@ static Object widget;
 #define DBF_GUI 0
 #define MSG_CO_SERVER_UNASSIGNED "Not assigned"
 #define MSG_CO_CREATE_SERVER "Create new server..."
+#define MSG_NewEntry "New entry"
 #define tr(x) (x)
 #define MUIA_Cycle_Entries 1
 #define MUIA_Cycle_Active 2
@@ -217,7 +218,7 @@ static void FreeStrArray(char **entries) {
 '''
         main = r'''
 int main(void) {
-  Node second = {NULL, "Second"}, first = {&second, "First"};
+  Node second = {NULL, "Second"}, first = {&second, "First"}, blank = {NULL, "@"};
   struct MinList servers = {NULL};
   struct Data data = { &servers, NULL, NULL, 0 };
   current = &data;
@@ -232,6 +233,8 @@ int main(void) {
   assert(!strcmp(widget.entries[3], "Create new server...") && !widget.entries[4]);
   first.next = NULL; UpdateMailServers();
   assert(data.curServer == NULL && data.createIndex == 2 && widget.active == 0);
+  servers.first = &blank; UpdateMailServers();
+  assert(!strcmp(widget.entries[1], "New entry"));
   FreeStrArray(data.serverArray);
   return 0;
 }

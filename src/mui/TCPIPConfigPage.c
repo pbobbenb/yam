@@ -1314,7 +1314,8 @@ DECLARE(GUIToPOP3)
 
       // if the user hasn't yet entered an own account name or the default
       // account name is still present we go and set an automatic generated one
-      if(IsStrEmpty(msn->description) || strcmp(msn->description, tr(MSG_NewEntry)) == 0)
+      if((IsStrEmpty(msn->description) || strcmp(msn->description, tr(MSG_NewEntry)) == 0) &&
+         (msn->username[0] != '\0' || msn->hostname[0] != '\0'))
         snprintf(msn->description, sizeof(msn->description), "%s@%s", msn->username, msn->hostname);
 
       msn->port = GetMUIInteger(data->ST_POPPORT);
@@ -1671,7 +1672,8 @@ DECLARE(GUIToIMAP)
         }
       }
 
-      if(IsStrEmpty(msn->description) || strcmp(msn->description, tr(MSG_NewEntry)) == 0)
+      if((IsStrEmpty(msn->description) || strcmp(msn->description, tr(MSG_NewEntry)) == 0) &&
+         (msn->username[0] != '\0' || msn->hostname[0] != '\0'))
         snprintf(msn->description, sizeof(msn->description), "%s@%s", msn->username, msn->hostname);
 
       set(data->CY_IMAPSECURE, MUIA_Disabled, G->sslCtx == NULL || msn->useCount > 0);
@@ -1918,7 +1920,8 @@ DECLARE(GUIToSMTP)
 
       // if the user hasn't yet entered an own account name or the default
       // account name is still present we go and set an automatic generated one
-      if(IsStrEmpty(msn->description) || strcmp(msn->description, tr(MSG_NewEntry)) == 0)
+      if((IsStrEmpty(msn->description) || strcmp(msn->description, tr(MSG_NewEntry)) == 0) &&
+         (msn->username[0] != '\0' || msn->hostname[0] != '\0'))
         snprintf(msn->description, sizeof(msn->description), "%s@%s", msn->username, msn->hostname);
 
       if(GetMUICheck(data->CH_SMTP8BIT) == TRUE)
