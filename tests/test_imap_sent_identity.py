@@ -15,7 +15,7 @@ class IMAPSentIdentityTest(unittest.TestCase):
         start = source.index("static int FindAutomaticIMAPSentFolder(")
         helper = source[start:source.index("/* Overloaded Methods */", start)]
         start = source.index("      if(uin->uploadSentMail == FALSE &&")
-        auto_select = source[start:source.index("\n      if(GetMUICheck(data->CH_IDENTITY_ALTSENTFOLDER))", start)]
+        auto_select = source[start:source.index("\n      uin->sentFolderID =", start)]
         harness = r'''
 #include <assert.h>
 #include <stdio.h>
@@ -27,7 +27,6 @@ typedef int BOOL;
 #define SIZE_NAME 128
 #define FT_SENT 1
 #define MUIA_FolderRequestPopup_FolderID 1
-#define MUIA_Selected 2
 #define MUIF_NONE 0
 #define MSG_OkayReq 1
 #define MSG_CO_IMAP_SENT_SELECT_FOLDER 2
@@ -39,7 +38,7 @@ struct Folder { int ID, group, imapIconType; char imapAccountKey[64], imapMailbo
 struct FolderNode { struct FolderNode *next; struct Folder *folder; };
 struct Config { struct MailServerNode *imapServerList; };
 struct Widget { int value; };
-struct Data { struct Widget *CH_IDENTITY_UPLOADSENTMAIL, *CH_IDENTITY_ALTSENTFOLDER, *PO_IDENTITY_ALTSENTFOLDER; };
+struct Data { struct Widget *CH_IDENTITY_UPLOADSENTMAIL, *PO_IDENTITY_ALTSENTFOLDER; };
 struct UserIdentityNode { int uploadSentMail; };
 static struct Config config, *CE = &config;
 static struct { struct FolderNode *folders; } global, *G = &global;
@@ -75,34 +74,34 @@ int main(void) {
   struct Folder sent = { 7, 0, FT_SENT, "account-1", "Sent Items" };
   struct Folder other = { 8, 0, FT_SENT, "account-2", "Sent" };
   struct FolderNode otherNode = { NULL, &other }, sentNode = { &otherNode, &sent };
-  struct Widget upload = { 1 }, alternate = { 0 }, popup = { 0 };
-  struct Data data = { &upload, &alternate, &popup };
+  struct Widget upload = { 1 }, popup = { 0 };
+  struct Data data = { &upload, &popup };
   struct UserIdentityNode identity = { 0 };
   CE->imapServerList = &first;
   G->folders = &sentNode;
   toggle(&data, &identity);
-  assert(alternate.value == 1 && popup.value == 7);
-  popup.value = 42; alternate.value = 1;
+  assert(popup.value == 7);
+  popup.value = 42;
   toggle(&data, &identity);
-  assert(alternate.value == 1 && popup.value == 42);
-  alternate.value = 0; popup.value = 42; identity.uploadSentMail = 1;
+  assert(popup.value == 42);
+  identity.uploadSentMail = 1;
   toggle(&data, &identity);
-  assert(alternate.value == 0 && popup.value == 42);
+  assert(popup.value == 42);
   identity.uploadSentMail = 0; upload.value = 0;
   toggle(&data, &identity);
-  assert(alternate.value == 0 && popup.value == 42);
+  assert(popup.value == 42);
   upload.value = 1; popup.value = 0; second.active = 1;
   toggle(&data, &identity);
-  assert(alternate.value == 1 && popup.value == 0 && warnings == 1);
-  alternate.value = 0; second.active = 0; strcpy(other.imapAccountKey, "account-1");
+  assert(popup.value == 0 && warnings == 1);
+  second.active = 0; strcpy(other.imapAccountKey, "account-1");
   toggle(&data, &identity);
-  assert(alternate.value == 1 && popup.value == 0 && warnings == 2);
-  alternate.value = 0; strcpy(other.imapAccountKey, "account-2"); sent.imapMailbox[0] = '\0';
+  assert(popup.value == 0 && warnings == 2);
+  strcpy(other.imapAccountKey, "account-2"); sent.imapMailbox[0] = '\0';
   toggle(&data, &identity);
-  assert(alternate.value == 1 && popup.value == 0 && warnings == 3);
-  strcpy(sent.imapMailbox, "Sent Items"); alternate.value = 1;
+  assert(popup.value == 0 && warnings == 3);
+  strcpy(sent.imapMailbox, "Sent Items");
   toggle(&data, &identity);
-  assert(alternate.value == 1 && popup.value == 7);
+  assert(popup.value == 7);
   return 0;
 }
 '''
@@ -120,7 +119,13 @@ int main(void) {
         self.assertIn("CH_IDENTITY_UPLOADSENTMAIL = MakeCheck", config_page)
         self.assertIn("nnset(data->CH_IDENTITY_UPLOADSENTMAIL,MUIA_Selected,                    uin->uploadSentMail)", config_page)
         self.assertIn("uin->uploadSentMail = GetMUICheck(data->CH_IDENTITY_UPLOADSENTMAIL)", config_page)
-        self.assertIn("uin == NULL || uin->saveSentMail == FALSE,\n    data->CH_IDENTITY_ALTSENTFOLDER,\n    data->CH_IDENTITY_UPLOADSENTMAIL", config_page)
+        self.assertIn("uin == NULL || uin->saveSentMail == FALSE,\n    data->CH_IDENTITY_UPLOADSENTMAIL,\n    data->PO_IDENTITY_ALTSENTFOLDER", config_page)
+        self.assertNotIn("CH_IDENTITY_ALTSENTFOLDER", config_page)
+        self.assertIn("uin->sentFolderID = xget(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID)", config_page)
+        section = config_page[config_page.index("Child, CH_IDENTITY_UPLOADSENTMAIL = MakeCheck"):
+                              config_page.index("Child, CH_IDENTITY_QUOTEMAILS = MakeCheck")]
+        self.assertIn("Child, PO_IDENTITY_ALTSENTFOLDER = FolderRequestPopupObject", section)
+        self.assertNotIn("MakeCheck(tr(MSG_CO_IDENTITY_ALTSENTFOLDER))", section)
 
         upload = smtp[smtp.index("static void UploadSentMailToIMAP("):
                       smtp.index("enum SMTPCommand", smtp.index("static void UploadSentMailToIMAP("))]
