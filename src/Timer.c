@@ -27,6 +27,7 @@
 #include <clib/alib_protos.h>
 #endif
 
+#include <stdlib.h>
 #include <string.h>
 
 #include <proto/exec.h>
@@ -58,6 +59,9 @@
 #include "mui/YAMApplication.h"
 
 #include "Debug.h"
+
+static void ProcessIMAPIdleRetries(void);
+static void NoteIMAPIdleActivity(int serverID, unsigned long listenerToken);
 
 /*** Timer processing function ***/
 /// PrepareTRequest
@@ -783,6 +787,10 @@ static void TimerDispatcher(const enum Timer tid)
     }
     break;
 
+    case TIMER_IMAPIDLE:
+      ProcessIMAPIdleRetries();
+    break;
+
     // dummy to please GCC
     case TIMER_NUM:
       // nothing
@@ -888,6 +896,7 @@ BOOL RequestIMAPIdleSync(int serverID, unsigned long listenerToken)
   {
     if(msn->id == serverID && isServerActive(msn) && msn->imapIdleToken == listenerToken)
     {
+      NoteIMAPIdleActivity(serverID, listenerToken);
       msn->imapSyncPending = TRUE;
       if(msn->imapPollToken == 0 && msn->imapSyncRetry == FALSE)
       {
@@ -1098,6 +1107,9 @@ BOOL ProcessTimerEvent(void)
 
     if(G->timerData.timer[TIMER_DSTSWITCH].isPrepared == TRUE)
       StartTimer(TIMER_DSTSWITCH);
+
+    if(G->timerData.timer[TIMER_IMAPIDLE].isPrepared == TRUE)
+      StartTimer(TIMER_IMAPIDLE);
   }
   else
     W(DBF_TIMER, "timer event received but no timer was processed!!!");
@@ -1210,6 +1222,7 @@ void StopIMAPTimers(void)
 {
   struct MailServerNode *msn;
 
+  StopAllIMAPIdleSupervisors();
   ObtainSemaphoreShared(G->configSemaphore);
   IterateList(&C->imapServerList, struct MailServerNode *, msn)
   {
@@ -1227,6 +1240,7 @@ void RestartIMAPTimers(void)
 {
   struct MailServerNode *msn;
 
+  StopAllIMAPIdleSupervisors();
   ObtainSemaphoreShared(G->configSemaphore);
   IterateList(&C->imapServerList, struct MailServerNode *, msn)
   {
@@ -1243,6 +1257,304 @@ void RestartIMAPTimers(void)
     }
   }
   ReleaseSemaphore(G->configSemaphore);
+}
+
+///
+struct IMAPIdleSupervisor
+{
+  struct IMAPIdleSupervisor *next;
+  int serverID;
+  unsigned long token;
+  void *thread;
+  unsigned int retryTicks;
+  unsigned int backoffTicks;
+  BOOL desired;
+  BOOL stopping;
+  BOOL ready;
+};
+
+static struct IMAPIdleSupervisor *imapIdleSupervisors;
+static unsigned long imapIdleSequence;
+static BOOL processingIMAPIdleRetries;
+
+static struct IMAPIdleSupervisor *FindIMAPIdleSupervisor(int serverID)
+{
+  struct IMAPIdleSupervisor *supervisor;
+
+  for(supervisor = imapIdleSupervisors; supervisor != NULL; supervisor = supervisor->next)
+    if(supervisor->serverID == serverID)
+      return supervisor;
+  return NULL;
+}
+
+static void RemoveIMAPIdleSupervisor(struct IMAPIdleSupervisor *supervisor)
+{
+  struct IMAPIdleSupervisor **cursor = &imapIdleSupervisors;
+
+  while(*cursor != NULL && *cursor != supervisor)
+    cursor = &(*cursor)->next;
+  if(*cursor != NULL)
+  {
+    *cursor = supervisor->next;
+    free(supervisor);
+  }
+}
+
+static void ArmIMAPIdleRetry(BOOL deferred)
+{
+  struct TRequest *timer = &G->timerData.timer[TIMER_IMAPIDLE];
+
+  if(!G->Terminating && timer->tr != NULL && !timer->isRunning && !timer->isPrepared)
+  {
+    PrepareTimer(TIMER_IMAPIDLE, 10, 0, FALSE);
+    if(!deferred && !processingIMAPIdleRetries)
+      StartTimer(TIMER_IMAPIDLE);
+  }
+}
+
+static void ScheduleIMAPIdleRetry(struct IMAPIdleSupervisor *supervisor, BOOL deferred)
+{
+  supervisor->retryTicks = supervisor->backoffTicks;
+  if(supervisor->backoffTicks < 30)
+  {
+    supervisor->backoffTicks *= 2;
+    if(supervisor->backoffTicks > 30)
+      supervisor->backoffTicks = 30;
+  }
+  ArmIMAPIdleRetry(deferred);
+}
+
+// The configuration semaphore is held while the worker is queued.
+static void LaunchIMAPIdleWorker(struct IMAPIdleSupervisor *supervisor,
+                                 struct MailServerNode *msn, BOOL deferred)
+{
+  if(++imapIdleSequence == 0)
+    ++imapIdleSequence;
+  supervisor->token = imapIdleSequence;
+  msn->imapIdleToken = supervisor->token;
+  supervisor->thread = DoAction(NULL, TA_ListenIMAPInbox,
+                                TT_ListenIMAPInbox_ServerID, supervisor->serverID,
+                                TT_ListenIMAPInbox_ListenerToken, supervisor->token, TAG_DONE);
+  if(supervisor->thread == NULL)
+  {
+    W(DBF_TIMER, "could not start IMAP IDLE worker for '%s'", msn->hostname);
+    msn->imapIdleToken = 0;
+    ScheduleIMAPIdleRetry(supervisor, deferred);
+  }
+  else
+    supervisor->retryTicks = 0;
+}
+
+BOOL StartIMAPIdleSupervisor(int serverID)
+{
+  struct IMAPIdleSupervisor *supervisor;
+  struct MailServerNode *msn;
+  BOOL result = FALSE;
+
+  if(G->Terminating)
+    return FALSE;
+  if(G->timerData.timer[TIMER_IMAPIDLE].tr == NULL)
+  {
+    E(DBF_TIMER, "IMAP IDLE retry timer is unavailable");
+    return FALSE;
+  }
+
+  ObtainSemaphoreShared(G->configSemaphore);
+  IterateList(&C->imapServerList, struct MailServerNode *, msn)
+  {
+    if(msn->id == serverID && isServerActive(msn))
+    {
+      supervisor = FindIMAPIdleSupervisor(serverID);
+      if(supervisor == NULL)
+      {
+        supervisor = calloc(1, sizeof(*supervisor));
+        if(supervisor == NULL)
+        {
+          E(DBF_TIMER, "could not allocate IMAP IDLE supervisor");
+          break;
+        }
+        supervisor->serverID = serverID;
+        supervisor->backoffTicks = 1;
+        supervisor->next = imapIdleSupervisors;
+        imapIdleSupervisors = supervisor;
+      }
+
+      supervisor->desired = TRUE;
+      if(supervisor->thread == NULL && supervisor->retryTicks == 0)
+        LaunchIMAPIdleWorker(supervisor, msn, FALSE);
+      result = TRUE;
+      break;
+    }
+  }
+  ReleaseSemaphore(G->configSemaphore);
+  return result;
+}
+
+static void InvalidateIMAPIdleToken(struct IMAPIdleSupervisor *supervisor)
+{
+  struct MailServerNode *msn;
+
+  ObtainSemaphoreShared(G->configSemaphore);
+  IterateList(&C->imapServerList, struct MailServerNode *, msn)
+  {
+    if(msn->id == supervisor->serverID && msn->imapIdleToken == supervisor->token)
+    {
+      msn->imapIdleToken = 0;
+      break;
+    }
+  }
+  ReleaseSemaphore(G->configSemaphore);
+}
+
+void StopIMAPIdleSupervisor(int serverID)
+{
+  struct IMAPIdleSupervisor *supervisor = FindIMAPIdleSupervisor(serverID);
+
+  if(supervisor != NULL)
+  {
+    supervisor->desired = FALSE;
+    InvalidateIMAPIdleToken(supervisor);
+    if(supervisor->thread != NULL)
+    {
+      if(!supervisor->stopping)
+      {
+        supervisor->stopping = TRUE;
+        WakeupThread(supervisor->thread);
+      }
+    }
+    else
+      RemoveIMAPIdleSupervisor(supervisor);
+  }
+}
+
+void StopAllIMAPIdleSupervisors(void)
+{
+  struct IMAPIdleSupervisor *supervisor = imapIdleSupervisors;
+
+  while(supervisor != NULL)
+  {
+    struct IMAPIdleSupervisor *next = supervisor->next;
+    StopIMAPIdleSupervisor(supervisor->serverID);
+    supervisor = next;
+  }
+}
+
+static void NoteIMAPIdleActivity(int serverID, unsigned long listenerToken)
+{
+  struct IMAPIdleSupervisor *supervisor = FindIMAPIdleSupervisor(serverID);
+
+  if(supervisor != NULL && supervisor->token == listenerToken && supervisor->desired)
+    supervisor->backoffTicks = 1;
+}
+
+static void QueueIMAPIdleCatchup(int serverID, unsigned long listenerToken)
+{
+  struct MailServerNode *msn;
+
+  ObtainSemaphoreShared(G->configSemaphore);
+  IterateList(&C->imapServerList, struct MailServerNode *, msn)
+  {
+    if(msn->id == serverID && isServerActive(msn) && msn->imapIdleToken == listenerToken)
+    {
+      msn->imapSyncPending = TRUE;
+      if(msn->imapPollToken == 0 && !msn->imapSyncRetry)
+      {
+        if(msn->downloadTimer.isRunning)
+          StopTRequest(&msn->downloadTimer);
+        msn->downloadTimer.isPrepared = FALSE;
+        msn->imapSyncRetry = TRUE;
+        PrepareTRequest(&msn->downloadTimer, 1, 0, FALSE);
+        StartTRequest(&msn->downloadTimer);
+      }
+      break;
+    }
+  }
+  ReleaseSemaphore(G->configSemaphore);
+}
+
+void FinishIMAPIdleWorker(int serverID, unsigned long listenerToken, void *thread, int result)
+{
+  struct IMAPIdleSupervisor *supervisor = FindIMAPIdleSupervisor(serverID);
+  BOOL wasStopping;
+
+  if(supervisor == NULL || supervisor->thread != thread || supervisor->token != listenerToken)
+    return;
+
+  wasStopping = supervisor->stopping;
+  if(!G->Terminating && supervisor->desired && !wasStopping &&
+     (result == IMAP_IDLE_WORKER_STOPPED || result == IMAP_IDLE_WORKER_REJECTED ||
+      result == IMAP_IDLE_WORKER_DISCONNECTED || result == IMAP_IDLE_WORKER_ERROR ||
+      result == IMAP_IDLE_WORKER_LISTENER_ABORTED))
+    QueueIMAPIdleCatchup(serverID, listenerToken);
+
+  supervisor->thread = NULL;
+  supervisor->stopping = FALSE;
+  if(!supervisor->desired || G->Terminating)
+  {
+    InvalidateIMAPIdleToken(supervisor);
+    RemoveIMAPIdleSupervisor(supervisor);
+  }
+  else if(wasStopping)
+  {
+    supervisor->backoffTicks = 1;
+    supervisor->retryTicks = 1;
+    ArmIMAPIdleRetry(FALSE);
+  }
+  else if(result == IMAP_IDLE_WORKER_UNSUPPORTED)
+  {
+    supervisor->backoffTicks = 30;
+    supervisor->retryTicks = 30;
+    ArmIMAPIdleRetry(FALSE);
+  }
+  else
+    ScheduleIMAPIdleRetry(supervisor, FALSE);
+}
+
+static void ProcessIMAPIdleRetries(void)
+{
+  struct IMAPIdleSupervisor *supervisor;
+  BOOL pending = FALSE;
+
+  processingIMAPIdleRetries = TRUE;
+  for(supervisor = imapIdleSupervisors; supervisor != NULL; supervisor = supervisor->next)
+  {
+    supervisor->ready = supervisor->desired && supervisor->thread == NULL &&
+                        supervisor->retryTicks > 0 && --supervisor->retryTicks == 0;
+  }
+
+  // DoAction can dispatch other thread completions, which may remove list entries.
+  for(;;)
+  {
+    struct MailServerNode *msn;
+    BOOL found = FALSE;
+
+    for(supervisor = imapIdleSupervisors; supervisor != NULL; supervisor = supervisor->next)
+      if(supervisor->ready)
+        break;
+    if(supervisor == NULL)
+      break;
+    supervisor->ready = FALSE;
+    ObtainSemaphoreShared(G->configSemaphore);
+    IterateList(&C->imapServerList, struct MailServerNode *, msn)
+    {
+      if(msn->id == supervisor->serverID && isServerActive(msn))
+      {
+        found = TRUE;
+        LaunchIMAPIdleWorker(supervisor, msn, TRUE);
+        break;
+      }
+    }
+    ReleaseSemaphore(G->configSemaphore);
+    if(!found)
+      RemoveIMAPIdleSupervisor(supervisor);
+  }
+
+  for(supervisor = imapIdleSupervisors; supervisor != NULL; supervisor = supervisor->next)
+    if(supervisor->desired && supervisor->thread == NULL && supervisor->retryTicks > 0)
+      pending = TRUE;
+  if(pending)
+    ArmIMAPIdleRetry(TRUE);
+  processingIMAPIdleRetries = FALSE;
 }
 
 ///

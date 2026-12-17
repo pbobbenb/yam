@@ -105,6 +105,7 @@ static void PrepareTRequest(struct TRequest *timer, ULONG seconds, ULONG micros,
 }
 static void StartTRequest(struct TRequest *timer) { timer->running = timer->isRunning = 1; }
 static void StopTRequest(struct TRequest *timer) { timer->running = timer->isRunning = timer->isPrepared = 0; }
+static void NoteIMAPIdleActivity(int serverID, unsigned long token) { (void)serverID; (void)token; }
 '''
         main = r'''
 int main(void) {

@@ -44,6 +44,7 @@ enum Timer
   TIMER_CHECKBIRTHDAYS,
   TIMER_PURGEIDLETHREADS,
   TIMER_DSTSWITCH,
+  TIMER_IMAPIDLE,
   TIMER_NUM
 };
 
@@ -83,8 +84,12 @@ void StopPOP3Timers(void);
 void RestartIMAPTimers(void);
 void StopIMAPTimers(void);
 void FinishIMAPPoll(int serverID, unsigned long token, int result, BOOL discovery);
-// Called on the main thread; stale listener generations are ignored.
+// IDLE supervisor functions and notifications run on the main thread.
 BOOL RequestIMAPIdleSync(int serverID, unsigned long listenerToken);
+BOOL StartIMAPIdleSupervisor(int serverID);
+void StopIMAPIdleSupervisor(int serverID);
+void StopAllIMAPIdleSupervisors(void);
+void FinishIMAPIdleWorker(int serverID, unsigned long listenerToken, void *thread, int result);
 
 BOOL CreateTRequest(struct TRequest *timer, const int id, struct MailServerNode *msn);
 void DeleteTRequest(struct TRequest *timer);

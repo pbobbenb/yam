@@ -257,7 +257,7 @@ static enum IMAPIdleWorkerResult ListenIMAPInbox(int serverID, unsigned long lis
   else if(connected == IMAP_IDLE_CONNECT_UNSUPPORTED)
     result = IMAP_IDLE_WORKER_UNSUPPORTED;
   else if(connected != IMAP_IDLE_CONNECT_READY)
-    result = IMAP_IDLE_WORKER_ERROR;
+    result = IMAP_IDLE_WORKER_CONNECT_ERROR;
   else
   {
     enum IMAPIdleListenerResult listenerResult;
@@ -269,7 +269,7 @@ static enum IMAPIdleWorkerResult ListenIMAPInbox(int serverID, unsigned long lis
     {
       case IMAP_IDLE_LISTENER_STOPPED:      result = IMAP_IDLE_WORKER_STOPPED; break;
       case IMAP_IDLE_LISTENER_REJECTED:     result = IMAP_IDLE_WORKER_REJECTED; break;
-      case IMAP_IDLE_LISTENER_ABORTED:      result = IMAP_IDLE_WORKER_ABORTED; break;
+      case IMAP_IDLE_LISTENER_ABORTED:      result = IMAP_IDLE_WORKER_LISTENER_ABORTED; break;
       case IMAP_IDLE_LISTENER_DISCONNECTED: result = IMAP_IDLE_WORKER_DISCONNECTED; break;
       case IMAP_IDLE_LISTENER_ERROR:        result = IMAP_IDLE_WORKER_ERROR; break;
     }
@@ -1045,6 +1045,10 @@ void HandleThreads(BOOL handleAll)
         FinishIMAPPoll(GetTagData(TT_DiscoverIMAPMailboxes_ServerID, 0, tmsg->actionTags),
                        GetTagData(TT_DiscoverIMAPMailboxes_PollToken, 0, tmsg->actionTags),
                        tmsg->result, TRUE);
+      else if(tmsg->action == TA_ListenIMAPInbox)
+        FinishIMAPIdleWorker(GetTagData(TT_ListenIMAPInbox_ServerID, 0, tmsg->actionTags),
+                             GetTagData(TT_ListenIMAPInbox_ListenerToken, 0, tmsg->actionTags),
+                             tmsg->thread, tmsg->result);
 
       if(tmsg->object != NULL)
       {

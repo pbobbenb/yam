@@ -64,6 +64,7 @@
 #include "MailServers.h"
 #include "Requesters.h"
 #include "Threads.h"
+#include "Timer.h"
 
 #include "Debug.h"
 
@@ -618,6 +619,7 @@ DECLARE(Close) // ULONG how
           {
             struct Config *tmpC;
 
+            StopAllIMAPIdleSupervisors();
             // just swap the pointers instead of clearing and copying the whole stuff
             tmpC = C;
             C = CE;

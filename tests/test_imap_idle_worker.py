@@ -82,7 +82,7 @@ int main(void) {
   connectResult = IMAP_IDLE_CONNECT_UNSUPPORTED;
   assert(ListenIMAPInbox(7, 123) == IMAP_IDLE_WORKER_UNSUPPORTED && deleted == 1);
   connectResult = IMAP_IDLE_CONNECT_ERROR;
-  assert(ListenIMAPInbox(7, 123) == IMAP_IDLE_WORKER_ERROR && deleted == 1);
+  assert(ListenIMAPInbox(7, 123) == IMAP_IDLE_WORKER_CONNECT_ERROR && deleted == 1);
   connectResult = IMAP_IDLE_CONNECT_READY; abortDuringConnect = 1;
   assert(ListenIMAPInbox(7, 123) == IMAP_IDLE_WORKER_ABORTED && deleted == 2);
   aborted = abortDuringConnect = 0;
@@ -91,7 +91,7 @@ int main(void) {
   listenerResult = IMAP_IDLE_LISTENER_DISCONNECTED;
   assert(ListenIMAPInbox(7, 123) == IMAP_IDLE_WORKER_DISCONNECTED);
   listenerResult = IMAP_IDLE_LISTENER_ABORTED;
-  assert(ListenIMAPInbox(7, 123) == IMAP_IDLE_WORKER_ABORTED);
+  assert(ListenIMAPInbox(7, 123) == IMAP_IDLE_WORKER_LISTENER_ABORTED);
   failNotify = 1;
   assert(ListenIMAPInbox(7, 123) == IMAP_IDLE_WORKER_ERROR);
   global.Terminating = 1;
