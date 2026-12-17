@@ -378,10 +378,107 @@ int main(void) {
             )
             subprocess.run([str(executable)], check=True)
 
+    def test_signature_chooser_create_entry_is_opt_in(self):
+        source = (ROOT / "src/mui/SignatureChooser.c").read_text()
+        start = source.index("\nDECLARE(UpdateSignatures)\n") + 1
+        end = source.index("\n///", start)
+        implementation = source[start:end]
+        harness = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+typedef intptr_t IPTR;
+typedef int BOOL;
+typedef struct SignatureNode {
+  struct SignatureNode *next;
+  int id, active;
+  char description[32];
+} SignatureNode;
+struct MinList { SignatureNode *first; };
+typedef struct Object { char **entries; int active; } Object;
+struct Data {
+  struct MinList *signatureList;
+  struct SignatureNode *curSignature;
+  char **signatureArray;
+  BOOL createEntry;
+  unsigned long createIndex;
+};
+static struct Data *current;
+static Object widget;
+#define obj (&widget)
+#define GETDATA struct Data *data = current
+#define DECLARE(name) static int name(void)
+#define ENTER() ((void)0)
+#define RETURN(x) ((void)(x))
+#define TRUE 1
+#define MSG_CO_IDENTITY_NOSIGNATURE "No Signature"
+#define MSG_CO_CREATE_SIGNATURE "Create new signature..."
+#define tr(x) (x)
+#define MUIA_Cycle_Entries 1
+#define MUIA_Cycle_Active 2
+#define IterateList(list, type, var) for((var) = (list)->first; (var); (var) = (var)->next)
+#define nnset(o, attr, value) mock_set((o), (attr), (intptr_t)(value))
+static void mock_set(Object *o, int attr, intptr_t value) {
+  if(attr == MUIA_Cycle_Entries) o->entries = (char **)value;
+  else o->active = (int)value;
+}
+static void FreeStrArray(char **entries) {
+  int i;
+  if(entries) { for(i = 0; entries[i]; i++) free(entries[i]); free(entries); }
+}
+'''
+        main = r'''
+int main(void) {
+  SignatureNode inactive = {NULL, 3, 0, "Inactive"};
+  SignatureNode second = {&inactive, 2, 1, "Second"};
+  SignatureNode first = {&second, 1, 1, "First"};
+  struct MinList signatures = {&first};
+  struct Data data = {&signatures, &second, NULL, 1, 0};
+  current = &data;
+  UpdateSignatures();
+  assert(data.createIndex == 3 && widget.active == 2);
+  assert(!strcmp(widget.entries[0], "No Signature"));
+  assert(!strcmp(widget.entries[1], "First") && !strcmp(widget.entries[2], "Second"));
+  assert(!strcmp(widget.entries[3], "Create new signature...") && !widget.entries[4]);
+  FreeStrArray(data.signatureArray);
+  data.signatureArray = NULL;
+  data.createEntry = 0;
+  UpdateSignatures();
+  assert(data.createIndex == 0 && widget.active == 2);
+  assert(!strcmp(widget.entries[2], "Second") && !widget.entries[3]);
+  FreeStrArray(data.signatureArray);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "signature-chooser.c"
+            executable = pathlib.Path(tmp) / "signature-chooser"
+            path.write_text(harness + implementation + main)
+            subprocess.run(
+                ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                 str(path), "-o", str(executable)],
+                check=True,
+            )
+            subprocess.run([str(executable)], check=True)
+
+    def test_identity_signature_creation_opens_editor(self):
+        identity = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        chooser = (ROOT / "src/mui/SignatureChooser.c").read_text()
+        config_window = (ROOT / "src/mui/ConfigWindow.c").read_text()
+        signature_page = (ROOT / "src/mui/SignatureConfigPage.c").read_text()
+
+        self.assertIn("MUIA_SignatureChooser_CreateEntry, TRUE", identity)
+        self.assertIn("MUIA_SignatureChooser_CreateIndex", identity)
+        self.assertIn("MUIM_ConfigWindow_CreateSignature", identity)
+        self.assertIn("case ATTR(CreateIndex)", chooser)
+        self.assertIn("MUIM_SignatureConfigPage_AddSignatureEntry", config_window)
+        self.assertIn("RETURN((IPTR)sn)", signature_page)
+
     def test_identity_server_selection_and_creation(self):
         source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
         start = source.index("static void EnsureIncomingServerID(")
-        end = source.index("/// DECLARE(GUIToIdentity)", start)
+        end = source.index("/// DECLARE(SignatureChanged)", start)
         implementation = source[start:end]
         harness = r'''
 #include <assert.h>

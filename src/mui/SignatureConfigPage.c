@@ -445,7 +445,7 @@ DECLARE(PutSignatureEntry)
 DECLARE(AddSignatureEntry)
 {
   GETDATA;
-  struct SignatureNode *sn;
+  struct SignatureNode *sn = NULL;
 
   ENTER();
 
@@ -470,8 +470,8 @@ DECLARE(AddSignatureEntry)
     set(_win(obj), MUIA_Window_ActiveObject, data->ST_SIG_DESC);
   }
 
-  RETURN(0);
-  return 0;
+  RETURN((IPTR)sn);
+  return (IPTR)sn;
 }
 
 ///

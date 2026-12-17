@@ -420,6 +420,23 @@ DECLARE(ChangePage) // enum ConfigPage page
 }
 
 ///
+/// DECLARE(CreateSignature)
+// opens the signature page and adds a signature
+DECLARE(CreateSignature)
+{
+  GETDATA;
+  IPTR signature;
+
+  ENTER();
+
+  DoMethod(obj, METHOD(ChangePage), cp_Signature);
+  signature = DoMethod(data->PG_PAGES[cp_Signature], MUIM_SignatureConfigPage_AddSignatureEntry);
+
+  RETURN(signature);
+  return signature;
+}
+
+///
 /// DECLARE(OpenConfig)
 // opens a different configuration file
 DECLARE(OpenConfig)

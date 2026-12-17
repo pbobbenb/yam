@@ -43,6 +43,7 @@
 #include "mui/AddressField.h"
 #include "mui/ConfigPage.h"
 #include "mui/ConfigPageList.h"
+#include "mui/ConfigWindow.h"
 #include "mui/FolderRequestPopup.h"
 #include "mui/IdentityList.h"
 #include "mui/MailServerChooser.h"
@@ -57,6 +58,8 @@
 #include "Signature.h"
 #include "UserIdentity.h"
 #include "tcp/imap.h"
+
+#include "YAM_error.h"
 
 #include "Debug.h"
 
@@ -304,6 +307,7 @@ OVERLOAD(OM_NEW)
               Child, Label2(tr(MSG_CO_IDENTITY_SIGNATURE)),
               Child, CY_IDENTITY_SIGNATURE = SignatureChooserObject,
                 MUIA_SignatureChooser_SignatureList, &CE->signatureList,
+                MUIA_SignatureChooser_CreateEntry, TRUE,
                 MUIA_ControlChar, ShortCut(tr(MSG_CO_IDENTITY_SIGNATURE)),
               End,
 
@@ -570,7 +574,7 @@ OVERLOAD(OM_NEW)
     DoMethod(CY_INCOMING_TYPE,             MUIM_Notify, MUIA_Cycle_Active, MUIV_EveryTime, obj, 1, METHOD(IncomingTypeChanged));
     DoMethod(CY_INCOMING_SERVER,           MUIM_Notify, MUIA_Cycle_Active, MUIV_EveryTime, obj, 1, METHOD(IncomingServerChanged));
     DoMethod(CY_IDENTITY_MAILSERVER,       MUIM_Notify, MUIA_Cycle_Active, MUIV_EveryTime, obj, 1, METHOD(SMTPServerChanged));
-    DoMethod(CY_IDENTITY_SIGNATURE,         MUIM_Notify, MUIA_Cycle_Active,                         MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
+    DoMethod(CY_IDENTITY_SIGNATURE,         MUIM_Notify, MUIA_Cycle_Active,                         MUIV_EveryTime, obj, 1, METHOD(SignatureChanged));
     DoMethod(ST_IDENTITY_CC,                MUIM_Notify, MUIA_String_Contents,                      MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
     DoMethod(ST_IDENTITY_BCC,               MUIM_Notify, MUIA_String_Contents,                      MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
     DoMethod(ST_IDENTITY_REPLYTO,           MUIM_Notify, MUIA_String_Contents,                      MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
@@ -928,6 +932,54 @@ DECLARE(SMTPServerChanged)
   uin->smtpServer = server;
   DoMethod(data->CY_IDENTITY_MAILSERVER, MUIM_MailServerChooser_UpdateMailServers);
   DoMethod(obj, METHOD(IdentityToGUI));
+  return 0;
+}
+
+///
+/// DECLARE(SignatureChanged)
+// handles the signature selection and opens the signature editor for new entries
+DECLARE(SignatureChanged)
+{
+  GETDATA;
+  struct UserIdentityNode *uin = NULL;
+  struct SignatureNode *signature;
+  ULONG selected = xget(data->CY_IDENTITY_SIGNATURE, MUIA_Cycle_Active);
+
+  DoMethod(data->LV_IDENTITY, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &uin);
+
+  if(selected != xget(data->CY_IDENTITY_SIGNATURE, MUIA_SignatureChooser_CreateIndex))
+  {
+    DoMethod(obj, METHOD(GUIToIdentity));
+    return 0;
+  }
+
+  if(uin == NULL)
+  {
+    DoMethod(data->CY_IDENTITY_SIGNATURE, MUIM_SignatureChooser_UpdateSignatures);
+    return 0;
+  }
+
+  DoMethod(obj, METHOD(GUIToIdentity));
+  if(G->ConfigWinObject == NULL)
+  {
+    ER_NewError(tr(MSG_CO_SIGNATURE_CREATE_FAILED));
+    DoMethod(data->CY_IDENTITY_SIGNATURE, MUIM_SignatureChooser_UpdateSignatures);
+    return 0;
+  }
+
+  signature = (struct SignatureNode *)DoMethod(G->ConfigWinObject, MUIM_ConfigWindow_CreateSignature);
+
+  if(signature == NULL)
+  {
+    ER_NewError(tr(MSG_CO_SIGNATURE_CREATE_FAILED));
+    DoMethod(data->CY_IDENTITY_SIGNATURE, MUIM_SignatureChooser_UpdateSignatures);
+    return 0;
+  }
+
+  uin->signature = signature;
+  DoMethod(data->CY_IDENTITY_SIGNATURE, MUIM_SignatureChooser_UpdateSignatures);
+  nnset(data->CY_IDENTITY_SIGNATURE, MUIA_SignatureChooser_Signature, signature);
+
   return 0;
 }
 

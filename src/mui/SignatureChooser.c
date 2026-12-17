@@ -46,6 +46,8 @@ struct Data
   struct MinList *signatureList;      // list of signatures
   struct SignatureNode *curSignature; // ptr to currently active signature
   char **signatureArray;              // titles for the different signatures that can be selected
+  BOOL createEntry;
+  ULONG createIndex;
 };
 */
 
@@ -77,6 +79,7 @@ OVERLOAD(OM_NEW)
     // default to the global configration
     data->signatureList = (struct MinList *)GetTagData(ATTR(SignatureList), (IPTR)&C->signatureList, inittags(msg));
     data->curSignature = (struct SignatureNode *)GetTagData(ATTR(Signature), (IPTR)NULL, inittags(msg));
+    data->createEntry = GetTagData(ATTR(CreateEntry), FALSE, inittags(msg));
 
     // set up the full description of all active signatures
     DoMethod(obj, METHOD(UpdateSignatures));
@@ -162,7 +165,7 @@ OVERLOAD(OM_SET)
 
       case ATTR(SignatureIndex):
       {
-        if(data->signatureList != NULL)
+        if(data->signatureList != NULL && (!data->createEntry || tag->ti_Data != data->createIndex))
         {
           struct SignatureNode *newSignature;
 
@@ -193,6 +196,7 @@ OVERLOAD(OM_GET)
   switch(((struct opGet *)msg)->opg_AttrID)
   {
     case ATTR(Signature): *store = (IPTR)data->curSignature; return TRUE;
+    case ATTR(CreateIndex): *store = data->createIndex; return TRUE;
   }
 
   return DoSuperMethodA(cl, obj, msg);
@@ -214,11 +218,14 @@ DECLARE(UpdateSignatures)
   // we have to sync the content of the signatures
   // with the GUI elements of the write window
   FreeStrArray(data->signatureArray);
+  data->signatureArray = NULL;
+  data->createIndex = 0;
 
   if(data->signatureList != NULL)
   {
     struct SignatureNode *sn;
     int numSignatures = 0;
+    int selected = 0;
 
     // first we find out how many entries the signature list
     // has
@@ -228,9 +235,8 @@ DECLARE(UpdateSignatures)
         numSignatures++;
     }
 
-    // allocate enough space +1 for NUL termination and another +1
-    // for "no entry"
-    if((data->signatureArray = calloc(numSignatures+2, sizeof(char *))) != NULL)
+    // allocate enough space for NUL termination, "no signature", and optionally "create"
+    if((data->signatureArray = calloc(numSignatures + (data->createEntry ? 3 : 2), sizeof(char *))) != NULL)
     {
       int i;
 
@@ -245,13 +251,22 @@ DECLARE(UpdateSignatures)
         if(sn->active == TRUE)
         {
           data->signatureArray[i] = strdup(sn->description);
+          if(data->curSignature != NULL && sn->id == data->curSignature->id)
+            selected = i;
 
           i++;
         }
       }
 
+      if(data->createEntry == TRUE)
+      {
+        data->createIndex = i;
+        data->signatureArray[i] = strdup(tr(MSG_CO_CREATE_SIGNATURE));
+      }
+
       // update the entry strings and set the active entry
       nnset(obj, MUIA_Cycle_Entries, data->signatureArray);
+      nnset(obj, MUIA_Cycle_Active, selected);
     }
   }
 
