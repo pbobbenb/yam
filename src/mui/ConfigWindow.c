@@ -69,6 +69,7 @@
 /* CLASSDATA
 struct Data
 {
+  Object *LV_PAGE;
   Object *GR_PAGE;
   Object *PG_PAGES[cp_Max];
 
@@ -277,6 +278,7 @@ OVERLOAD(OM_NEW)
   {
     GETDATA;
 
+    data->LV_PAGE = LV_PAGE;
     data->GR_PAGE = GR_PAGE;
     for(i = 0; i < cp_Max; i++)
       data->PG_PAGES[i] = PG_PAGES[i];
@@ -413,6 +415,7 @@ DECLARE(ChangePage) // enum ConfigPage page
     DoMethod(data->PG_PAGES[msg->page], MUIM_ConfigPage_ConfigToGUI);
 
     set(data->GR_PAGE, MUIA_Group_ActivePage, msg->page);
+    nnset(data->LV_PAGE, MUIA_NList_Active, msg->page);
   }
 
   RETURN(0);

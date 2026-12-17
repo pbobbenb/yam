@@ -475,6 +475,63 @@ int main(void) {
         self.assertIn("MUIM_SignatureConfigPage_AddSignatureEntry", config_window)
         self.assertIn("RETURN((IPTR)sn)", signature_page)
 
+    def test_programmatic_page_change_updates_preferences_selection(self):
+        source = (ROOT / "src/mui/ConfigWindow.c").read_text()
+        start = source.index("\nDECLARE(ChangePage)") + 1
+        end = source.index("\n///", start)
+        implementation = source[start:end]
+        harness = r'''
+#include <assert.h>
+typedef struct Object { int active; int saved; int loaded; } Object;
+enum { cp_Identities, cp_Signature, cp_Max };
+enum { MUIM_ConfigPage_GUIToConfig, MUIM_ConfigPage_ConfigToGUI };
+enum { MUIA_Group_ActivePage, MUIA_NList_Active };
+struct Data {
+  Object *LV_PAGE, *GR_PAGE, *PG_PAGES[cp_Max];
+  int visiblePage, visitedPages[cp_Max];
+};
+struct Message { int page; };
+static struct Data *current;
+#define GETDATA struct Data *data = current
+#define DECLARE(name) static int name(struct Message *msg)
+#define ENTER() ((void)0)
+#define RETURN(x) ((void)(x))
+#define TRUE 1
+#define set(o, attr, value) ((void)(attr), (o)->active = (value))
+#define nnset(o, attr, value) set(o, attr, value)
+static void DoMethod(Object *page, int method) {
+  if(method == MUIM_ConfigPage_GUIToConfig) page->saved++;
+  else page->loaded++;
+}
+'''
+        main = r'''
+int main(void) {
+  Object list = {0}, group = {0}, identity = {0}, signature = {0};
+  struct Data data = {&list, &group, {&identity, &signature}, cp_Identities, {0}};
+  struct Message msg = {cp_Signature};
+  current = &data;
+  ChangePage(&msg);
+  assert(list.active == cp_Signature && group.active == cp_Signature);
+  assert(data.visiblePage == cp_Signature && data.visitedPages[cp_Signature]);
+  assert(identity.saved == 1 && signature.loaded == 1);
+  msg.page = cp_Max;
+  ChangePage(&msg);
+  assert(list.active == cp_Signature && group.active == cp_Signature);
+  assert(identity.saved == 1 && signature.loaded == 1);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "config-page.c"
+            executable = pathlib.Path(tmp) / "config-page"
+            path.write_text(harness + implementation + main)
+            subprocess.run(
+                ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                 str(path), "-o", str(executable)],
+                check=True,
+            )
+            subprocess.run([str(executable)], check=True)
+
     def test_identity_server_selection_and_creation(self):
         source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
         start = source.index("static void EnsureIncomingServerID(")
