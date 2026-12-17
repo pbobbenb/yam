@@ -1778,6 +1778,9 @@ static void InitAfterLogin(void)
   // unlock the public screen again now that the main window is open
   UnlockPubScreen(pubScreenName, pubScreen);
 
+  // now that the main window is visible, ask for any missing basic settings
+  IsValidConfig(C);
+
   LEAVE();
 }
 

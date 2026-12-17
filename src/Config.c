@@ -3275,7 +3275,10 @@ void ValidateConfig(struct Config *co, BOOL update, BOOL saveChanges)
 
   // check if the current configuration is already valid at an absolute
   // minimum. This will open the config window in case of an invalid config.
-  IsValidConfig(C);
+  // During startup the main window does not exist yet; the check is then
+  // repeated once the main window has been opened.
+  if(G->MA != NULL && xget(G->MA->GUI.WI, MUIA_Window_Open) == TRUE)
+    IsValidConfig(C);
 
   // we try to find out the system charset and validate it with the
   // currently configured local charset
