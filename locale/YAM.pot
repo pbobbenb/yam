@@ -999,14 +999,6 @@ msgctxt "MSG_CO_ArchiveFilelist (299//)"
 msgid "%l  List containing filenames"
 msgstr "%l  List containing filenames"
 
-msgctxt "MSG_CO_CrdFirstSteps (300//)"
-msgid "First steps"
-msgstr "First steps"
-
-msgctxt "MSG_CO_CrdTCPIP (301//)"
-msgid "TCP/IP"
-msgstr "TCP/IP"
-
 msgctxt "MSG_CO_CrdFilters (303//)"
 msgid "Filters"
 msgstr "Filters"
@@ -1051,10 +1043,6 @@ msgctxt "MSG_CO_Cancel (317//)"
 msgid "_Cancel"
 msgstr "_Cancel"
 
-msgctxt "MSG_CO_MinConfig (343//)"
-msgid "Minimal configuration"
-msgstr "Minimal configuration"
-
 msgctxt "MSG_CO_RealName (344//)"
 msgid "_Real name"
 msgstr "_Real name"
@@ -1071,17 +1059,9 @@ msgctxt "MSG_CO_TimeZone (348//)"
 msgid "Time _zone"
 msgstr "Time _zone"
 
-msgctxt "MSG_CO_SendMail (350//)"
-msgid "Send mail (SMTP)"
-msgstr "Send mail (SMTP)"
-
 msgctxt "MSG_CO_Allow8bit (353//)"
 msgid "Server allows _8bit characters"
 msgstr "Server allows _8bit characters"
-
-msgctxt "MSG_CO_ReceiveMail (354//)"
-msgid "Receive mail (POP3)"
-msgstr "Receive mail (POP3)"
 
 msgctxt "MSG_CO_POPUserID (355//)"
 msgid "User name"
@@ -1711,16 +1691,6 @@ msgstr "Restore"
 msgctxt "MSG_CO_ImportMIME (553//)"
 msgid "Import MIME viewers & types..."
 msgstr "Import MIME viewers & types..."
-
-msgctxt "MSG_HELP_CO_ST_REALNAME (554//)"
-msgid ""
-"Your full name\n"
-"(first name last name)."
-msgstr "Your full name\n(first name last name)."
-
-msgctxt "MSG_HELP_CO_ST_EMAIL (555//)"
-msgid "Your e-mail address."
-msgstr "Your e-mail address."
 
 msgctxt "MSG_HELP_CO_ST_POPHOST (556//)"
 msgid ""
@@ -5709,22 +5679,6 @@ msgid ""
 "is flushed from memory and try again."
 msgstr "Couldn't open required MUI custom class '%s' v%lu.%lu.\n\n%lu.%lu is currently in use by other applications.\n\nPlease visit '%s',\ndownload the most recent version and make\nsure you have it correctly installed. Then close\nall MUI programs and make sure the old class\nis flushed from memory and try again."
 
-msgctxt "MSG_CO_FIRSTSTEPS_TITLE (1619//)"
-msgid "First Steps Settings"
-msgstr "First Steps Settings"
-
-msgctxt "MSG_CO_FIRSTSTEPS_SUMMARY (1620//)"
-msgid "The minimum parameters to be able to send/receive e-mail..."
-msgstr "The minimum parameters to be able to send/receive e-mail..."
-
-msgctxt "MSG_CO_TCPIP_TITLE (1621//)"
-msgid "TCP/IP Settings"
-msgstr "TCP/IP Settings"
-
-msgctxt "MSG_CO_TCPIP_SUMMARY (1622//)"
-msgid "Configure your SMTP and POP3 servers..."
-msgstr "Configure your SMTP and POP3 servers..."
-
 msgctxt "MSG_CO_FILTER_TITLE (1625//)"
 msgid "Mail Filter Settings"
 msgstr "Mail Filter Settings"
@@ -8676,17 +8630,6 @@ msgctxt "MSG_CO_IDENTITY_REQUESTMDN (2303//)"
 msgid "Request a return receipt"
 msgstr "Request a return receipt"
 
-msgctxt "MSG_CO_SERVERNAME (2304//)"
-msgid "Server name"
-msgstr "Server name"
-
-msgctxt "MSG_HELP_CO_ST_USER (2305//)"
-msgid ""
-"The username for accessing the\n"
-"mail server."
-msgstr "The username for accessing the\nmail server."
-
-#. FROM,TO
 msgctxt "MSG_FO_MOVEFOLDERTO (2306//)"
 msgid ""
 "Do you really want to move the folder from\n"
@@ -9649,10 +9592,6 @@ msgid ""
 "and the state of various graphical objects."
 msgstr "Permanently save the position and dimensions\nof all windows, the layout of certain groups\nand the state of various graphical objects."
 
-msgctxt "MSG_CO_SMTP_FOLDERS (2508//)"
-msgid "Default folders"
-msgstr "Default folders"
-
 msgctxt "MSG_CO_SMTP_SENTFOLDER (2509//)"
 msgid "'Sent' folder"
 msgstr "'Sent' folder"
@@ -9673,17 +9612,6 @@ msgid ""
 "the mail transfer. Otherwise the sent mails\n"
 "will be deleted."
 msgstr "If enabled, sent mails will be stored after\nthe mail transfer. Otherwise the sent mails\nwill be deleted."
-
-msgctxt "MSG_CO_IDENTITY_ALTSENTFOLDER (2513//)"
-msgid "Use alternative 'Sent' folder:"
-msgstr "Use alternative 'Sent' folder:"
-
-msgctxt "MSG_HELP_CO_CH_IDENTITY_ALTSENTFOLDER (2514//)"
-msgid ""
-"If enabled, sent mails will be stored in an\n"
-"alternative mail folder than configured in\n"
-"the TCP/IP section of the configuration."
-msgstr "If enabled, sent mails will be stored in an\nalternative mail folder than configured in\nthe TCP/IP section of the configuration."
 
 msgctxt "MSG_HELP_CO_TX_IDENTITY_ALTSENTFOLDER (2515//)"
 msgid ""
@@ -10139,14 +10067,6 @@ msgstr "Use IMAP IDLE"
 msgctxt "MSG_CO_MAIL_SERVERS (2604//)"
 msgid "Shared mail servers"
 msgstr "Shared mail servers"
-
-msgctxt "MSG_CO_SHOW_POP3_SETTINGS (2605//)"
-msgid "Show POP3 settings"
-msgstr "Show POP3 settings"
-
-msgctxt "MSG_CO_SHOW_IMAP_SETTINGS (2606//)"
-msgid "Show IMAP settings"
-msgstr "Show IMAP settings"
 
 msgctxt "MSG_CO_POP3_TAB (2607//)"
 msgid "POP3"

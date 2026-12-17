@@ -4,7 +4,7 @@
 # version 10
 # Translators:
 # Jens Maus <mail@jens-maus.de>, 2021
-# 
+#
 msgid ""
 msgstr ""
 "Project-Id-Version: YAM\n"
@@ -13,11 +13,11 @@ msgstr ""
 "PO-Revision-Date: 2021-05-21 10:18+0000\n"
 "Last-Translator: Jens Maus <mail@jens-maus.de>, 2021\n"
 "Language-Team: Swedish (https://www.transifex.com/ato/teams/7898/sv/)\n"
+"Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Catalog-Name: YAM\n"
-"Language: sv\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 msgctxt "MSG_Folder (0//)"
@@ -923,12 +923,8 @@ msgstr "#?.(se)"
 
 #. Please keep the number of backslashes (e.g. \n)
 msgctxt "MSG_CO_ForwardIntroDef (271//)"
-msgid ""
-"*** Begin of forwarded message ***\\n\\nDate: %c\\nFrom: %n <%e>\\nSubject: "
-"%s\\n\\n--- Forwarded message follows ---\\n\\n"
-msgstr ""
-"*** Detta är ett vidarebefordrat meddelande ***\\n\\nDatum: %c\\nFrån: %n "
-"<%e>\\nÄrende: %s\\n\\n--- Vidarebefordrat meddelande följer ---\\n\\n"
+msgid "*** Begin of forwarded message ***\\n\\nDate: %c\\nFrom: %n <%e>\\nSubject: %s\\n\\n--- Forwarded message follows ---\\n\\n"
+msgstr "*** Detta är ett vidarebefordrat meddelande ***\\n\\nDatum: %c\\nFrån: %n <%e>\\nÄrende: %s\\n\\n--- Vidarebefordrat meddelande följer ---\\n\\n"
 
 #. Please keep the number of backslashes (e.g. \n)
 msgctxt "MSG_CO_ForwardFinishDef (272//)"
@@ -1051,14 +1047,6 @@ msgctxt "MSG_CO_ArchiveFilelist (299//)"
 msgid "%l  List containing filenames"
 msgstr "%l  Lista med filnamn"
 
-msgctxt "MSG_CO_CrdFirstSteps (300//)"
-msgid "First steps"
-msgstr "Första steg"
-
-msgctxt "MSG_CO_CrdTCPIP (301//)"
-msgid "TCP/IP"
-msgstr "TCP/IP"
-
 msgctxt "MSG_CO_CrdFilters (303//)"
 msgid "Filters"
 msgstr "Filter"
@@ -1103,10 +1091,6 @@ msgctxt "MSG_CO_Cancel (317//)"
 msgid "_Cancel"
 msgstr "A_vbryt"
 
-msgctxt "MSG_CO_MinConfig (343//)"
-msgid "Minimal configuration"
-msgstr "Minimal konfiguration"
-
 msgctxt "MSG_CO_RealName (344//)"
 msgid "_Real name"
 msgstr "_Riktigt namn"
@@ -1123,17 +1107,9 @@ msgctxt "MSG_CO_TimeZone (348//)"
 msgid "Time _zone"
 msgstr "Tids_zon"
 
-msgctxt "MSG_CO_SendMail (350//)"
-msgid "Send mail (SMTP)"
-msgstr "Skicka post (SMTP)"
-
 msgctxt "MSG_CO_Allow8bit (353//)"
 msgid "Server allows _8bit characters"
 msgstr "Servern tillåter _8-bitars tecken"
-
-msgctxt "MSG_CO_ReceiveMail (354//)"
-msgid "Receive mail (POP3)"
-msgstr "Hämta post (POP3)"
 
 msgctxt "MSG_CO_POPUserID (355//)"
 msgid "User name"
@@ -1763,18 +1739,6 @@ msgstr "Återställ"
 msgctxt "MSG_CO_ImportMIME (553//)"
 msgid "Import MIME viewers & types..."
 msgstr "Importera MIME-visare & typer..."
-
-msgctxt "MSG_HELP_CO_ST_REALNAME (554//)"
-msgid ""
-"Your full name\n"
-"(first name last name)."
-msgstr ""
-"Ditt fullständiga namn\n"
-"(förnamn efternamn)."
-
-msgctxt "MSG_HELP_CO_ST_EMAIL (555//)"
-msgid "Your e-mail address."
-msgstr "Din e-postadress."
 
 msgctxt "MSG_HELP_CO_ST_POPHOST (556//)"
 msgid ""
@@ -4398,8 +4362,7 @@ msgstr "Kunde inte öppna konsollfönster för skriptet."
 #. REXX_COMMAND
 msgctxt "MSG_ER_ErrorARexxScript (1112//)"
 msgid "Couldn't send ARexx command '%s'. Make sure that the script exists."
-msgstr ""
-"Kunde inte utföra ARexxkommandot '%s'. Kontrollera att skriptet existerar."
+msgstr "Kunde inte utföra ARexxkommandot '%s'. Kontrollera att skriptet existerar."
 
 #. FILENAME
 msgctxt "MSG_ER_CantOpenFile (1122//)"
@@ -4435,11 +4398,8 @@ msgstr ""
 "Filen finns inte på webbservern."
 
 msgctxt "MSG_ER_SendHTTP (1125//)"
-msgid ""
-"Couldn't send HTTP request. Requesting a document from the WWW server "
-"failed."
-msgstr ""
-"Kunde inte skicka HTTP-begäran. Kunde inte hämta dokument från webbservern."
+msgid "Couldn't send HTTP request. Requesting a document from the WWW server failed."
+msgstr "Kunde inte skicka HTTP-begäran. Kunde inte hämta dokument från webbservern."
 
 #. HOST
 msgctxt "MSG_ER_ConnectHTTP (1126//)"
@@ -4532,8 +4492,7 @@ msgstr ""
 #. RECIPIENT, ADDRESS
 msgctxt "MSG_ER_ErrorNoPGPId (1146//)"
 msgid "Couldn't find PGP ID for '%s' in the address book, now trying '%s'."
-msgstr ""
-"Kunde inte hitta PGP-ID för '%s' i adressboken, försöker med '%s' istället."
+msgstr "Kunde inte hitta PGP-ID för '%s' i adressboken, försöker med '%s' istället."
 
 #. KEY_ID
 msgctxt "MSG_ER_ErrorAppendKey (1147//)"
@@ -5295,8 +5254,7 @@ msgstr "Förinställt"
 
 msgctxt "MSG_ER_PGPMultipart (1334//)"
 msgid "Error creating multipart PGP message. Encrypting/signing disabled."
-msgstr ""
-"Fel vid skapande av flerparts PGP-meddelande. Kryptering/signering avstängd!"
+msgstr "Fel vid skapande av flerparts PGP-meddelande. Kryptering/signering avstängd!"
 
 msgctxt "MSG_RE_FixedFont (1335//)"
 msgid "Fixed font?"
@@ -5715,26 +5673,16 @@ msgid "Name of folder group:"
 msgstr "Namn på mapp grupp:"
 
 msgctxt "MSG_ER_UNUSABLEAMISSL (1450//)"
-msgid ""
-"You have selected TLSv1/SSLv3 for this connection, but AmiSSL couldn't be "
-"initialized. Please check your AmiSSL installation or disable TLS/SSL for "
-"this connection."
-msgstr ""
-"Du har valt TLSv1/SSLv3 för denna anslutning, men AmiSSL kunde inte "
-"initieras. Kolla din AmiSSL installation eller stäng av TLS/SSL för denna "
-"anslutning."
+msgid "You have selected TLSv1/SSLv3 for this connection, but AmiSSL couldn't be initialized. Please check your AmiSSL installation or disable TLS/SSL for this connection."
+msgstr "Du har valt TLSv1/SSLv3 för denna anslutning, men AmiSSL kunde inte initieras. Kolla din AmiSSL installation eller stäng av TLS/SSL för denna anslutning."
 
 msgctxt "MSG_RETRY_QUIT_GAD (1454//)"
 msgid "Try again|Quit"
 msgstr "Försök igen|Avsluta"
 
 msgctxt "MSG_ER_NOAUTHUSERPASS (1456//)"
-msgid ""
-"No user name or password was specified for the SMTP AUTH connection YAM was "
-"trying to establish. Please check your configuration."
-msgstr ""
-"Inget användarnamn eller lösenord specifierades för SMTP AUTH anslutningen "
-"YAM försökte etablera. Kontrollera din konfiguration."
+msgid "No user name or password was specified for the SMTP AUTH connection YAM was trying to establish. Please check your configuration."
+msgstr "Inget användarnamn eller lösenord specifierades för SMTP AUTH anslutningen YAM försökte etablera. Kontrollera din konfiguration."
 
 msgctxt "MSG_CO_APPICON_LABEL (1458//)"
 msgid "New: %n Total: %t"
@@ -5871,65 +5819,37 @@ msgstr ""
 
 #. FILENAME
 msgctxt "MSG_ER_B64FILEENCODE (1500//)"
-msgid ""
-"An unexpected error occurred while trying to encode file '%s' with the "
-"Base64 file encoding routines."
-msgstr ""
-"Ett oväntat fel inträffade vid försök att koda filen '%s' med Base64 "
-"kodnings rutiner."
+msgid "An unexpected error occurred while trying to encode file '%s' with the Base64 file encoding routines."
+msgstr "Ett oväntat fel inträffade vid försök att koda filen '%s' med Base64 kodnings rutiner."
 
 #. FILENAME
 msgctxt "MSG_ER_QPFILEENCODE (1501//)"
-msgid ""
-"An unexpected error occurred while trying to encode file '%s' with the "
-"Quoted-Printable (QP) file encoding routines."
-msgstr ""
-"Ett oväntat fel inträffade vid försök att koda filen '%s' med Quoted-"
-"Printable (QP) kodnings rutiner."
+msgid "An unexpected error occurred while trying to encode file '%s' with the Quoted-Printable (QP) file encoding routines."
+msgstr "Ett oväntat fel inträffade vid försök att koda filen '%s' med Quoted-Printable (QP) kodnings rutiner."
 
 #. FILENAME
 msgctxt "MSG_ER_UUFILEENCODE (1502//)"
-msgid ""
-"An unexpected error occurred while trying to encode file '%s' with the "
-"UUcode file encoding routines."
-msgstr ""
-"Ett oväntat fel inträffade vid försök att koda filen '%s' med UUcode "
-"kodnings rutiner."
+msgid "An unexpected error occurred while trying to encode file '%s' with the UUcode file encoding routines."
+msgstr "Ett oväntat fel inträffade vid försök att koda filen '%s' med UUcode kodnings rutiner."
 
 msgctxt "MSG_ER_QPDEC_FILEIO (1503//)"
-msgid ""
-"An input/output error occurred during decoding of the Quoted-Printable (QP) "
-"encoded file '%s'."
-msgstr ""
-"Ett I/O-fel uppstod vid avkodning av Quoted-Printable (QP) kodade filen "
-"'%s'."
+msgid "An input/output error occurred during decoding of the Quoted-Printable (QP) encoded file '%s'."
+msgstr "Ett I/O-fel uppstod vid avkodning av Quoted-Printable (QP) kodade filen '%s'."
 
 #. FILENAME
 msgctxt "MSG_ER_QPDEC_UNEXP (1504//)"
-msgid ""
-"An unexpected error occurred while trying to decode file '%s' with the "
-"Quoted-Printable (QP) file decoding routines."
-msgstr ""
-"Ett oväntat fel uppstod vid försök att avkoda filen '%s' med Quoted-"
-"Printable (QP) avkodnings rutiner."
+msgid "An unexpected error occurred while trying to decode file '%s' with the Quoted-Printable (QP) file decoding routines."
+msgstr "Ett oväntat fel uppstod vid försök att avkoda filen '%s' med Quoted-Printable (QP) avkodnings rutiner."
 
 #. FILENAME
 msgctxt "MSG_ER_QPDEC_WARN (1505//)"
-msgid ""
-"During the Quoted-Printable (QP) decoding of file '%s' some broken control "
-"sequences were detected and kept undecoded in the output."
-msgstr ""
-"Under avkodningen av Quoted-Printable (QP) filen '%s', hittades några "
-"trasiga kontrollsekvenser som behölls oavkodade i utmatningen."
+msgid "During the Quoted-Printable (QP) decoding of file '%s' some broken control sequences were detected and kept undecoded in the output."
+msgstr "Under avkodningen av Quoted-Printable (QP) filen '%s', hittades några trasiga kontrollsekvenser som behölls oavkodade i utmatningen."
 
 #. FILENAME
 msgctxt "MSG_ER_QPDEC_CHAR (1506//)"
-msgid ""
-"During the Quoted-Printable (QP) decoding of file '%s' some forbidden "
-"characters were found and therefore removed in the output."
-msgstr ""
-"Vissa icke tillåtna tecken har upptäckts under avkodningen av Quoted-"
-"Printable (QP) filen '%s' och togs därför bort i utmatningen."
+msgid "During the Quoted-Printable (QP) decoding of file '%s' some forbidden characters were found and therefore removed in the output."
+msgstr "Vissa icke tillåtna tecken har upptäckts under avkodningen av Quoted-Printable (QP) filen '%s' och togs därför bort i utmatningen."
 
 #. FILENAME, TAG
 msgctxt "MSG_ER_UUDEC_TAGMISS (1507//)"
@@ -6407,22 +6327,6 @@ msgstr ""
 "kontrollera att du har den korrekt installerad.\n"
 "Stäng sedan alla MUI program, kontrollera att\n"
 "den gamla klassen är rensad från minnet och försök igen."
-
-msgctxt "MSG_CO_FIRSTSTEPS_TITLE (1619//)"
-msgid "First Steps Settings"
-msgstr "Inställningar första steg"
-
-msgctxt "MSG_CO_FIRSTSTEPS_SUMMARY (1620//)"
-msgid "The minimum parameters to be able to send/receive e-mail..."
-msgstr "De minsta inställningarna för att kunna skicka/ta emot e-post..."
-
-msgctxt "MSG_CO_TCPIP_TITLE (1621//)"
-msgid "TCP/IP Settings"
-msgstr "Inställningar TCP/IP"
-
-msgctxt "MSG_CO_TCPIP_SUMMARY (1622//)"
-msgid "Configure your SMTP and POP3 servers..."
-msgstr "Konfigurera dina SMTP och POP3-servrar..."
 
 msgctxt "MSG_CO_FILTER_TITLE (1625//)"
 msgid "Mail Filter Settings"
@@ -8197,12 +8101,8 @@ msgstr ""
 
 #. FILENAME
 msgctxt "MSG_ER_UNEXPECTED_UUE_EOF (2011//)"
-msgid ""
-"Unexpected EOF while decoding the UUcode encoded file '%s'. The message "
-"seems to be truncated."
-msgstr ""
-"Oväntat filslut vid avkodning av UUcode kodad fil '%s'. Meddelandet verkar "
-"vara skadat."
+msgid "Unexpected EOF while decoding the UUcode encoded file '%s'. The message seems to be truncated."
+msgstr "Oväntat filslut vid avkodning av UUcode kodad fil '%s'. Meddelandet verkar vara skadat."
 
 #. SIZE, FILENAME
 msgctxt "MSG_ER_INVALID_UUE_LENGTH (2012//)"
@@ -8779,18 +8679,13 @@ msgstr ""
 
 #. HOST, ACCOUNT
 msgctxt "MSG_ER_INITTLS_POP3 (2095//)"
-msgid ""
-"Couldn't initialize TLSv1/SSLv3 session with host '%s' of account '%s'."
+msgid "Couldn't initialize TLSv1/SSLv3 session with host '%s' of account '%s'."
 msgstr "Kunde inte initiera TLSv1/SSLv3 session med värd '%s' för konto '%s'."
 
 #. HOST, ACCOUNT
 msgctxt "MSG_ER_NO_APOP (2096//)"
-msgid ""
-"The POP3 server '%s' of account '%s' doesn't support APOP. Please disable "
-"APOP in the configuration."
-msgstr ""
-"POP3-servern '%s' för konto '%s' stödjer inte APOP. Var god stäng av APOP i "
-"konfigurationen."
+msgid "The POP3 server '%s' of account '%s' doesn't support APOP. Please disable APOP in the configuration."
+msgstr "POP3-servern '%s' för konto '%s' stödjer inte APOP. Var god stäng av APOP i konfigurationen."
 
 #. HOST
 msgctxt "MSG_ER_CONNECTERR_SOCKET_IN_USE_SMTP (2097//)"
@@ -8843,12 +8738,8 @@ msgstr "Kunde inte initiera TLSv1/SSLv3 session med värd '%s'."
 
 #. HOST
 msgctxt "MSG_ER_NOSTARTTLS_SMTP (2102//)"
-msgid ""
-"Your SMTP server '%s' doesn't support TLS/SSL. Please disable this option in"
-" the configuration."
-msgstr ""
-"Din SMTP-server '%s' stödjer inte TLS/SSL. Var god stäng av detta val i "
-"konfigurationen."
+msgid "Your SMTP server '%s' doesn't support TLS/SSL. Please disable this option in the configuration."
+msgstr "Din SMTP-server '%s' stödjer inte TLS/SSL. Var god stäng av detta val i konfigurationen."
 
 #. SERVER, COMMAND, TEXT
 msgctxt "MSG_ER_BADRESPONSE_SMTP (2103//)"
@@ -9548,12 +9439,8 @@ msgstr ""
 
 #. MSGFILE
 msgctxt "MSG_ER_NON_MIME_CONFORMANT_MAIL (2220//)"
-msgid ""
-"No 'MIME-Version' header line was found while scanning the mail file '%s'. "
-"The generated output may therefore contain invalid data or may be corrupted."
-msgstr ""
-"Ingen 'MIME-Version' rubrikrad hittades vid skanning av brevfilen '%s'. Den "
-"generarade utmatningen kan därför innehålla felaktig eller skadad data."
+msgid "No 'MIME-Version' header line was found while scanning the mail file '%s'. The generated output may therefore contain invalid data or may be corrupted."
+msgstr "Ingen 'MIME-Version' rubrikrad hittades vid skanning av brevfilen '%s'. Den generarade utmatningen kan därför innehålla felaktig eller skadad data."
 
 msgctxt "MSG_CO_ACTION_SET_STATUS_TO_MARKED (2221//)"
 msgid "Set status to 'Marked'"
@@ -9899,17 +9786,6 @@ msgctxt "MSG_CO_IDENTITY_REQUESTMDN (2303//)"
 msgid "Request a return receipt"
 msgstr "Begär ett svarskvitto"
 
-msgctxt "MSG_CO_SERVERNAME (2304//)"
-msgid "Server name"
-msgstr "Servernamn"
-
-msgctxt "MSG_HELP_CO_ST_USER (2305//)"
-msgid ""
-"The username for accessing the\n"
-"mail server."
-msgstr "Användarnamn för mailservern."
-
-#. FROM,TO
 msgctxt "MSG_FO_MOVEFOLDERTO (2306//)"
 msgid ""
 "Do you really want to move the folder from\n"
@@ -11053,10 +10929,6 @@ msgstr ""
 "alla fönster, layouten för vissa grupper och\n"
 "tillstånden för vissa grafiska objekt."
 
-msgctxt "MSG_CO_SMTP_FOLDERS (2508//)"
-msgid "Default folders"
-msgstr "Förvalda mappar"
-
 msgctxt "MSG_CO_SMTP_SENTFOLDER (2509//)"
 msgid "'Sent' folder"
 msgstr "Mappen 'Skickat'"
@@ -11068,10 +10940,6 @@ msgid ""
 msgstr ""
 "Tillåter att ställa in en annan mapp, där brev\n"
 "lagras efter de har skickats iväg."
-
-msgctxt "MSG_CO_IDENTITY_UPLOADSENTMAIL (2596//)"
-msgid "Save a copy on the server; YAM automatically chooses a folder."
-msgstr "Spara en kopia på servern, YAM väljer automatiskt vilken mapp."
 
 msgctxt "MSG_CO_IDENTITY_SAVESENTMAIL (2511//)"
 msgid "Save a copy; by default it is stored in the 'Sent' folder"
@@ -11086,20 +10954,6 @@ msgstr ""
 "Om aktiverat, så kommer brev att lagras efter\n"
 "de har skickats. Annars kommer skickade brev\n"
 "att raderas."
-
-msgctxt "MSG_CO_IDENTITY_ALTSENTFOLDER (2513//)"
-msgid "Use alternative 'Sent' folder:"
-msgstr "Använd alternativ 'Skickat' mapp:"
-
-msgctxt "MSG_HELP_CO_CH_IDENTITY_ALTSENTFOLDER (2514//)"
-msgid ""
-"If enabled, sent mails will be stored in an\n"
-"alternative mail folder than configured in\n"
-"the TCP/IP section of the configuration."
-msgstr ""
-"Om aktiverat, så kommer skickade brev att lagras\n"
-"i en alternativ brevmapp, än vad som konfigurerats\n"
-"i TCP/IP sektionen i inställningarna."
 
 msgctxt "MSG_HELP_CO_TX_IDENTITY_ALTSENTFOLDER (2515//)"
 msgid ""
@@ -11373,13 +11227,13 @@ msgctxt "MSG_SSL_CERT_WARNING_OUTRO (2559//)"
 msgid ""
 "If you continue the data transfer will be encrypted (protection from\n"
 "interception), but the identity of the server cannot be guaranteed\n"
-"(\\033bNO\\033n protection from fraud).\n"
+"(\033bNO\033n protection from fraud).\n"
 "\n"
 "Do you still want to accept the connection?"
 msgstr ""
 "Om du fortsätter så kommer dataöverföringen att vara krypterad\n"
 "(skydd mot avlyssning) men serverns identitet kan inte garanteras\n"
-"(\\033bINGET\\033n skydd mot bedrägeri).\n"
+"(\033bINGET\033n skydd mot bedrägeri).\n"
 "\n"
 "Vill du fortfarande acceptera anslutningen?"
 
@@ -11500,9 +11354,231 @@ msgid "Download update with browser..."
 msgstr "Ladda ned uppdatering med webbläsare..."
 
 msgctxt "MSG_NIGHTLY_EXPIRY_DATE (2582//)"
-msgid "\\033bThis nightly build expires on %s"
-msgstr "\\033bDetta nattliga bygge löper ut %s"
+msgid "\033bThis nightly build expires on %s"
+msgstr "\033bDetta nattliga bygge löper ut %s"
 
 msgctxt "MSG_UNKNOWN_SIZE (2583//)"
 msgid "unknown"
 msgstr "okänd"
+
+msgctxt "MSG_CO_IMAP (2584//)"
+msgid "IMAP"
+msgstr "IMAP"
+
+msgctxt "MSG_CO_IMAP_CONNECTION_TITLE (2585//)"
+msgid "IMAP connection"
+msgstr "IMAP-anslutning"
+
+#. SERVER
+msgctxt "MSG_CO_IMAP_CONNECTION_SUCCESS (2586//)"
+msgid "Connection to IMAP server '%s' was successful."
+msgstr "Anslutningen till IMAP-servern '%s' lyckades."
+
+#. SERVER
+msgctxt "MSG_CO_IMAP_CONNECTION_FAILURE (2587//)"
+msgid "Connection to IMAP server '%s' failed."
+msgstr "Anslutningen till IMAP-servern '%s' misslyckades."
+
+msgctxt "MSG_CO_IMAP_SYNC_NOW (2588//)"
+msgid "Sync Mailboxes"
+msgstr "Synkronisera brevlådor"
+
+msgctxt "MSG_CO_IMAP_SYNC_TITLE (2589//)"
+msgid "IMAP synchronization"
+msgstr "IMAP-synkronisering"
+
+msgctxt "MSG_CO_IMAP_SYNC_SUCCESS (2590//)"
+msgid "IMAP mailboxes on server '%s' were synchronized."
+msgstr "IMAP-brevlådorna på servern '%s' synkroniserades."
+
+msgctxt "MSG_CO_IMAP_SYNC_FAILURE (2591//)"
+msgid "Synchronizing IMAP mailboxes on server '%s' failed."
+msgstr "Synkroniseringen av IMAP-brevlådorna på servern '%s' misslyckades."
+
+msgctxt "MSG_CO_IMAP_SETTINGS_IN_USE (2592//)"
+msgid "Please wait until the IMAP operation has finished before changing or closing the settings."
+msgstr "Vänta tills IMAP-åtgärden är klar innan du ändrar eller stänger inställningarna."
+
+#. PATH
+msgctxt "MSG_ER_DELETE_FOLDER_DIRECTORY (2593//)"
+msgid "Could not completely delete folder directory '%s'. Some files may remain on disk."
+msgstr "Kunde inte radera mappkatalogen '%s' helt. Vissa filer kan finnas kvar på disken."
+
+#. FOLDER
+msgctxt "MSG_CO_IMAP_MOVE_STATUS_BUSY (2594//)"
+msgid "Please wait until the IMAP move from '%s' has finished before changing, moving or deleting the message."
+msgstr "Vänta tills IMAP-flytten från '%s' är klar innan du ändrar, flyttar eller raderar brevet."
+
+#. FOLDER
+msgctxt "MSG_CO_IMAP_UPLOAD_STATUS_BUSY (2595//)"
+msgid "Please wait until the IMAP upload to '%s' has finished before changing, moving or deleting the message."
+msgstr "Vänta tills IMAP-uppladdningen till '%s' är klar innan du ändrar, flyttar eller raderar brevet."
+
+#. CONFIG
+msgctxt "MSG_CO_IDENTITY_UPLOADSENTMAIL (2596//)"
+msgid "Save a copy on the server; YAM automatically chooses a folder."
+msgstr "Spara en kopia på servern, YAM väljer automatiskt vilken mapp."
+
+#. HELP
+msgctxt "MSG_HELP_CO_CH_IDENTITY_UPLOADSENTMAIL (2597//)"
+msgid ""
+"If enabled, YAM uploads a copy of sent messages to the selected IMAP\n"
+"'Sent' folder. This is disabled by default. The local sent copy is kept\n"
+"if the server upload fails or its result is uncertain."
+msgstr ""
+"Om aktiverat laddar YAM upp en kopia av skickade brev till den valda\n"
+"IMAP-mappen 'Skickat'. Detta är avaktiverat som standard. Den lokala\n"
+"kopian behålls om uppladdningen misslyckas eller resultatet är osäkert."
+
+#. FOLDER
+msgctxt "MSG_CO_IMAP_SENT_UPLOAD_WARNING (2598//)"
+msgid "The message was sent, but its copy in the IMAP 'Sent' folder could not be confirmed. Check the server before retrying."
+msgstr "Brevet skickades, men kopian i IMAP-mappen 'Skickat' kunde inte bekräftas. Kontrollera servern innan du försöker igen."
+
+msgctxt "MSG_CO_IMAP_SENT_UPLOAD_RETRY_CONFIRM (2599//)"
+msgid "The previous IMAP 'Sent' upload may have succeeded. Check the server's 'Sent' folder first, and retry only if you confirmed no copy is present. Retry now?"
+msgstr "Den förra uppladdningen till IMAP-mappen 'Skickat' kan ha lyckats. Kontrollera först serverns 'Skickat'-mapp och försök bara igen om du har bekräftat att ingen kopia finns där. Försöka igen nu?"
+
+msgctxt "MSG_CO_IMAP_SENT_UPLOAD_ACTION (2600//)"
+msgid "Upload/Retry this message to IMAP 'Sent'"
+msgstr "Ladda upp/försök ladda upp brevet igen till IMAP-mappen 'Skickat'"
+
+msgctxt "MSG_CO_IMAP_SENT_UPLOAD_MANUAL_CONFIRM (2601//)"
+msgid "This message may already be present in the server's IMAP 'Sent' folder. Check the server first, and continue only if you confirmed no copy is present. Upload now?"
+msgstr "Brevet kan redan finnas i serverns IMAP-mapp 'Skickat'. Kontrollera först servern och fortsätt bara om du har bekräftat att ingen kopia finns där. Ladda upp nu?"
+
+msgctxt "MSG_CO_IMAP_SENT_SELECT_FOLDER (2602//)"
+msgid "YAM could not choose an IMAP 'Sent' folder automatically. Please select the correct server folder below."
+msgstr "YAM kunde inte välja en IMAP-mapp för 'Skickat' automatiskt. Välj rätt servermapp nedan."
+
+msgctxt "MSG_CO_IMAP_IDLE (2603//)"
+msgid "Use IMAP IDLE"
+msgstr "Använd IMAP IDLE"
+
+msgctxt "MSG_CO_MAIL_SERVERS (2604//)"
+msgid "Shared mail servers"
+msgstr "Delade e-postservrar"
+
+msgctxt "MSG_CO_POP3_TAB (2607//)"
+msgid "POP3"
+msgstr "POP3"
+
+msgctxt "MSG_CO_SMTP_TAB (2608//)"
+msgid "SMTP"
+msgstr "SMTP"
+
+msgctxt "MSG_CO_ACCOUNT_TYPE (2609//)"
+msgid "Account type"
+msgstr "Kontotyp"
+
+msgctxt "MSG_CO_SERVER_POP3 (2610//)"
+msgid "Server (POP3)"
+msgstr "Server (POP3)"
+
+msgctxt "MSG_CO_SERVER_IMAP (2611//)"
+msgid "Server (IMAP)"
+msgstr "Server (IMAP)"
+
+msgctxt "MSG_CO_SERVER_SMTP (2612//)"
+msgid "Server (SMTP)"
+msgstr "Server (SMTP)"
+
+msgctxt "MSG_CO_SERVER_UNASSIGNED (2613//)"
+msgid "Not assigned"
+msgstr "Inte tilldelad"
+
+msgctxt "MSG_CO_CREATE_SERVER (2614//)"
+msgid "Create new server..."
+msgstr "Skapa ny server..."
+
+msgctxt "MSG_CO_SERVER_CREATE_FAILED (2615//)"
+msgid "Could not create the mail server."
+msgstr "Kunde inte skapa e-postservern."
+
+msgctxt "MSG_CO_ADD_IDENTITY (2616//)"
+msgid "Would you like to add an Identity?"
+msgstr "Vill du lägga till en profil?"
+
+msgctxt "MSG_CO_CREATE_SIGNATURE (2617//)"
+msgid "Create new signature..."
+msgstr "Skapa ny signatur..."
+
+msgctxt "MSG_CO_SIGNATURE_CREATE_FAILED (2618//)"
+msgid "Could not create the signature."
+msgstr "Kunde inte skapa signaturen."
+
+#~ msgctxt "MSG_CO_CrdFirstSteps (300//)"
+#~ msgid "First steps"
+#~ msgstr "Första steg"
+
+#~ msgctxt "MSG_CO_CrdTCPIP (301//)"
+#~ msgid "TCP/IP"
+#~ msgstr "TCP/IP"
+
+#~ msgctxt "MSG_CO_MinConfig (343//)"
+#~ msgid "Minimal configuration"
+#~ msgstr "Minimal konfiguration"
+
+#~ msgctxt "MSG_CO_SendMail (350//)"
+#~ msgid "Send mail (SMTP)"
+#~ msgstr "Skicka post (SMTP)"
+
+#~ msgctxt "MSG_CO_ReceiveMail (354//)"
+#~ msgid "Receive mail (POP3)"
+#~ msgstr "Hämta post (POP3)"
+
+#~ msgctxt "MSG_HELP_CO_ST_REALNAME (554//)"
+#~ msgid ""
+#~ "Your full name\n"
+#~ "(first name last name)."
+#~ msgstr ""
+#~ "Ditt fullständiga namn\n"
+#~ "(förnamn efternamn)."
+
+#~ msgctxt "MSG_HELP_CO_ST_EMAIL (555//)"
+#~ msgid "Your e-mail address."
+#~ msgstr "Din e-postadress."
+
+#~ msgctxt "MSG_CO_FIRSTSTEPS_TITLE (1619//)"
+#~ msgid "First Steps Settings"
+#~ msgstr "Inställningar första steg"
+
+#~ msgctxt "MSG_CO_FIRSTSTEPS_SUMMARY (1620//)"
+#~ msgid "The minimum parameters to be able to send/receive e-mail..."
+#~ msgstr "De minsta inställningarna för att kunna skicka/ta emot e-post..."
+
+#~ msgctxt "MSG_CO_TCPIP_TITLE (1621//)"
+#~ msgid "TCP/IP Settings"
+#~ msgstr "Inställningar TCP/IP"
+
+#~ msgctxt "MSG_CO_TCPIP_SUMMARY (1622//)"
+#~ msgid "Configure your SMTP and POP3 servers..."
+#~ msgstr "Konfigurera dina SMTP och POP3-servrar..."
+
+#~ msgctxt "MSG_CO_SERVERNAME (2304//)"
+#~ msgid "Server name"
+#~ msgstr "Servernamn"
+
+#~ msgctxt "MSG_HELP_CO_ST_USER (2305//)"
+#~ msgid ""
+#~ "The username for accessing the\n"
+#~ "mail server."
+#~ msgstr "Användarnamn för mailservern."
+
+#~ msgctxt "MSG_CO_SMTP_FOLDERS (2508//)"
+#~ msgid "Default folders"
+#~ msgstr "Förvalda mappar"
+
+#~ msgctxt "MSG_CO_IDENTITY_ALTSENTFOLDER (2513//)"
+#~ msgid "Use alternative 'Sent' folder:"
+#~ msgstr "Använd alternativ 'Skickat' mapp:"
+
+#~ msgctxt "MSG_HELP_CO_CH_IDENTITY_ALTSENTFOLDER (2514//)"
+#~ msgid ""
+#~ "If enabled, sent mails will be stored in an\n"
+#~ "alternative mail folder than configured in\n"
+#~ "the TCP/IP section of the configuration."
+#~ msgstr ""
+#~ "Om aktiverat, så kommer skickade brev att lagras\n"
+#~ "i en alternativ brevmapp, än vad som konfigurerats\n"
+#~ "i TCP/IP sektionen i inställningarna."
