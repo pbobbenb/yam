@@ -1353,6 +1353,7 @@ int LoadConfig(struct Config *co, const char *fname)
                 else if(stricmp(q, "User") == 0)          strlcpy(msn->username, value, sizeof(msn->username));
                 else if(stricmp(q, "Enabled") == 0)       Txt2Bool(value) == TRUE ? setFlag(msn->flags, MSF_ACTIVE) : clearFlag(msn->flags, MSF_ACTIVE);
                 else if(stricmp(q, "DownloadPeriodically") == 0) Txt2Bool(value) == TRUE ? setFlag(msn->flags, MSF_DOWNLOAD_PERIODICALLY) : clearFlag(msn->flags, MSF_DOWNLOAD_PERIODICALLY);
+                else if(stricmp(q, "IMAPIdle") == 0) Txt2Bool(value) == TRUE ? setFlag(msn->flags, MSF_IMAP_IDLE) : clearFlag(msn->flags, MSF_IMAP_IDLE);
                 else if(stricmp(q, "DownloadInterval") == 0)
                 {
                   char *end;
@@ -2492,6 +2493,7 @@ BOOL SaveConfig(struct Config *co, const char *fname, BOOL savePrivateData)
       fprintf(fh, "IMAP%02d.ID              = %08x\n", i, msn->id);
       fprintf(fh, "IMAP%02d.Enabled         = %s\n", i, Bool2Txt(isServerActive(msn)));
       fprintf(fh, "IMAP%02d.DownloadPeriodically = %s\n", i, Bool2Txt(hasServerDownloadPeriodically(msn)));
+      fprintf(fh, "IMAP%02d.IMAPIdle         = %s\n", i, Bool2Txt(hasServerIMAPIdle(msn)));
       fprintf(fh, "IMAP%02d.DownloadInterval = %d\n", i, msn->downloadInterval);
       fprintf(fh, "IMAP%02d.Description     = %s\n", i, msn->description);
       fprintf(fh, "IMAP%02d.Server          = %s\n", i, msn->hostname);

@@ -161,7 +161,10 @@ int main(void) {
         periodic = section(imap, 'else if(stricmp(q, "DownloadPeriodically")',
                            'else if(stricmp(q, "SSLMode")')
         writer = section(CONFIG, 'fprintf(fh, "IMAP%02d.DownloadPeriodically',
-                         'fprintf(fh, "IMAP%02d.Description')
+                         'fprintf(fh, "IMAP%02d.IMAPIdle')
+        interval_writer = section(CONFIG, 'fprintf(fh, "IMAP%02d.DownloadInterval',
+                                  'fprintf(fh, "IMAP%02d.Description')
+        writer = writer + interval_writer
         harness = r'''
 #include <assert.h>
 #include <ctype.h>
@@ -174,12 +177,14 @@ typedef int BOOL;
 #define stricmp strcasecmp
 #define TRUE 1
 #define MSF_DOWNLOAD_PERIODICALLY 16
+#define MSF_IMAP_IDLE 524288
 #define DOWNLOAD_INTERVAL_MIN 1
 #define DOWNLOAD_INTERVAL_MAX 240
 #define DOWNLOAD_INTERVAL_DEFAULT 10
 #define setFlag(v, f) ((v) |= (f))
 #define clearFlag(v, f) ((v) &= ~(f))
 #define hasServerDownloadPeriodically(v) (((v)->flags & MSF_DOWNLOAD_PERIODICALLY) != 0)
+#define hasServerIMAPIdle(v) (((v)->flags & MSF_IMAP_IDLE) != 0)
 struct MailServerNode { unsigned int flags; int downloadInterval; };
 static int Txt2Bool(const char *v) { return strcmp(v, "Y") == 0; }
 static const char *Bool2Txt(int v) { return v ? "Y" : "N"; }
@@ -236,10 +241,26 @@ int main(void) {
         to_gui = section(GUI, "DECLARE(IMAPToGUI)", "DECLARE(GUIToIMAP)")
         from_gui = section(GUI, "\nDECLARE(GUIToIMAP)", "\nDECLARE(TestIMAPConnection)")
         self.assertIn("hasServerDownloadPeriodically(msn)", to_gui)
+        self.assertIn("hasServerIMAPIdle(msn)", to_gui)
         self.assertIn("msn->downloadInterval", to_gui)
         self.assertIn("msn->useCount > 0 || hasServerDownloadPeriodically(msn) == FALSE", to_gui)
         self.assertIn("MSF_DOWNLOAD_PERIODICALLY", from_gui)
+        self.assertIn("MSF_IMAP_IDLE", from_gui)
         self.assertIn("msn->downloadInterval = GetMUINumer(data->NM_IMAPINTERVAL)", from_gui)
+
+    def test_idle_preference_is_persisted_and_started(self):
+        headers = (ROOT / "src/MailServers.h").read_text()
+        config = (ROOT / "src/Config.c").read_text()
+        timer = (ROOT / "src/Timer.c").read_text()
+        readme = (ROOT / "README.md").read_text()
+        self.assertIn("MSF_IMAP_IDLE", headers)
+        self.assertIn("hasServerIMAPIdle", headers)
+        self.assertIn("stricmp(q, \"IMAPIdle\")", config)
+        self.assertIn('IMAP%02d.IMAPIdle', config)
+        restart = section(timer, "void RestartIMAPTimers(void)", "///")
+        self.assertIn("hasServerIMAPIdle(msn)", restart)
+        self.assertIn("StartIMAPIdleSupervisor(msn->id)", restart)
+        self.assertIn("Inbox IDLE listener", readme)
 
 
 if __name__ == "__main__":

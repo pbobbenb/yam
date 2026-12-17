@@ -61,6 +61,7 @@ enum MailServerType { MST_UNKNOWN=0, MST_SMTP, MST_POP3, MST_IMAP };
 #define MSF_DOWNLOAD_ON_STARTUP   (1<<16) // [POP3]      : check for new mail on startup
 #define MSF_DOWNLOAD_PERIODICALLY (1<<17) // [POP3/IMAP] : periodically check for new mails
 #define MSF_DOWNLOAD_LARGE_MAILS  (1<<18) // [POP3]      : download large mails in automatic mode
+#define MSF_IMAP_IDLE             (1<<19) // [IMAP]      : maintain an Inbox IDLE listener
 
 #define DOWNLOAD_INTERVAL_MIN     1
 #define DOWNLOAD_INTERVAL_MAX     240
@@ -84,6 +85,7 @@ enum MailServerType { MST_UNKNOWN=0, MST_SMTP, MST_POP3, MST_IMAP };
 #define hasServerDownloadOnStartup(v)    (isFlagSet((v)->flags, MSF_DOWNLOAD_ON_STARTUP))
 #define hasServerDownloadPeriodically(v) (isFlagSet((v)->flags, MSF_DOWNLOAD_PERIODICALLY))
 #define hasServerDownloadLargeMails(v)   (isFlagSet((v)->flags, MSF_DOWNLOAD_LARGE_MAILS))
+#define hasServerIMAPIdle(v)             (isFlagSet((v)->flags, MSF_IMAP_IDLE))
 
 #define MSF2SMTPSecMethod(v)    (hasServerTLS(v) ? 1 : (hasServerSSL(v) ? 2 : 0))
 #define MSF2POP3SecMethod(v)    (hasServerSSL(v) ? 1 : (hasServerTLS(v) ? 2 : 0))

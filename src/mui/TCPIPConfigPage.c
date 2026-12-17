@@ -108,6 +108,7 @@ struct Data
   Object *ST_IMAPUSER;
   Object *ST_IMAPPASS;
   Object *CH_IMAPINTERVAL;
+  Object *CH_IMAPIDLE;
   Object *NM_IMAPINTERVAL;
   Object *GR_IMAP_SSLCERTWARNINGS;
   Object *BT_SADD;
@@ -194,6 +195,7 @@ OVERLOAD(OM_NEW)
   Object *ST_IMAPUSER;
   Object *ST_IMAPPASS;
   Object *CH_IMAPINTERVAL;
+  Object *CH_IMAPIDLE;
   Object *NM_IMAPINTERVAL;
   Object *GR_IMAP_SSLCERTWARNINGS;
   Object *BT_SADD;
@@ -532,6 +534,8 @@ OVERLOAD(OM_NEW)
                   Child, Label2(tr(MSG_CO_Minutes)),
                   Child, HSpace(0),
                 End,
+                Child, HSpace(1),
+                Child, MakeCheckGroup(&CH_IMAPIDLE, "Use IMAP IDLE"),
                 Child, GR_IMAP_SSLCERTWARNINGS = VGroup,
                   Child, HSpace(0),
                 End,
@@ -719,6 +723,7 @@ OVERLOAD(OM_NEW)
     data->ST_IMAPUSER =               ST_IMAPUSER;
     data->ST_IMAPPASS =               ST_IMAPPASS;
     data->CH_IMAPINTERVAL =           CH_IMAPINTERVAL;
+    data->CH_IMAPIDLE =               CH_IMAPIDLE;
     data->NM_IMAPINTERVAL =           NM_IMAPINTERVAL;
     data->GR_IMAP_SSLCERTWARNINGS =   GR_IMAP_SSLCERTWARNINGS;
     data->BT_SADD =                   BT_SADD;
@@ -826,6 +831,7 @@ OVERLOAD(OM_NEW)
     DoMethod(ST_IMAPPASS,               MUIM_Notify, MUIA_String_Contents,  MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
     DoMethod(CH_IMAPENABLED,            MUIM_Notify, MUIA_Selected,         MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
     DoMethod(CH_IMAPINTERVAL,           MUIM_Notify, MUIA_Selected,         MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
+    DoMethod(CH_IMAPIDLE,               MUIM_Notify, MUIA_Selected,         MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
     DoMethod(NM_IMAPINTERVAL,           MUIM_Notify, MUIA_Numeric_Value,    MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
     DoMethod(CY_IMAPSECURE,             MUIM_Notify, MUIA_Cycle_Active,     MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
     DoMethod(BT_IMAPTEST,               MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(TestIMAPConnection));
@@ -1393,6 +1399,7 @@ DECLARE(IMAPToGUI)
     nnset(data->ST_IMAPUSER, MUIA_String_Contents, msn->username);
     nnset(data->ST_IMAPPASS, MUIA_String_Contents, msn->password);
     nnset(data->CH_IMAPINTERVAL, MUIA_Selected, hasServerDownloadPeriodically(msn));
+    nnset(data->CH_IMAPIDLE, MUIA_Selected, hasServerIMAPIdle(msn));
     nnset(data->NM_IMAPINTERVAL, MUIA_Numeric_Value, msn->downloadInterval);
     nnset(data->LB_IMAPPORT, MUIA_Text_Contents, hasServerSSL(msn) ? "993" : "143");
     xset(data->CY_IMAPSECURE, MUIA_NoNotify, TRUE,
@@ -1406,6 +1413,7 @@ DECLARE(IMAPToGUI)
     set(data->ST_IMAPUSER, MUIA_Disabled, msn->useCount > 0);
     set(data->ST_IMAPPASS, MUIA_Disabled, msn->useCount > 0);
     set(data->CH_IMAPINTERVAL, MUIA_Disabled, msn->useCount > 0);
+    set(data->CH_IMAPIDLE, MUIA_Disabled, msn->useCount > 0);
     set(data->NM_IMAPINTERVAL, MUIA_Disabled, msn->useCount > 0 || hasServerDownloadPeriodically(msn) == FALSE);
     set(data->BT_IMAPTEST, MUIA_Disabled, msn->useCount > 0);
     set(data->BT_IMAPSYNC, MUIA_Disabled, msn->useCount > 0);
@@ -1421,6 +1429,7 @@ DECLARE(IMAPToGUI)
     nnset(data->ST_IMAPUSER, MUIA_String_Contents, "");
     nnset(data->ST_IMAPPASS, MUIA_String_Contents, "");
     nnset(data->CH_IMAPINTERVAL, MUIA_Selected, FALSE);
+    nnset(data->CH_IMAPIDLE, MUIA_Selected, FALSE);
     nnset(data->NM_IMAPINTERVAL, MUIA_Numeric_Value, DOWNLOAD_INTERVAL_DEFAULT);
     nnset(data->LB_IMAPPORT, MUIA_Text_Contents, "143");
     xset(data->CY_IMAPSECURE, MUIA_NoNotify, TRUE,
@@ -1433,6 +1442,7 @@ DECLARE(IMAPToGUI)
     set(data->ST_IMAPUSER, MUIA_Disabled, TRUE);
     set(data->ST_IMAPPASS, MUIA_Disabled, TRUE);
     set(data->CH_IMAPINTERVAL, MUIA_Disabled, TRUE);
+    set(data->CH_IMAPIDLE, MUIA_Disabled, TRUE);
     set(data->NM_IMAPINTERVAL, MUIA_Disabled, TRUE);
     set(data->BT_IMAPTEST, MUIA_Disabled, TRUE);
     set(data->BT_IMAPSYNC, MUIA_Disabled, TRUE);
@@ -1476,6 +1486,11 @@ DECLARE(GUIToIMAP)
         setFlag(msn->flags, MSF_DOWNLOAD_PERIODICALLY);
       else
         clearFlag(msn->flags, MSF_DOWNLOAD_PERIODICALLY);
+
+      if(GetMUICheck(data->CH_IMAPIDLE) == TRUE)
+        setFlag(msn->flags, MSF_IMAP_IDLE);
+      else
+        clearFlag(msn->flags, MSF_IMAP_IDLE);
 
       set(data->NM_IMAPINTERVAL, MUIA_Disabled, hasServerDownloadPeriodically(msn) == FALSE);
       msn->downloadInterval = GetMUINumer(data->NM_IMAPINTERVAL);

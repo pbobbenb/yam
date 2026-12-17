@@ -1257,6 +1257,13 @@ void RestartIMAPTimers(void)
     }
   }
   ReleaseSemaphore(G->configSemaphore);
+  ObtainSemaphoreShared(G->configSemaphore);
+  IterateList(&C->imapServerList, struct MailServerNode *, msn)
+  {
+    if(isServerActive(msn) && hasServerIMAPIdle(msn))
+      StartIMAPIdleSupervisor(msn->id);
+  }
+  ReleaseSemaphore(G->configSemaphore);
 }
 
 ///
