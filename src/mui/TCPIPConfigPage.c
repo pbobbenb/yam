@@ -68,7 +68,6 @@ struct Data
   Object *SC_SMTP;
   Object *smtpParent;
   Object *GR_POP3_VIRTROOT;
-  Object *GR_POP3_SETTINGS;
   Object *LV_POP3;
   Object *BT_PADD;
   Object *BT_PDEL;
@@ -99,7 +98,6 @@ struct Data
   Object *PO_POP3_NOTIFY_CMD;
   Object *ST_POP3_NOTIFY_CMD;
   Object *GR_SMTP_VIRTROOT;
-  Object *GR_SMTP_SETTINGS;
   Object *LV_SMTP;
   Object *GR_IMAP_VIRTROOT;
   Object *LV_IMAP;
@@ -174,7 +172,6 @@ OVERLOAD(OM_NEW)
   Object *GR_IMAP_SMTP;
   Object *SC_SMTP;
   Object *GR_POP3_VIRTROOT;
-  Object *GR_POP3_SETTINGS;
   Object *LV_POP3;
   Object *BT_PADD;
   Object *BT_PDEL;
@@ -205,7 +202,6 @@ OVERLOAD(OM_NEW)
   Object *PO_POP3_NOTIFY_CMD;
   Object *ST_POP3_NOTIFY_CMD;
   Object *GR_SMTP_VIRTROOT;
-  Object *GR_SMTP_SETTINGS;
   Object *LV_SMTP;
   Object *GR_IMAP_VIRTROOT;
   Object *LV_IMAP;
@@ -323,7 +319,7 @@ OVERLOAD(OM_NEW)
               Child, VGroup,
                 MUIA_HorizWeight, 70,
 
-                Child, GR_POP3_SETTINGS = ColGroup(2), GroupFrameT(tr(MSG_CO_POP_SERVERSETTINGS)),
+                Child, ColGroup(2), GroupFrameT(tr(MSG_CO_POP_SERVERSETTINGS)),
 
                   Child, HSpace(1),
                   Child, MakeCheckGroup(&CH_POPENABLED, tr(MSG_CO_POPActive)),
@@ -508,7 +504,7 @@ OVERLOAD(OM_NEW)
                 Child, VGroup,
                   MUIA_HorizWeight, 70,
 
-                  Child, GR_SMTP_SETTINGS = ColGroup(2), GroupFrameT(tr(MSG_CO_SMTP_SERVERSETTINGS)),
+                  Child, ColGroup(2), GroupFrameT(tr(MSG_CO_SMTP_SERVERSETTINGS)),
 
                     Child, HSpace(1),
                     Child, MakeCheckGroup(&CH_SMTPENABLED, tr(MSG_CO_SMTP_ACTIVE)),
@@ -695,7 +691,6 @@ OVERLOAD(OM_NEW)
     data->SC_SMTP =                   SC_SMTP;
     data->smtpParent =                GR_POP3_SMTP;
     data->GR_POP3_VIRTROOT =          GR_POP3_VIRTROOT;
-    data->GR_POP3_SETTINGS =          GR_POP3_SETTINGS;
     data->LV_POP3 =                   LV_POP3;
     data->BT_PADD =                   BT_PADD;
     data->BT_PDEL =                   BT_PDEL;
@@ -726,7 +721,6 @@ OVERLOAD(OM_NEW)
     data->PO_POP3_NOTIFY_CMD =        PO_POP3_NOTIFY_CMD;
     data->ST_POP3_NOTIFY_CMD =        ST_POP3_NOTIFY_CMD;
     data->GR_SMTP_VIRTROOT =          GR_SMTP_VIRTROOT;
-    data->GR_SMTP_SETTINGS =          GR_SMTP_SETTINGS;
     data->LV_SMTP =                   LV_SMTP;
     data->GR_IMAP_VIRTROOT =          GR_IMAP_VIRTROOT;
     data->LV_IMAP =                   LV_IMAP;
@@ -1149,7 +1143,33 @@ DECLARE(POP3ToGUI)
   else
     set(data->BT_PDEL, MUIA_Disabled, FALSE);
 
-  set(data->GR_POP3_SETTINGS, MUIA_Disabled, msn == NULL);
+  set(data->CH_POPENABLED, MUIA_Disabled, msn == NULL);
+  set(data->ST_POPDESC, MUIA_Disabled, msn == NULL);
+  set(data->ST_POPHOST, MUIA_Disabled, msn == NULL);
+  set(data->ST_POPPORT, MUIA_Disabled, msn == NULL);
+  set(data->ST_POPUSERID, MUIA_Disabled, msn == NULL);
+  set(data->ST_PASSWD, MUIA_Disabled, msn == NULL);
+  set(data->BT_POPTEST, MUIA_Disabled, msn == NULL);
+  set(data->CY_POPAUTH, MUIA_Disabled, msn == NULL);
+  set(data->CY_PRESELECTION, MUIA_Disabled, msn == NULL);
+  set(data->CH_DOWNLOADONSTARTUP, MUIA_Disabled, msn == NULL);
+  set(data->CH_INTERVAL, MUIA_Disabled, msn == NULL);
+  set(data->CH_DLLARGE, MUIA_Disabled, msn == NULL);
+  set(data->CH_DELETE, MUIA_Disabled, msn == NULL);
+  set(data->CH_APPLYREMOTEFILTERS, MUIA_Disabled, msn == NULL);
+  set(data->PO_POP_INCOMINGFOLDER, MUIA_Disabled, msn == NULL);
+  set(data->CH_POP3_NOTIFY_REQ, MUIA_Disabled, msn == NULL);
+  set(data->CH_POP3_NOTIFY_SOUND, MUIA_Disabled, msn == NULL);
+  set(data->CH_POP3_NOTIFY_CMD, MUIA_Disabled, msn == NULL);
+  set(data->CY_POPSECURE, MUIA_Disabled, msn == NULL || G->sslCtx == NULL);
+  set(data->NM_INTERVAL, MUIA_Disabled, msn == NULL || hasServerDownloadPeriodically(msn) == FALSE);
+  set(data->ST_WARNSIZE, MUIA_Disabled, msn == NULL || hasServerDownloadLargeMails(msn) == FALSE);
+  set(data->PO_POP3_NOTIFY_SOUND, MUIA_Disabled, msn == NULL || msn->notifyBySound == FALSE);
+  set(data->BT_POP3_NOTIFY_SOUND, MUIA_Disabled, msn == NULL || msn->notifyBySound == FALSE);
+  set(data->PO_POP3_NOTIFY_CMD, MUIA_Disabled, msn == NULL || msn->notifyByCommand == FALSE);
+  #if defined(__amigaos4__)
+  set(data->CH_POP3_NOTIFY_OS41SYSTEM, MUIA_Disabled, msn == NULL || G->applicationID == 0 || LIB_VERSION_IS_AT_LEAST(ApplicationBase, 53, 2) == FALSE);
+  #endif
 
   if(msn != NULL)
   {
@@ -1179,17 +1199,6 @@ DECLARE(POP3ToGUI)
     nnset(data->ST_POP3_NOTIFY_CMD,        MUIA_String_Contents, msn->notifyCommand);
     nnset(data->PO_POP_INCOMINGFOLDER,     MUIA_FolderRequestPopup_FolderID, msn->mailStoreFolderID);
 
-    set(data->NM_INTERVAL, MUIA_Disabled, hasServerDownloadPeriodically(msn) == FALSE);
-    set(data->ST_WARNSIZE, MUIA_Disabled, hasServerDownloadLargeMails(msn) == FALSE);
-
-    #if defined(__amigaos4__)
-    set(data->CH_POP3_NOTIFY_OS41SYSTEM, MUIA_Disabled, G->applicationID == 0 || LIB_VERSION_IS_AT_LEAST(ApplicationBase, 53, 2) == FALSE);
-    #endif // __amigaos4__
-
-    set(data->PO_POP3_NOTIFY_SOUND, MUIA_Disabled, msn->notifyBySound == FALSE);
-    set(data->BT_POP3_NOTIFY_SOUND, MUIA_Disabled, msn->notifyBySound == FALSE);
-    set(data->PO_POP3_NOTIFY_CMD, MUIA_Disabled, msn->notifyByCommand == FALSE);
-
     if(hasServerAPOP(msn))
       nnset(data->CY_POPAUTH, MUIA_Cycle_Active, 1);
     else
@@ -1201,9 +1210,6 @@ DECLARE(POP3ToGUI)
       nnset(data->CY_POPSECURE, MUIA_Cycle_Active, 2);
     else
       nnset(data->CY_POPSECURE, MUIA_Cycle_Active, 0);
-
-    // we have to enabled/disable the SSL support accordingly
-    set(data->CY_POPSECURE, MUIA_Disabled, G->sslCtx == NULL);
 
     if(hasServerSSL(msn) == TRUE)
       nnset(data->LB_POPPORT, MUIA_Text_Contents, "995");
@@ -1849,7 +1855,17 @@ DECLARE(SMTPToGUI)
   else
     set(data->BT_SDEL, MUIA_Disabled, FALSE);
 
-  set(data->GR_SMTP_SETTINGS, MUIA_Disabled, msn == NULL);
+  set(data->CH_SMTPENABLED, MUIA_Disabled, msn == NULL);
+  set(data->ST_SMTPDESC, MUIA_Disabled, msn == NULL);
+  set(data->ST_SMTPHOST, MUIA_Disabled, msn == NULL);
+  set(data->ST_SMTPPORT, MUIA_Disabled, msn == NULL);
+  set(data->BT_SMTPTEST, MUIA_Disabled, msn == NULL);
+  set(data->CY_SMTPAUTH, MUIA_Disabled, msn == NULL);
+  set(data->CH_SMTP8BIT, MUIA_Disabled, msn == NULL);
+  set(data->PO_SMTP_SENTFOLDER, MUIA_Disabled, msn == NULL);
+  set(data->CY_SMTPSECURE, MUIA_Disabled, msn == NULL || G->sslCtx == NULL);
+  set(data->ST_SMTPAUTHUSER, MUIA_Disabled, msn == NULL || hasServerAuth(msn) == FALSE);
+  set(data->ST_SMTPAUTHPASS, MUIA_Disabled, msn == NULL || hasServerAuth(msn) == FALSE);
 
   if(msn != NULL)
   {
@@ -1865,14 +1881,9 @@ DECLARE(SMTPToGUI)
     nnset(data->CH_SMTP8BIT,        MUIA_Selected,                    hasServer8bit(msn));
     nnset(data->PO_SMTP_SENTFOLDER, MUIA_FolderRequestPopup_FolderID, msn->mailStoreFolderID);
 
-    xset(data->CY_SMTPSECURE, MUIA_NoNotify,     TRUE,
-                              MUIA_Cycle_Active, MSF2SMTPSecMethod(msn),
-                              MUIA_Disabled,     G->sslCtx == NULL);
+    nnset(data->CY_SMTPSECURE, MUIA_Cycle_Active, MSF2SMTPSecMethod(msn));
 
     nnset(data->CY_SMTPAUTH, MUIA_Cycle_Active, hasServerAuth(msn) ? MSF2SMTPAuthMethod(msn)+1 : 0);
-
-    set(data->ST_SMTPAUTHUSER, MUIA_Disabled, hasServerAuth(msn) == FALSE);
-    set(data->ST_SMTPAUTHPASS, MUIA_Disabled, hasServerAuth(msn) == FALSE);
 
     if(hasServerSSL(msn) == TRUE)
       nnset(data->LB_SMTPPORT, MUIA_Text_Contents, "465");

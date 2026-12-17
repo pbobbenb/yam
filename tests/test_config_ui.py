@@ -65,12 +65,12 @@ enum { MUIM_NList_GetEntry, ShowSSLCertWarnings };
 #define isServerActive(s) ((s)->flags & 1)
 #define hasServerSSL(s) (((s)->flags & 2) != 0)
 #define hasServerTLS(s) (((s)->flags & 4) != 0)
-#define hasServerAuth(s) ((s)->flags & 8)
+#define hasServerAuth(s) (((s)->flags & 8) != 0)
 #define hasServer8bit(s) 0
 #define hasServerAPOP(s) 0
 #define hasServerDownloadOnStartup(s) 0
-#define hasServerDownloadPeriodically(s) 0
-#define hasServerDownloadLargeMails(s) 0
+#define hasServerDownloadPeriodically(s) (((s)->flags & 16) != 0)
+#define hasServerDownloadLargeMails(s) (((s)->flags & 32) != 0)
 #define hasServerApplyRemoteFilters(s) 0
 #define hasServerPurge(s) 0
 #define MSF2SMTPSecMethod(s) (hasServerSSL(s) ? 2 : hasServerTLS(s) ? 1 : 0)
@@ -97,22 +97,32 @@ int main(void) {
   current = &data;
 BINDINGS
   POP3ToGUI(); SMTPToGUI();
-  assert(data.GR_POP3_SETTINGS->value[MUIA_Disabled]);
-  assert(data.GR_SMTP_SETTINGS->value[MUIA_Disabled]);
+  assert(data.ST_POPHOST->value[MUIA_Disabled] && data.ST_SMTPHOST->value[MUIA_Disabled]);
+  assert(data.CY_POPSECURE->value[MUIA_Disabled] && data.CY_SMTPSECURE->value[MUIA_Disabled]);
+  assert(data.NM_INTERVAL->value[MUIA_Disabled] && data.ST_SMTPAUTHUSER->value[MUIA_Disabled]);
   assert(data.ST_POPPORT->value[MUIA_String_Integer] == 110);
   assert(data.ST_SMTPPORT->value[MUIA_String_Integer] == 25);
   assert(!strcmp((char *)data.LB_POPPORT->value[MUIA_Text_Contents], "110"));
   assert(!strcmp((char *)data.LB_SMTPPORT->value[MUIA_Text_Contents], "25"));
   server.port = 1234; server.flags = 2; selected = &server;
+  globals.sslCtx = &server;
   POP3ToGUI(); SMTPToGUI();
-  assert(!data.GR_POP3_SETTINGS->value[MUIA_Disabled]);
-  assert(!data.GR_SMTP_SETTINGS->value[MUIA_Disabled]);
+  assert(!data.ST_POPHOST->value[MUIA_Disabled] && !data.ST_SMTPHOST->value[MUIA_Disabled]);
+  assert(!data.CY_POPSECURE->value[MUIA_Disabled] && !data.CY_SMTPSECURE->value[MUIA_Disabled]);
+  assert(data.NM_INTERVAL->value[MUIA_Disabled] && data.ST_SMTPAUTHUSER->value[MUIA_Disabled]);
   assert(data.ST_POPPORT->value[MUIA_String_Integer] == 1234);
   assert(data.ST_SMTPPORT->value[MUIA_String_Integer] == 1234);
   assert(!strcmp((char *)data.LB_POPPORT->value[MUIA_Text_Contents], "995"));
   assert(!strcmp((char *)data.LB_SMTPPORT->value[MUIA_Text_Contents], "465"));
+  server.flags |= 8 | 16 | 32;
+  server.notifyBySound = 1; server.notifyByCommand = 1;
+  POP3ToGUI(); SMTPToGUI();
+  assert(!data.NM_INTERVAL->value[MUIA_Disabled] && !data.ST_WARNSIZE->value[MUIA_Disabled]);
+  assert(!data.PO_POP3_NOTIFY_SOUND->value[MUIA_Disabled] && !data.PO_POP3_NOTIFY_CMD->value[MUIA_Disabled]);
+  assert(!data.ST_SMTPAUTHUSER->value[MUIA_Disabled] && !data.ST_SMTPAUTHPASS->value[MUIA_Disabled]);
   selected = NULL; POP3ToGUI(); SMTPToGUI();
-  assert(data.GR_POP3_SETTINGS->value[MUIA_Disabled] && data.GR_SMTP_SETTINGS->value[MUIA_Disabled]);
+  assert(data.ST_POPHOST->value[MUIA_Disabled] && data.ST_SMTPHOST->value[MUIA_Disabled]);
+  assert(data.NM_INTERVAL->value[MUIA_Disabled] && data.ST_SMTPAUTHUSER->value[MUIA_Disabled]);
   assert(data.ST_POPPORT->value[MUIA_String_Integer] == 110 && data.ST_SMTPPORT->value[MUIA_String_Integer] == 25);
   return 0;
 }
