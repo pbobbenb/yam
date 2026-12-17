@@ -59,8 +59,7 @@ struct PageList
 enum ConfigPage
 {
   cp_AllPages = -1,
-  cp_FirstSteps = 0,
-  cp_TCPIP,
+  cp_TCPIP = 0,
   cp_Identities,
   cp_Filters,
   cp_Spam,
@@ -93,7 +92,6 @@ OVERLOAD(OM_NEW)
     enum ConfigPage i;
 
     // create/load all bodychunkimages of our config icons
-    data->configIcon[cp_FirstSteps  ] = MakeImageObject("config_firststep", G->theme.configImages[CI_FIRSTSTEP]);
     data->configIcon[cp_TCPIP       ] = MakeImageObject("config_network",   G->theme.configImages[CI_NETWORK]);
     data->configIcon[cp_Identities  ] = MakeImageObject("config_identities",G->theme.configImages[CI_IDENTITIES]);
     data->configIcon[cp_Filters     ] = MakeImageObject("config_filters",   G->theme.configImages[CI_FILTERS]);
@@ -113,7 +111,7 @@ OVERLOAD(OM_NEW)
 
     // now we can add the config icon objects and use UseImage
     // to prepare it for displaying it in the NList
-    for(i = cp_FirstSteps; i < cp_Max; i++)
+    for(i = cp_TCPIP; i < cp_Max; i++)
       DoMethod(obj, MUIM_NList_UseImage, data->configIcon[i], i, MUIF_NONE);
   }
 
@@ -131,7 +129,7 @@ OVERLOAD(OM_DISPOSE)
 
   ENTER();
 
-  for(i = cp_FirstSteps; i < cp_Max; i++)
+  for(i = cp_TCPIP; i < cp_Max; i++)
   {
     if(data->configIcon[i])
       MUI_DisposeObject(data->configIcon[i]);

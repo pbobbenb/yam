@@ -213,7 +213,7 @@ Test command:
 PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests -p 'test_imap*.py'
 ```
 
-Current result: 57 host tests pass.
+Current result: 58 host tests pass.
 
 Additional patch checks:
 
@@ -225,7 +225,6 @@ git -c core.whitespace=cr-at-eol diff --check
 
 - No native AmigaOS, AROS, or MorphOS build was available in the test environment.
 - No real IMAP server integration test was available.
-- The hardcoded `"Use IMAP IDLE"` checkbox text should be localized before final release.
 - Real-server testing should cover servers with unusual capability formatting and `IDLE` rejection behavior.
 - Real-server testing should verify 27/29-minute renewal, socket wakeups, TLS, DNS cancellation, and network loss.
 - Thread scheduling, shutdown, and config swaps should be exercised on an actual Amiga build.

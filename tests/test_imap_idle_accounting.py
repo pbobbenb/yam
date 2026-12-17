@@ -10,6 +10,15 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPIdleAccountingTest(unittest.TestCase):
+    def test_idle_checkbox_uses_localization_catalog(self):
+        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        catalog = (ROOT / "locale/YAM.pot").read_text()
+
+        self.assertIn('MakeCheckGroup(&CH_IMAPIDLE, tr(MSG_CO_IMAP_IDLE))', source)
+        self.assertNotIn('MakeCheckGroup(&CH_IMAPIDLE, "Use IMAP IDLE")', source)
+        self.assertIn('msgctxt "MSG_CO_IMAP_IDLE (2603//)"', catalog)
+        self.assertIn('msgid "Use IMAP IDLE"', catalog)
+
     def test_idle_connections_do_not_hide_foreground_activity(self):
         source = (ROOT / "src/tcp/Connection.c").read_text()
         start = source.index("static void ConnectionOpened(")

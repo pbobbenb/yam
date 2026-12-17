@@ -494,7 +494,6 @@ MUIOBJS = \
 	FilterPopupList.o \
 	FilterRuleList.o \
 	FiltersConfigPage.o \
-	FirstStepsConfigPage.o \
 	FolderEditWindow.o \
 	FolderListtree.o \
 	FolderRequestListtree.o \

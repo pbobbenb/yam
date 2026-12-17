@@ -41,7 +41,6 @@
 #include "mui/ConfigPage.h"
 #include "mui/ConfigPageList.h"
 #include "mui/FiltersConfigPage.h"
-#include "mui/FirstStepsConfigPage.h"
 #include "mui/IdentitiesConfigPage.h"
 #include "mui/LookFeelConfigPage.h"
 #include "mui/MimeConfigPage.h"
@@ -182,7 +181,7 @@ OVERLOAD(OM_NEW)
 
   ENTER();
 
-  for(i = cp_FirstSteps; i < cp_Max; i++)
+  for(i = cp_TCPIP; i < cp_Max; i++)
   {
     page[i].Offset = i;
     pages[i] = &page[i];
@@ -190,7 +189,6 @@ OVERLOAD(OM_NEW)
   pages[cp_Max] = NULL;
 
   // put some labels on our configpagelist objects
-  page[cp_FirstSteps  ].PageLabel = MSG_CO_CrdFirstSteps;
   page[cp_TCPIP       ].PageLabel = MSG_CO_CrdTCPIP;
   page[cp_Identities  ].PageLabel = MSG_CO_CRDIDENTITIES;
   page[cp_Filters     ].PageLabel = MSG_CO_CrdFilters;
@@ -246,7 +244,6 @@ OVERLOAD(OM_NEW)
         Child, GR_PAGE = PageGroup,
           NoFrame,
           MUIA_Group_ActivePage, 0,
-          Child, PG_PAGES[cp_FirstSteps]   = FirstStepsConfigPageObject, End,
           Child, PG_PAGES[cp_TCPIP]        = TCPIPConfigPageObject, End,
           Child, PG_PAGES[cp_Identities]   = IdentitiesConfigPageObject, End,
           Child, PG_PAGES[cp_Filters   ]   = FiltersConfigPageObject, End,
@@ -324,8 +321,9 @@ OVERLOAD(OM_NEW)
       }
     }
 
-    // set up the "First steps" page
-    DoMethod(PG_PAGES[cp_FirstSteps], MUIM_ConfigPage_ConfigToGUI, CE);
+    // Set up the first visible page
+    DoMethod(PG_PAGES[cp_TCPIP], MUIM_ConfigPage_ConfigToGUI, CE);
+    data->visitedPages[cp_TCPIP] = TRUE;
   }
 
   RETURN((IPTR)obj);
@@ -359,7 +357,7 @@ DECLARE(ConfigToGUI) // enum ConfigPage page
 
   ENTER();
 
-  if(msg->page >= cp_FirstSteps && msg->page < cp_Max)
+  if(msg->page >= cp_TCPIP && msg->page < cp_Max)
   {
     DoMethod(data->PG_PAGES[msg->page], MUIM_ConfigPage_ConfigToGUI, CE);
   }
@@ -376,7 +374,7 @@ DECLARE(GUIToConfig) // enum ConfigPage page
 
   ENTER();
 
-  if(msg->page >= cp_FirstSteps && msg->page < cp_Max)
+  if(msg->page >= cp_TCPIP && msg->page < cp_Max)
   {
     DoMethod(data->PG_PAGES[msg->page], MUIM_ConfigPage_GUIToConfig);
   }
@@ -394,7 +392,7 @@ DECLARE(ChangePage) // enum ConfigPage page
 
   ENTER();
 
-  if(msg->page >= cp_FirstSteps && msg->page < cp_Max)
+  if(msg->page >= cp_TCPIP && msg->page < cp_Max)
   {
     // save the settings of the formerly visible page first
     DoMethod(data->PG_PAGES[data->visiblePage], MUIM_ConfigPage_GUIToConfig);

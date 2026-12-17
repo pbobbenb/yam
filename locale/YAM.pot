@@ -10131,3 +10131,7 @@ msgstr "This message may already be present in the server's IMAP 'Sent' folder. 
 msgctxt "MSG_CO_IMAP_SENT_SELECT_FOLDER (2602//)"
 msgid "YAM could not choose an IMAP 'Sent' folder automatically. Please select the correct server folder below."
 msgstr "YAM could not choose an IMAP 'Sent' folder automatically. Please select the correct server folder below."
+
+msgctxt "MSG_CO_IMAP_IDLE (2603//)"
+msgid "Use IMAP IDLE"
+msgstr "Use IMAP IDLE"

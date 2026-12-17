@@ -535,7 +535,7 @@ OVERLOAD(OM_NEW)
                   Child, HSpace(0),
                 End,
                 Child, HSpace(1),
-                Child, MakeCheckGroup(&CH_IMAPIDLE, "Use IMAP IDLE"),
+                Child, MakeCheckGroup(&CH_IMAPIDLE, tr(MSG_CO_IMAP_IDLE)),
                 Child, GR_IMAP_SSLCERTWARNINGS = VGroup,
                   Child, HSpace(0),
                 End,

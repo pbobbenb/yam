@@ -45,6 +45,8 @@
 #include "mui/ConfigPageList.h"
 #include "mui/PlaceholderPopup.h"
 #include "mui/PlaceholderPopupList.h"
+#include "mui/TZoneChooser.h"
+#include "mui/TZoneInfoBar.h"
 
 #include "Config.h"
 
@@ -59,6 +61,9 @@ struct Data
   Object *ST_UPDATEDOWNLOADPATH;
   Object *ST_EDITOR;
   Object *PO_DEFCODESET_EDITOR;
+  Object *PO_DEFCODESET_LOCAL;
+  Object *GR_TZONE;
+  Object *TX_TZONE;
   Object *CH_WBAPPICON;
   Object *PO_APPICON;
   Object *CH_APPICONPOS;
@@ -221,6 +226,9 @@ OVERLOAD(OM_NEW)
   Object *ST_UPDATEDOWNLOADPATH;
   Object *ST_EDITOR;
   Object *PO_DEFCODESET_EDITOR;
+  Object *PO_DEFCODESET_LOCAL;
+  Object *GR_TZONE;
+  Object *TX_TZONE;
   Object *CH_WBAPPICON;
   Object *PO_APPICON;
   Object *CH_APPICONPOS;
@@ -253,6 +261,20 @@ OVERLOAD(OM_NEW)
     MUIA_HelpNode, "Configuration#Miscellaneous",
     MUIA_ConfigPage_Page, cp_Mixed,
     MUIA_ConfigPage_Contents, VGroup,
+      Child, ColGroup(2), GroupFrameT(tr(MSG_CO_SYSTEMSETTINGS)),
+        Child, Label2(tr(MSG_CO_DEFAULTCHARSET)),
+        Child, PO_DEFCODESET_LOCAL = CodesetPopupObject,
+          MUIA_CodesetPopup_ControlChar, tr(MSG_CO_DEFAULTCHARSET),
+          MUIA_CodesetPopup_AllowMultibyteCodesets, FALSE,
+        End,
+
+        Child, Label2(tr(MSG_CO_TimeZone)),
+        Child, GR_TZONE = TZoneChooserObject, End,
+
+        Child, HSpace(-1),
+        Child, TX_TZONE = TZoneInfoBarObject, End,
+      End,
+
       Child, ColGroup(2), GroupFrameT(tr(MSG_CO_Paths)),
         Child, Label2(tr(MSG_CO_TempDir)),
         Child, PopaslObject,
@@ -413,6 +435,9 @@ OVERLOAD(OM_NEW)
     data->ST_UPDATEDOWNLOADPATH = ST_UPDATEDOWNLOADPATH;
     data->ST_EDITOR =             ST_EDITOR;
     data->PO_DEFCODESET_EDITOR =  PO_DEFCODESET_EDITOR;
+    data->PO_DEFCODESET_LOCAL =   PO_DEFCODESET_LOCAL;
+    data->GR_TZONE =              GR_TZONE;
+    data->TX_TZONE =              TX_TZONE;
     data->CH_WBAPPICON =          CH_WBAPPICON;
     data->PO_APPICON =            PO_APPICON;
     data->CH_APPICONPOS =         CH_APPICONPOS;
@@ -458,6 +483,8 @@ OVERLOAD(OM_NEW)
     SetHelp(CY_TRANSWIN,          MSG_HELP_CO_CH_TRANSWIN);
     SetHelp(ST_EDITOR,            MSG_HELP_CO_ST_EDITOR_EXT);
     SetHelp(PO_DEFCODESET_EDITOR, MSG_HELP_CO_TX_DEFCODESET_EDITOR);
+    SetHelp(PO_DEFCODESET_LOCAL,  MSG_HELP_CO_TX_DEFCODESET_LOCAL);
+    SetHelp(GR_TZONE,             MSG_HELP_CO_GR_TZONE);
 
     DoMethod(obj, MUIM_MultiSet, MUIA_Disabled, TRUE,
       ST_APPX,
@@ -469,6 +496,7 @@ OVERLOAD(OM_NEW)
     DoMethod(CH_WBAPPICON,         MUIM_Notify, MUIA_Selected, MUIV_EveryTime, obj,                  9, MUIM_MultiSet, MUIA_Disabled, MUIV_NotTriggerValue, ST_APPX, ST_APPY, PO_APPICON, CH_APPICONPOS, BT_APPICONGETPOS, NULL);
     DoMethod(BT_APPICONGETPOS,     MUIM_Notify, MUIA_Pressed,  FALSE,          obj,                  1, METHOD(GetAppIconPos));
     DoMethod(CH_CONFIRM,           MUIM_Notify, MUIA_Selected, MUIV_EveryTime, NB_CONFIRMDEL,        3, MUIM_Set, MUIA_Disabled, MUIV_NotTriggerValue);
+    DoMethod(GR_TZONE,             MUIM_Notify, MUIA_TZoneChooser_TZone, MUIV_EveryTime, TX_TZONE, 3, MUIM_Set, MUIA_TZoneInfoBar_TZone, MUIV_TriggerValue);
 
     #if defined(__amigaos4__)
     set(CH_DOCKYICON, MUIA_Disabled, G->applicationID == 0);
@@ -524,6 +552,8 @@ OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
   setcycle(data->CY_TRANSWIN, CE->TransferWindow);
   setstring(data->ST_EDITOR, CE->Editor);
   set(data->PO_DEFCODESET_EDITOR, MUIA_CodesetPopup_Codeset, CE->DefaultEditorCodeset);
+  set(data->PO_DEFCODESET_LOCAL, MUIA_CodesetPopup_Codeset, CE->DefaultLocalCodeset);
+  set(data->GR_TZONE, MUIA_TZoneChooser_TZone, CE->Location);
 
   RETURN(0);
   return 0;
@@ -568,6 +598,8 @@ OVERLOAD(MUIM_ConfigPage_GUIToConfig)
   CE->TransferWindow = GetMUICycle(data->CY_TRANSWIN);
   GetMUIString(CE->Editor, data->ST_EDITOR, sizeof(CE->Editor));
   strlcpy(CE->DefaultEditorCodeset, (char *)xget(data->PO_DEFCODESET_EDITOR, MUIA_CodesetPopup_Codeset), sizeof(CE->DefaultEditorCodeset));
+  strlcpy(CE->DefaultLocalCodeset, (char *)xget(data->PO_DEFCODESET_LOCAL, MUIA_CodesetPopup_Codeset), sizeof(CE->DefaultLocalCodeset));
+  strlcpy(CE->Location, (char *)xget(data->GR_TZONE, MUIA_TZoneChooser_TZone), sizeof(CE->Location));
 
   RETURN(0);
   return 0;

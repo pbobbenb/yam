@@ -69,7 +69,6 @@
 #include "mui/ConfigWindow.h"
 #include "mui/FilterRuleList.h"
 #include "mui/FiltersConfigPage.h"
-#include "mui/FirstStepsConfigPage.h"
 #include "mui/IdentitiesConfigPage.h"
 #include "mui/InfoBar.h"
 #include "mui/LookFeelConfigPage.h"
@@ -698,13 +697,12 @@ void SetDefaultConfig(struct Config *co, enum ConfigPage page)
   if(page == cp_AllPages)
   {
     // clear the complete configuration first, as there are certain dependencies
-    // between some sections (i.e. First Steps and Identities) and clearing one
-    // section after the other will leave some settings alive which should be
-    // cleared
+    // between some sections and clearing one section after the other will
+    // leave some settings alive which should be cleared
     ClearConfig(co);
   }
 
-  if(page == cp_FirstSteps || page == cp_AllPages)
+  if(page == cp_Mixed || page == cp_AllPages)
   {
     // check if the Location is setup correctly and if not
     // we use GuessTZone() to actually get an almost matching Location
@@ -3540,7 +3538,7 @@ void ValidateConfig(struct Config *co, BOOL update, BOOL saveChanges)
     BOOL updateAll = xget(G->ConfigWinObject, MUIA_ConfigWindow_UpdateAll);
     BOOL *visited = (BOOL *)xget(G->ConfigWinObject, MUIA_ConfigWindow_VisitedPages);
 
-    if(visited[cp_FirstSteps] == TRUE || updateAll == TRUE)
+    if(visited[cp_Mixed] == TRUE || updateAll == TRUE)
     {
       // make sure to redraw the main mail list in case the user
       // changed the timezone
