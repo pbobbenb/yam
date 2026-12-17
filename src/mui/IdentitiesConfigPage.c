@@ -89,6 +89,8 @@ struct Data
   Object *ST_IDENTITY_EXTRAHEADER;
   Object *ST_IDENTITY_PHOTOURL;
   Object *CH_IDENTITY_SAVESENTMAIL;
+  Object *PG_SENT_FOLDERS;
+  Object *PO_IDENTITY_POP_SENTFOLDER;
   Object *CH_IDENTITY_UPLOADSENTMAIL;
   Object *PO_IDENTITY_ALTSENTFOLDER;
   Object *CH_IDENTITY_QUOTEMAILS;
@@ -175,6 +177,8 @@ OVERLOAD(OM_NEW)
   Object *ST_IDENTITY_EXTRAHEADER;
   Object *ST_IDENTITY_PHOTOURL;
   Object *CH_IDENTITY_SAVESENTMAIL;
+  Object *PG_SENT_FOLDERS;
+  Object *PO_IDENTITY_POP_SENTFOLDER;
   Object *CH_IDENTITY_UPLOADSENTMAIL;
   Object *PO_IDENTITY_ALTSENTFOLDER;
   Object *CH_IDENTITY_QUOTEMAILS;
@@ -349,11 +353,23 @@ OVERLOAD(OM_NEW)
                   Child, CH_IDENTITY_SAVESENTMAIL = MakeCheck(tr(MSG_CO_IDENTITY_SAVESENTMAIL)),
                   Child, LLabel1(tr(MSG_CO_IDENTITY_SAVESENTMAIL)),
 
-                  Child, CH_IDENTITY_UPLOADSENTMAIL = MakeCheck(tr(MSG_CO_IDENTITY_UPLOADSENTMAIL)),
-                  Child, LLabel1(tr(MSG_CO_IDENTITY_UPLOADSENTMAIL)),
-
                   Child, HSpace(0),
-                  Child, PO_IDENTITY_ALTSENTFOLDER = FolderRequestPopupObject, End,
+                  Child, PG_SENT_FOLDERS = PageGroup,
+                    NoFrame,
+                    Child, VGroup,
+                      Child, HBarT(tr(MSG_CO_SMTP_FOLDERS)), End,
+                      Child, ColGroup(2),
+                        Child, Label2(tr(MSG_CO_SMTP_SENTFOLDER)),
+                        Child, PO_IDENTITY_POP_SENTFOLDER = FolderRequestPopupObject, End,
+                      End,
+                    End,
+                    Child, ColGroup(2),
+                      Child, CH_IDENTITY_UPLOADSENTMAIL = MakeCheck(tr(MSG_CO_IDENTITY_UPLOADSENTMAIL)),
+                      Child, LLabel1(tr(MSG_CO_IDENTITY_UPLOADSENTMAIL)),
+                      Child, HSpace(0),
+                      Child, PO_IDENTITY_ALTSENTFOLDER = FolderRequestPopupObject, End,
+                    End,
+                  End,
 
                   Child, CH_IDENTITY_QUOTEMAILS = MakeCheck(tr(MSG_CO_IDENTITY_COMPOSE_QUOTE)),
                   Child, LLabel1(tr(MSG_CO_IDENTITY_COMPOSE_QUOTE)),
@@ -497,6 +513,8 @@ OVERLOAD(OM_NEW)
     data->ST_IDENTITY_EXTRAHEADER =    ST_IDENTITY_EXTRAHEADER;
     data->ST_IDENTITY_PHOTOURL =       ST_IDENTITY_PHOTOURL;
     data->CH_IDENTITY_SAVESENTMAIL =   CH_IDENTITY_SAVESENTMAIL;
+    data->PG_SENT_FOLDERS =            PG_SENT_FOLDERS;
+    data->PO_IDENTITY_POP_SENTFOLDER = PO_IDENTITY_POP_SENTFOLDER;
     data->CH_IDENTITY_UPLOADSENTMAIL = CH_IDENTITY_UPLOADSENTMAIL;
     data->PO_IDENTITY_ALTSENTFOLDER =  PO_IDENTITY_ALTSENTFOLDER;
     data->CH_IDENTITY_QUOTEMAILS =     CH_IDENTITY_QUOTEMAILS;
@@ -532,6 +550,7 @@ OVERLOAD(OM_NEW)
     SetHelp(ST_IDENTITY_EXTRAHEADER,       MSG_HELP_CO_ST_IDENTITY_EXTRAHEADER);
     SetHelp(ST_IDENTITY_PHOTOURL,          MSG_HELP_CO_ST_IDENTITY_PHOTOURL);
     SetHelp(CH_IDENTITY_SAVESENTMAIL,      MSG_HELP_CO_CH_IDENTITY_SAVESENTMAIL);
+    SetHelp(PO_IDENTITY_POP_SENTFOLDER,    MSG_HELP_CO_PO_SMTP_SENTFOLDER);
     SetHelp(CH_IDENTITY_UPLOADSENTMAIL,    MSG_HELP_CO_CH_IDENTITY_UPLOADSENTMAIL);
     SetHelp(PO_IDENTITY_ALTSENTFOLDER,     MSG_HELP_CO_TX_IDENTITY_ALTSENTFOLDER);
     SetHelp(CH_IDENTITY_QUOTEMAILS,        MSG_HELP_CO_CH_IDENTITY_QUOTEMAILS);
@@ -570,6 +589,7 @@ OVERLOAD(OM_NEW)
     DoMethod(ST_IDENTITY_PHOTOURL,          MUIM_Notify, MUIA_String_Contents,                      MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
     DoMethod(CH_IDENTITY_SAVESENTMAIL,      MUIM_Notify, MUIA_Selected,                             MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
     DoMethod(CH_IDENTITY_UPLOADSENTMAIL,    MUIM_Notify, MUIA_Selected,                             MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
+    DoMethod(PO_IDENTITY_POP_SENTFOLDER,    MUIM_Notify, MUIA_FolderRequestPopup_FolderChanged,     MUIV_EveryTime, obj, 1, METHOD(POP3SentFolderChanged));
     DoMethod(PO_IDENTITY_ALTSENTFOLDER,     MUIM_Notify, MUIA_FolderRequestPopup_FolderChanged,     MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
     DoMethod(CH_IDENTITY_QUOTEMAILS,        MUIM_Notify, MUIA_Selected,                             MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
     DoMethod(CY_IDENTITY_QUOTEPOS,          MUIM_Notify, MUIA_Cycle_Active,                         MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
@@ -760,6 +780,10 @@ DECLARE(IdentityToGUI)
     nnset(data->CH_IDENTITY_SAVESENTMAIL,  MUIA_Selected,                    uin->saveSentMail);
     nnset(data->CH_IDENTITY_UPLOADSENTMAIL,MUIA_Selected,                    uin->uploadSentMail);
     nnset(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID, uin->sentFolderID);
+    nnset(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_FolderRequestPopup_FolderID,
+          uin->sentFolderID != 0 ? uin->sentFolderID :
+          uin->smtpServer != NULL ? uin->smtpServer->mailStoreFolderID : 0);
+    set(data->PG_SENT_FOLDERS, MUIA_Group_ActivePage, uin->incomingType == MST_IMAP ? 1 : 0);
     nnset(data->CH_IDENTITY_QUOTEMAILS,    MUIA_Selected,                    uin->quoteMails);
     nnset(data->CY_IDENTITY_QUOTEPOS,      MUIA_Cycle_Active,                uin->quotePosition);
     nnset(data->CY_IDENTITY_SIGPOS,        MUIA_Cycle_Active,                uin->signaturePosition);
@@ -810,6 +834,7 @@ DECLARE(IdentityToGUI)
   DoMethod(_win(obj), MUIM_MultiSet, MUIA_Disabled, uin == NULL || uin->saveSentMail == FALSE,
     data->CH_IDENTITY_UPLOADSENTMAIL,
     data->PO_IDENTITY_ALTSENTFOLDER,
+    data->PO_IDENTITY_POP_SENTFOLDER,
     NULL);
 
   RETURN(0);
@@ -966,6 +991,22 @@ DECLARE(SignatureChanged)
 }
 
 ///
+/// DECLARE(POP3SentFolderChanged)
+DECLARE(POP3SentFolderChanged)
+{
+  GETDATA;
+  struct UserIdentityNode *uin = NULL;
+
+  DoMethod(data->LV_IDENTITY, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &uin);
+  if(uin != NULL)
+  {
+    uin->sentFolderID = xget(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_FolderRequestPopup_FolderID);
+    strlcpy(uin->sentFolderName, (char *)xget(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_FolderRequestPopup_FolderName), sizeof(uin->sentFolderName));
+  }
+  return 0;
+}
+
+///
 /// DECLARE(GUIToIdentity)
 // fills form data into selected list entry
 DECLARE(GUIToIdentity)
@@ -996,7 +1037,7 @@ DECLARE(GUIToIdentity)
       GetMUIString(uin->extraHeaders, data->ST_IDENTITY_EXTRAHEADER, sizeof(uin->extraHeaders));
       GetMUIString(uin->photoURL,     data->ST_IDENTITY_PHOTOURL,    sizeof(uin->photoURL));
 
-      if(uin->uploadSentMail == FALSE && GetMUICheck(data->CH_IDENTITY_UPLOADSENTMAIL) == TRUE &&
+      if(uin->incomingType == MST_IMAP && uin->uploadSentMail == FALSE && GetMUICheck(data->CH_IDENTITY_UPLOADSENTMAIL) == TRUE &&
          xget(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID) == 0)
       {
         int folderID = FindAutomaticIMAPSentFolder(CE);
@@ -1009,8 +1050,11 @@ DECLARE(GUIToIdentity)
         }
       }
 
-      uin->sentFolderID = xget(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID);
-      strlcpy(uin->sentFolderName, (char *)xget(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderName), sizeof(uin->sentFolderName));
+      if(uin->incomingType == MST_IMAP)
+      {
+        uin->sentFolderID = xget(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID);
+        strlcpy(uin->sentFolderName, (char *)xget(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderName), sizeof(uin->sentFolderName));
+      }
 
       uin->saveSentMail = GetMUICheck(data->CH_IDENTITY_SAVESENTMAIL);
       uin->uploadSentMail = GetMUICheck(data->CH_IDENTITY_UPLOADSENTMAIL);
@@ -1045,6 +1089,7 @@ DECLARE(GUIToIdentity)
       DoMethod(_win(obj), MUIM_MultiSet, MUIA_Disabled, uin->saveSentMail == FALSE,
         data->CH_IDENTITY_UPLOADSENTMAIL,
         data->PO_IDENTITY_ALTSENTFOLDER,
+        data->PO_IDENTITY_POP_SENTFOLDER,
         NULL);
 
       // if the user hasn't yet entered an own account name or the default

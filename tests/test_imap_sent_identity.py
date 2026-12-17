@@ -10,12 +10,74 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPSentIdentityTest(unittest.TestCase):
+    def test_pop_folder_choice_changes_only_selected_identity(self):
+        source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        start = source.index("\nDECLARE(POP3SentFolderChanged)\n") + 1
+        code = source[start:source.index("\n///", start)]
+        harness = r'''
+#include <assert.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+typedef struct Object { int id; const char *name; } Object;
+struct UserIdentityNode { int sentFolderID; char sentFolderName[32]; };
+struct Data { Object *LV_IDENTITY, *PO_IDENTITY_POP_SENTFOLDER; };
+static struct Data *current;
+static struct UserIdentityNode *selected;
+#define GETDATA struct Data *data = current
+#define DECLARE(name) static int name(void)
+#define MUIV_NList_GetEntry_Active 0
+#define MUIM_NList_GetEntry 1
+#define MUIA_FolderRequestPopup_FolderID 2
+#define MUIA_FolderRequestPopup_FolderName 3
+static void DoMethod(Object *list, int method, ...) {
+  va_list args;
+  (void)list; (void)method;
+  va_start(args, method);
+  (void)va_arg(args, int);
+  *va_arg(args, struct UserIdentityNode **) = selected;
+  va_end(args);
+}
+static intptr_t xget(Object *popup, int attr) {
+  return attr == MUIA_FolderRequestPopup_FolderID ? popup->id : (intptr_t)popup->name;
+}
+static void strlcpy(char *dest, const char *src, size_t size) {
+  if(size) { strncpy(dest, src, size - 1); dest[size - 1] = '\0'; }
+}
+'''
+        main = r'''
+int main(void) {
+  Object list = {0, ""}, popup = {12, "Sent"};
+  struct Data data = {&list, &popup};
+  struct UserIdentityNode first = {0, ""}, second = {7, "Other"};
+  current = &data; selected = &first;
+  POP3SentFolderChanged();
+  assert(first.sentFolderID == 12 && !strcmp(first.sentFolderName, "Sent"));
+  assert(second.sentFolderID == 7 && !strcmp(second.sentFolderName, "Other"));
+  selected = &second; popup.id = 19; popup.name = "Archive";
+  POP3SentFolderChanged();
+  assert(first.sentFolderID == 12 && second.sentFolderID == 19);
+  selected = NULL;
+  POP3SentFolderChanged();
+  assert(first.sentFolderID == 12 && second.sentFolderID == 19);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "pop-sent.c"
+            executable = pathlib.Path(tmp) / "pop-sent"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_sent_folder_auto_selection_preserves_manual_choices(self):
         source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
         start = source.index("static int FindAutomaticIMAPSentFolder(")
         helper = source[start:source.index("/* Overloaded Methods */", start)]
-        start = source.index("      if(uin->uploadSentMail == FALSE &&")
-        auto_select = source[start:source.index("\n      uin->sentFolderID =", start)]
+        start = source.index("      if(uin->incomingType == MST_IMAP && uin->uploadSentMail == FALSE")
+        auto_select = source[start:source.index("\n      if(uin->incomingType == MST_IMAP)", start)]
         harness = r'''
 #include <assert.h>
 #include <stdio.h>
@@ -26,6 +88,8 @@ typedef int BOOL;
 #define SIZE_PATHFILE 128
 #define SIZE_NAME 128
 #define FT_SENT 1
+#define MST_POP3 1
+#define MST_IMAP 2
 #define MUIA_FolderRequestPopup_FolderID 1
 #define MUIF_NONE 0
 #define MSG_OkayReq 1
@@ -39,7 +103,7 @@ struct FolderNode { struct FolderNode *next; struct Folder *folder; };
 struct Config { struct MailServerNode *imapServerList; };
 struct Widget { int value; };
 struct Data { struct Widget *CH_IDENTITY_UPLOADSENTMAIL, *PO_IDENTITY_ALTSENTFOLDER; };
-struct UserIdentityNode { int uploadSentMail; };
+struct UserIdentityNode { int uploadSentMail, incomingType; };
 static struct Config config, *CE = &config;
 static struct { struct FolderNode *folders; } global, *G = &global;
 #define IterateList(list, type, node) for ((node) = *(list); (node); (node) = (node)->next)
@@ -76,7 +140,7 @@ int main(void) {
   struct FolderNode otherNode = { NULL, &other }, sentNode = { &otherNode, &sent };
   struct Widget upload = { 1 }, popup = { 0 };
   struct Data data = { &upload, &popup };
-  struct UserIdentityNode identity = { 0 };
+  struct UserIdentityNode identity = { 0, MST_IMAP };
   CE->imapServerList = &first;
   G->folders = &sentNode;
   toggle(&data, &identity);
@@ -102,6 +166,9 @@ int main(void) {
   strcpy(sent.imapMailbox, "Sent Items");
   toggle(&data, &identity);
   assert(popup.value == 7);
+  popup.value = 0; identity.incomingType = MST_POP3;
+  toggle(&data, &identity);
+  assert(popup.value == 0 && warnings == 3);
   return 0;
 }
 '''
@@ -126,6 +193,8 @@ int main(void) {
                               config_page.index("Child, CH_IDENTITY_QUOTEMAILS = MakeCheck")]
         self.assertIn("Child, PO_IDENTITY_ALTSENTFOLDER = FolderRequestPopupObject", section)
         self.assertNotIn("MakeCheck(tr(MSG_CO_IDENTITY_ALTSENTFOLDER))", section)
+        self.assertIn("set(data->PG_SENT_FOLDERS, MUIA_Group_ActivePage, uin->incomingType == MST_IMAP ? 1 : 0)", config_page)
+        self.assertNotIn("PO_SMTP_SENTFOLDER", (ROOT / "src/mui/TCPIPConfigPage.c").read_text())
 
         upload = smtp[smtp.index("static void UploadSentMailToIMAP("):
                       smtp.index("enum SMTPCommand", smtp.index("static void UploadSentMailToIMAP("))]

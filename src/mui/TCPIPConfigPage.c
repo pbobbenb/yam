@@ -130,7 +130,6 @@ struct Data
   Object *ST_SMTPAUTHUSER;
   Object *ST_SMTPAUTHPASS;
   Object *CH_SMTP8BIT;
-  Object *PO_SMTP_SENTFOLDER;
   Object *PO_POP_INCOMINGFOLDER;
   #if defined(__amigaos4__)
   Object *CH_POP3_NOTIFY_OS41SYSTEM;
@@ -234,7 +233,6 @@ OVERLOAD(OM_NEW)
   Object *ST_SMTPAUTHUSER;
   Object *ST_SMTPAUTHPASS;
   Object *CH_SMTP8BIT;
-  Object *PO_SMTP_SENTFOLDER;
   Object *PO_POP_INCOMINGFOLDER;
   #if defined(__amigaos4__)
   Object *CH_POP3_NOTIFY_OS41SYSTEM;
@@ -561,13 +559,6 @@ OVERLOAD(OM_NEW)
                     End,
 
                     Child, HSpace(1),
-                    Child, HBarT(tr(MSG_CO_SMTP_FOLDERS)), End,
-
-                    Child, Label2(tr(MSG_CO_SMTP_SENTFOLDER)),
-                    Child, PO_SMTP_SENTFOLDER = FolderRequestPopupObject,
-                    End,
-
-                    Child, HSpace(1),
                     Child, GR_SMTP_SSLCERTWARNINGS = VGroup,
                       Child, HSpace(0),
                     End,
@@ -753,7 +744,6 @@ OVERLOAD(OM_NEW)
     data->ST_SMTPAUTHUSER =           ST_SMTPAUTHUSER;
     data->ST_SMTPAUTHPASS =           ST_SMTPAUTHPASS;
     data->CH_SMTP8BIT =               CH_SMTP8BIT;
-    data->PO_SMTP_SENTFOLDER =        PO_SMTP_SENTFOLDER;
     data->PO_POP_INCOMINGFOLDER =     PO_POP_INCOMINGFOLDER;
     #if defined(__amigaos4__)
     data->CH_POP3_NOTIFY_OS41SYSTEM = CH_POP3_NOTIFY_OS41SYSTEM;
@@ -797,7 +787,6 @@ OVERLOAD(OM_NEW)
     SetHelp(CH_POP3_NOTIFY_CMD,        MSG_HELP_CO_CH_NOTICMD);
     SetHelp(ST_POP3_NOTIFY_CMD,        MSG_HELP_CO_ST_NOTICMD);
     SetHelp(ST_POP3_NOTIFY_SOUND,      MSG_HELP_CO_ST_NOTISOUND);
-    SetHelp(PO_SMTP_SENTFOLDER,        MSG_HELP_CO_PO_SMTP_SENTFOLDER);
     SetHelp(PO_POP_INCOMINGFOLDER,     MSG_HELP_CO_PO_POP_INCOMINGFOLDER);
     #if defined(__amigaos4__)
     SetHelp(CH_POP3_NOTIFY_OS41SYSTEM, MSG_HELP_CO_CH_NOTIOS41SYSTEM);
@@ -863,7 +852,6 @@ OVERLOAD(OM_NEW)
     DoMethod(BT_SADD,               MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(AddSMTPEntry));
     DoMethod(BT_SDEL,               MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(DeleteSMTPEntry));
     DoMethod(CY_SMTPSECURE,         MUIM_Notify, MUIA_Cycle_Active,     MUIV_EveryTime, obj, 1, METHOD(GUIToSMTP));
-    DoMethod(PO_SMTP_SENTFOLDER,    MUIM_Notify, MUIA_FolderRequestPopup_FolderChanged, MUIV_EveryTime, obj, 1, METHOD(GUIToSMTP));
 
     set(BT_POP3_NOTIFY_SOUND, MUIA_CycleChain, TRUE);
     DoMethod(BT_POP3_NOTIFY_SOUND, MUIM_Notify, MUIA_Pressed, FALSE, obj, 2, METHOD(PlaySound), ST_POP3_NOTIFY_SOUND);
@@ -1862,7 +1850,6 @@ DECLARE(SMTPToGUI)
   set(data->BT_SMTPTEST, MUIA_Disabled, msn == NULL);
   set(data->CY_SMTPAUTH, MUIA_Disabled, msn == NULL);
   set(data->CH_SMTP8BIT, MUIA_Disabled, msn == NULL);
-  set(data->PO_SMTP_SENTFOLDER, MUIA_Disabled, msn == NULL);
   set(data->CY_SMTPSECURE, MUIA_Disabled, msn == NULL || G->sslCtx == NULL);
   set(data->ST_SMTPAUTHUSER, MUIA_Disabled, msn == NULL || hasServerAuth(msn) == FALSE);
   set(data->ST_SMTPAUTHPASS, MUIA_Disabled, msn == NULL || hasServerAuth(msn) == FALSE);
@@ -1879,7 +1866,6 @@ DECLARE(SMTPToGUI)
     nnset(data->ST_SMTPAUTHUSER,    MUIA_String_Contents,             msn->username);
     nnset(data->ST_SMTPAUTHPASS,    MUIA_String_Contents,             msn->password);
     nnset(data->CH_SMTP8BIT,        MUIA_Selected,                    hasServer8bit(msn));
-    nnset(data->PO_SMTP_SENTFOLDER, MUIA_FolderRequestPopup_FolderID, msn->mailStoreFolderID);
 
     nnset(data->CY_SMTPSECURE, MUIA_Cycle_Active, MSF2SMTPSecMethod(msn));
 
@@ -1904,7 +1890,6 @@ DECLARE(SMTPToGUI)
     nnset(data->CH_SMTP8BIT, MUIA_Selected, FALSE);
     nnset(data->CY_SMTPSECURE, MUIA_Cycle_Active, 0);
     nnset(data->CY_SMTPAUTH, MUIA_Cycle_Active, 0);
-    nnset(data->PO_SMTP_SENTFOLDER, MUIA_FolderRequestPopup_FolderID, 0);
   }
   DoMethod(obj, METHOD(ShowSSLCertWarnings), data->GR_SMTP_VIRTROOT, data->GR_SMTP_SSLCERTWARNINGS, msn);
 
@@ -2110,10 +2095,6 @@ DECLARE(GUIToSMTP)
         set(data->ST_SMTPAUTHUSER, MUIA_Disabled, TRUE);
         set(data->ST_SMTPAUTHPASS, MUIA_Disabled, TRUE);
       }
-
-      // get the sent folder
-      msn->mailStoreFolderID = xget(data->PO_SMTP_SENTFOLDER, MUIA_FolderRequestPopup_FolderID);
-      strlcpy(msn->mailStoreFolderName, (char *)xget(data->PO_SMTP_SENTFOLDER, MUIA_FolderRequestPopup_FolderName), sizeof(msn->mailStoreFolderName));
 
       // we also have to update the SMTP Server Array
       // in case the user changes to the Identities
