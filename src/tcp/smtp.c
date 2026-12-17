@@ -1456,7 +1456,9 @@ BOOL SendMails(struct UserIdentityNode *uin, struct MailList *mailsToSend, enum 
   // make sure the mail server node does not vanish
   ObtainSemaphoreShared(G->configSemaphore);
 
-  if((tc = calloc(1, sizeof(*tc))) != NULL)
+  if(msn == NULL)
+    E(DBF_NET, "identity has no SMTP server assigned");
+  else if((tc = calloc(1, sizeof(*tc))) != NULL)
   {
     // link the user identity and the mail server in
     // our transfercontext structure
@@ -1807,9 +1809,12 @@ BOOL SendMails(struct UserIdentityNode *uin, struct MailList *mailsToSend, enum 
   DeleteMailList(mailsToSend);
 
   // mark the server as being no longer "in use"
-  LockMailServer(msn);
-  msn->useCount--;
-  UnlockMailServer(msn);
+  if(msn != NULL)
+  {
+    LockMailServer(msn);
+    msn->useCount--;
+    UnlockMailServer(msn);
+  }
 
   // now we are done
   ReleaseSemaphore(G->configSemaphore);

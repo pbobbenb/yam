@@ -2934,10 +2934,15 @@ BOOL MA_Send(enum SendMailMode mode, ULONG flags)
         for(i = 0; i < numUINs; i++)
         {
           BOOL sendMailSuccess = FALSE;
+          struct UserIdentityNode *uin = GetUserIdentity(&C->userIdentityList, i, TRUE);
 
-          if(mailsToSend[i] != NULL && IsMailListEmpty(mailsToSend[i]) == FALSE)
+          if(mailsToSend[i] != NULL && IsMailListEmpty(mailsToSend[i]) == FALSE && uin->smtpServer == NULL)
           {
-            struct UserIdentityNode *uin = GetUserIdentity(&C->userIdentityList, i, TRUE);
+            E(DBF_MAIL, "identity '%s' has no SMTP server assigned", uin->description);
+            success = FALSE;
+          }
+          else if(mailsToSend[i] != NULL && IsMailListEmpty(mailsToSend[i]) == FALSE)
+          {
 
             D(DBF_MAIL, "%ld mails waiting to be sent to SMTP server '%s'", mailsToSend[i]->count, uin->smtpServer->description);
 

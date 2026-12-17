@@ -727,9 +727,7 @@ void SetDefaultConfig(struct Config *co, enum ConfigPage page)
     FreeMailServerList(&co->imapServerList);
     FreeMailServerList(&co->smtpServerList);
 
-    // fill the mailserver list with an empty POP3 and SMTP Server
-    AddTail((struct List *)&co->smtpServerList, (struct Node *)CreateNewMailServer(MST_SMTP, co, TRUE));
-    AddTail((struct List *)&co->pop3ServerList, (struct Node *)CreateNewMailServer(MST_POP3, co, TRUE));
+    // the server lists start out empty, servers are added by the user
   }
 
   if(page == cp_Identities || page == cp_AllPages)
@@ -2097,6 +2095,12 @@ int LoadConfig(struct Config *co, const char *fname)
             struct UserIdentityNode *fUserIdentity;
 
             // get the first POP3/SMTP server out of our config data
+            // configurations of previous versions always contain both servers,
+            // so create them here as new configurations start without servers
+            if(IsMinListEmpty(&co->pop3ServerList))
+              AddTail((struct List *)&co->pop3ServerList, (struct Node *)CreateNewMailServer(MST_POP3, co, TRUE));
+            if(IsMinListEmpty(&co->smtpServerList))
+              AddTail((struct List *)&co->smtpServerList, (struct Node *)CreateNewMailServer(MST_SMTP, co, TRUE));
             fPOP3 = GetMailServer(&co->pop3ServerList, 0);
             fSMTP = GetMailServer(&co->smtpServerList, 0);
             ASSERT(fPOP3 != NULL);
@@ -2949,19 +2953,23 @@ BOOL IsValidConfig(const struct Config *co)
   BOOL valid;
   struct UserIdentityNode *firstIdentity;
   struct MailServerNode *firstPOP3;
+  struct MailServerNode *firstIMAP;
   struct MailServerNode *firstSMTP;
 
   ENTER();
 
   firstIdentity = GetUserIdentity(&co->userIdentityList, 0, TRUE);
   firstPOP3 = GetMailServer(&co->pop3ServerList, 0);
+  firstIMAP = GetMailServer(&co->imapServerList, 0);
   firstSMTP = GetMailServer(&co->smtpServerList, 0);
 
   valid = (firstIdentity != NULL &&
            firstIdentity->address[0] != '\0' &&
            firstIdentity->realname[0] != '\0' &&
+           firstSMTP != NULL &&
            firstSMTP->hostname[0] != '\0' &&
-           firstPOP3->hostname[0] != '\0');
+           ((firstPOP3 != NULL && firstPOP3->hostname[0] != '\0') ||
+            (firstIMAP != NULL && firstIMAP->hostname[0] != '\0')));
 
   if(valid == FALSE)
   {

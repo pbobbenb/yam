@@ -1324,8 +1324,11 @@ BOOL WriteOutMessage(struct Compose *comp)
 
   // add the "X-YAM-MailAccount" header to track over which SMTP server
   // this mail was sent
-  snprintf(buf, sizeof(buf), "%s@%s", comp->Identity->smtpServer->username, comp->Identity->smtpServer->hostname);
-  EmitHeader(fh, "X-YAM-MailAccount", buf, comp->codeset);
+  if(comp->Identity->smtpServer != NULL)
+  {
+    snprintf(buf, sizeof(buf), "%s@%s", comp->Identity->smtpServer->username, comp->Identity->smtpServer->hostname);
+    EmitHeader(fh, "X-YAM-MailAccount", buf, comp->codeset);
+  }
 
   // put the From: header entry into the mail
   if(comp->FromOverride != NULL && strcmp(comp->FromOverride, comp->Identity->address) != 0)

@@ -464,7 +464,6 @@ static struct Data data_storage;
 #define cp_Identities 0
 #define obj NULL
 #define IterateList(list, type, var) for((var) = *(list); (var); (var) = (var)->next)
-static int xget(void *object, int attr) { (void)object; (void)attr; return 2; }
 static void DoMethod(void *list, int method, int index, ...) {
   (void)list; (void)index;
   if(method == MUIM_NList_GetEntry) {
@@ -496,6 +495,10 @@ int main(void) {
   DeleteSMTPEntry();
   assert(CE->smtpServerList == &keep && freed == 1 && notified == 1);
   assert(first.smtpServer == &keep && second.smtpServer == &keep && third.smtpServer == NULL);
+  selected = &keep;
+  DeleteSMTPEntry();
+  assert(CE->smtpServerList == NULL && freed == 2);
+  assert(first.smtpServer == NULL && second.smtpServer == NULL);
   return 0;
 }
 '''

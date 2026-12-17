@@ -971,9 +971,9 @@ OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
                       MUIA_NList_Active, MUIV_NList_Active_Top);
 
   // set the enabled stated of the del button according to the number of available accounts
-  set(data->BT_PDEL, MUIA_Disabled, numPOP < 2);
+  set(data->BT_PDEL, MUIA_Disabled, numPOP == 0);
   set(data->BT_IDEL, MUIA_Disabled, numIMAP == 0);
-  set(data->BT_SDEL, MUIA_Disabled, numSMTP < 2);
+  set(data->BT_SDEL, MUIA_Disabled, numSMTP == 0);
 
   if(data->visibilityInitialized == FALSE)
   {
@@ -1158,7 +1158,7 @@ DECLARE(POP3ToGUI)
   DoMethod(data->LV_POP3, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &msn);
 
   // make sure to disable GUI elements
-  if(msn == NULL || xget(data->LV_POP3, MUIA_NList_Entries) < 2)
+  if(msn == NULL)
     set(data->BT_PDEL, MUIA_Disabled, TRUE);
   else
     set(data->BT_PDEL, MUIA_Disabled, FALSE);
@@ -1494,8 +1494,7 @@ DECLARE(DeletePOP3Entry)
 
   DoMethod(data->LV_POP3, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &msn);
 
-  if(msn != NULL &&
-     xget(data->LV_POP3, MUIA_NList_Entries) > 1)
+  if(msn != NULL)
   {
     ClearIncomingServerAssociations(CE, msn);
     DoMethod(data->LV_POP3, MUIM_NList_Remove, MUIV_NList_Remove_Active);
@@ -1838,7 +1837,7 @@ DECLARE(SMTPToGUI)
   DoMethod(data->LV_SMTP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &msn);
 
   // make sure to disable GUI elements
-  if(msn == NULL || xget(data->LV_SMTP, MUIA_NList_Entries) < 2)
+  if(msn == NULL)
     set(data->BT_SDEL, MUIA_Disabled, TRUE);
   else
     set(data->BT_SDEL, MUIA_Disabled, FALSE);
@@ -2175,6 +2174,17 @@ DECLARE(AddSMTPEntry)
   {
     if(IsMinListEmpty(&CE->smtpServerList) == FALSE)
       strlcpy(msn->description, tr(MSG_NewEntry), sizeof(msn->description));
+    else
+    {
+      struct UserIdentityNode *uin;
+
+      // the first SMTP server becomes the default of all identities without one
+      IterateList(&CE->userIdentityList, struct UserIdentityNode *, uin)
+      {
+        if(uin->smtpServer == NULL)
+          uin->smtpServer = msn;
+      }
+    }
 
     DoMethod(data->LV_SMTP, MUIM_NList_InsertSingle, msn, MUIV_NList_Insert_Bottom);
 
@@ -2205,8 +2215,7 @@ DECLARE(DeleteSMTPEntry)
 
   DoMethod(data->LV_SMTP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &msn);
 
-  if(msn != NULL &&
-     xget(data->LV_SMTP, MUIA_NList_Entries) > 1)
+  if(msn != NULL)
   {
     struct UserIdentityNode *uin;
     struct MailServerNode *replacement;
