@@ -61,7 +61,11 @@ struct IMAPUploadQueue {
   char hostname[SIZE_HOST], username[SIZE_USERID], mailbox[SIZE_PATHFILE];
   struct IMAPUploadRecord *records;
 };
-struct Folder { const char *Fullpath; char imapAccountKey[80], imapMailbox[SIZE_PATHFILE]; };
+struct Folder {
+  const char *Fullpath;
+  char imapAccountKey[80], imapMailbox[SIZE_PATHFILE];
+  BOOL imapEditing;
+};
 struct MailServerNode { int id; char hostname[SIZE_HOST], username[SIZE_USERID]; };
 struct IMAPUIDMapping { struct IMAPUIDMapping *next; unsigned long uid; char filenameKey[18]; };
 struct IMAPSyncState {
@@ -71,7 +75,11 @@ struct IMAPSyncState {
 struct IMAPSyncRequest {
   struct Folder *lockedFolder; const struct MailServerNode *server; struct IMAPSyncState state;
 };
-static int fail_install, fail_snapshot_rename;
+static int fail_install, fail_snapshot_rename, folder_syncing, not_main_thread;
+static BOOL IsMainThread(void) { return !not_main_thread; }
+static BOOL IsIMAPFolderSyncing(const struct Folder *folder) {
+  assert(folder); return folder_syncing;
+}
 static unsigned long GetUniqueID(void) { static unsigned long id = 100; return ++id; }
 static size_t strlcpy(char *dst, const char *src, size_t size) {
   size_t len = strlen(src), n = len < size - 1 ? len : size - 1;
@@ -83,25 +91,6 @@ static char *AddPath(char *out, const char *dir, const char *name, size_t size) 
 }
 static BOOL FileExists(const char *path) {
   FILE *fh = fopen(path, "rb"); if (fh) { fclose(fh); return TRUE; } return FALSE;
-}
-static BOOL LoadIMAPSyncState(const struct MailServerNode *server, const char *mailbox,
-                              const struct Folder *folder, struct IMAPSyncState *state) {
-  (void)server; (void)mailbox; (void)folder;
-  state->uidValidity = 7;
-  state->uidMapAvailable = TRUE;
-  return TRUE;
-}
-static BOOL LoadIMAPUIDMap(const struct Folder *folder, struct IMAPSyncState *state) {
-  (void)folder;
-  state->uidMappings = NULL;
-  return TRUE;
-}
-static void FreeIMAPUIDMappings(struct IMAPSyncState *state) {
-  while(state->uidMappings) {
-    struct IMAPUIDMapping *next = state->uidMappings->next;
-    free(state->uidMappings);
-    state->uidMappings = next;
-  }
 }
 static int Rename(const char *old, const char *new) {
   if (fail_snapshot_rename && strstr(old, ".imd.tmp")) return FALSE;
@@ -120,7 +109,7 @@ static void BuildIMAPFolderNames(const struct MailServerNode *server, const char
 int main(void) {
   const char *one = "abcdefghijkl.001,", *two = "mnopqrstuvwx.002,";
   const char *three = "ABCDEFGHIJKL.003,", *four = "MNOPQRSTUVWX.004,";
-  struct Folder folder = {".", "17:imap.example:alice", "Sent/\"Work\""};
+  struct Folder folder = {".", "17:imap.example:alice", "Sent/\"Work\"", FALSE};
   struct MailServerNode server = {17, "imap.example", "alice"};
   struct IMAPUploadQueue queue, loaded, drafts;
   struct IMAPUploadRecord *record;
@@ -131,7 +120,7 @@ int main(void) {
   FILE *fh;
 
   {
-    struct Folder draftsFolder = {"draftstore", "17:imap.example:alice", "Drafts"};
+    struct Folder draftsFolder = {"draftstore", "17:imap.example:alice", "Drafts", FALSE};
     struct IMAPUploadQueue snapshots;
     char firstKey[18], secondKey[18], failedKey[18], path[256];
     const unsigned char original[] = {'X', 'P', 'K', 0, 'a', 'b', 'c', 'd'};
@@ -142,6 +131,16 @@ int main(void) {
     assert(source && !mkdir("draftstore", 0700));
     assert(fwrite(original, 1, sizeof(original), source) == sizeof(original));
     assert(fflush(source) == 0);
+    folder_syncing = 1;
+    assert(!QueueIMAPDraftSnapshot(&draftsFolder, &server, "Drafts", two, 0, 0, source, failedKey));
+    assert(!failedKey[0] && !FileExists("draftstore/.imap-draft-upload") &&
+           !FileExists("draftstore/.imd-present"));
+    folder_syncing = 0; draftsFolder.imapEditing = TRUE;
+    assert(!QueueIMAPDraftSnapshot(&draftsFolder, &server, "Drafts", two, 0, 0, source, failedKey));
+    draftsFolder.imapEditing = FALSE; not_main_thread = 1;
+    assert(!QueueIMAPDraftSnapshot(&draftsFolder, &server, "Drafts", two, 0, 0, source, failedKey));
+    not_main_thread = 0;
+    assert(!failedKey[0] && !FileExists("draftstore/.imd-present"));
     assert(QueueIMAPDraftSnapshot(&draftsFolder, &server, "Drafts", two, 7, 42,
                                   source, firstKey));
     snprintf(path, sizeof(path), "draftstore/.imd-%s", firstKey);
@@ -180,6 +179,10 @@ int main(void) {
     FreeIMAPUploadQueue(&snapshots);
     assert(!QueueIMAPDraftSnapshot(&draftsFolder, &server, "Drafts", two, 7, 42,
                                    source, failedKey) && !failedKey[0]);
+    folder_syncing = 1;
+    assert(!QueueIMAPDraftSnapshot(&draftsFolder, &server, "Drafts", two, 0, 0,
+                                   source, failedKey) && !failedKey[0]);
+    folder_syncing = 0;
     fail_install = 1;
     assert(!QueueIMAPDraftSnapshot(&draftsFolder, &server, "Drafts", two, 0, 0,
                                    source, failedKey));
@@ -193,7 +196,7 @@ int main(void) {
     fclose(source);
   }
   {
-    struct Folder badFolder = {"badstore", "17:imap.example:alice", "Drafts"};
+    struct Folder badFolder = {"badstore", "17:imap.example:alice", "Drafts", FALSE};
     char key[18];
     FILE *source = fopen("/dev/null", "wb");
     assert(source && !mkdir("badstore", 0700));

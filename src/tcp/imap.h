@@ -270,8 +270,9 @@ BOOL LoadIMAPDraftUploadQueue(const struct Folder *folder, const struct MailServ
 BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
                          const struct IMAPUploadQueue *queue);
 BOOL IsIMAPDraftSnapshotName(const char *filename);
-// Serialize access to the destination folder and keep the source stable for this call.
+// Call on the main thread; a busy destination is rejected. Keep the source stable.
 // The source is copied verbatim, including any XPK compression or encryption.
+// Supply a previous UID only when its link to this draft is known and no revision is queued.
 BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServerNode *server,
                             const char *mailbox, const char *draftKey,
                             unsigned long previousUidValidity, unsigned long previousUid,

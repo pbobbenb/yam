@@ -88,11 +88,6 @@ struct IMAPSyncState
   BOOL uidMapRebuilding;
 };
 
-static BOOL LoadIMAPSyncState(const struct MailServerNode *msn, const char *mailbox,
-                              const struct Folder *folder, struct IMAPSyncState *state);
-static BOOL LoadIMAPUIDMap(const struct Folder *folder, struct IMAPSyncState *state);
-static void FreeIMAPUIDMappings(struct IMAPSyncState *state);
-
 struct IMAPSelection
 {
   unsigned long uidValidity;
@@ -1037,10 +1032,6 @@ BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServer
   unsigned long revision = 0;
   unsigned long id;
   unsigned int attempt;
-  struct IMAPSyncState state;
-  struct IMAPUIDMapping *mapping;
-  unsigned long previousValidity = previousUidValidity;
-  unsigned long previousUID = previousUid;
   size_t count;
   FILE *destination = NULL;
   BOOL copied = FALSE;
@@ -1053,9 +1044,21 @@ BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServer
   if(snapshotKey == NULL)
     return FALSE;
   snapshotKey[0] = '\0';
-  if(source == NULL ||
+  if(IsMainThread() == FALSE)
+  {
+    W(DBF_NET, "IMAP draft snapshots must be queued on the main thread");
+    return FALSE;
+  }
+  if(folder == NULL || source == NULL ||
      ValidIMAPDraftUploadDetails(draftKey, 1, 0, previousUidValidity, previousUid) == FALSE ||
-     LoadIMAPDraftUploadQueue(folder, server, mailbox, &queue) == FALSE)
+     IMAPUploadDestinationMatches(folder, server, mailbox) == FALSE)
+    return FALSE;
+  if(folder->imapEditing || IsIMAPFolderSyncing(folder))
+  {
+    W(DBF_NET, "cannot queue an IMAP draft while its destination folder is in use");
+    return FALSE;
+  }
+  if(LoadIMAPDraftUploadQueue(folder, server, mailbox, &queue) == FALSE)
     return FALSE;
 
   existingRecords = queue.records != NULL;
@@ -1063,21 +1066,7 @@ BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServer
     if(strcmp(record->draftKey, draftKey) == 0 && record->revision > revision)
       revision = record->revision;
 
-  memset(&state, 0, sizeof(state));
-  if(previousUID == 0 &&
-     LoadIMAPSyncState(server, mailbox, folder, &state) == TRUE &&
-     LoadIMAPUIDMap(folder, &state) == TRUE)
-  {
-    for(mapping = state.uidMappings; mapping != NULL; mapping = mapping->next)
-      if(strcmp(mapping->filenameKey, draftKey) == 0)
-      {
-        previousValidity = state.uidValidity;
-        previousUID = mapping->uid;
-        break;
-      }
-  }
-  FreeIMAPUIDMappings(&state);
-  if(revision == 0xffffffffUL ||
+  if(revision == 0xffffffffUL || (revision != 0 && previousUid != 0) ||
      AddPath(temporary, folder->Fullpath, IMAP_DRAFT_SNAPSHOT_TEMP, sizeof(temporary)) == NULL ||
      AddPath(marker, folder->Fullpath, IMAP_DRAFT_SNAPSHOT_MARKER, sizeof(marker)) == NULL)
     goto out;
@@ -1097,7 +1086,7 @@ BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServer
   }
   if(attempt > 999 ||
      SetIMAPDraftUploadRecord(&queue, key, draftKey, revision + 1, revision,
-                              previousValidity, previousUID, IMAP_UPLOAD_PENDING, 0, 0) == FALSE ||
+                              previousUidValidity, previousUid, IMAP_UPLOAD_PENDING, 0, 0) == FALSE ||
      ferror(source) != 0 || fseek(source, 0, SEEK_SET) != 0)
     goto out;
 
