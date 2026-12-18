@@ -19,6 +19,7 @@ class IMAPUploadExecutionTest(unittest.TestCase):
         harness = r'''
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 typedef long IPTR;
 typedef int BOOL;
@@ -40,7 +41,9 @@ struct MailServerNode { int unused; };
 struct Mail { int unused; };
 struct Folder { int unused; };
 struct TempFile { FILE *FP; };
-struct IMAPUploadRecord { struct IMAPUploadRecord *next; char filenameKey[18]; int phase; };
+struct IMAPUploadRecord {
+  struct IMAPUploadRecord *next; char filenameKey[18]; int phase; unsigned long revision;
+};
 struct IMAPUploadQueue { struct IMAPUploadRecord *records; };
 struct IMAPUIDMapping { char filenameKey[18]; };
 struct IMAPSyncState {

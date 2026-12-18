@@ -3318,14 +3318,33 @@ enum IMAPUploadExecutionStatus UploadIMAPDraftMail(
   return execution;
 }
 
+struct IMAPPendingDraft
+{
+  char key[18];
+  unsigned long revision;
+};
+
+static int ComparePendingIMAPDrafts(const void *left, const void *right)
+{
+  const struct IMAPPendingDraft *a = left;
+  const struct IMAPPendingDraft *b = right;
+
+  if(a->revision < b->revision)
+    return -1;
+  if(a->revision > b->revision)
+    return 1;
+  return strcmp(a->key, b->key);
+}
+
 enum IMAPUploadExecutionStatus ProcessPendingIMAPDraftUploads(
     struct MailServerNode *server, const char *mailbox, int folderID)
 {
   struct IMAPSyncRequest request;
   struct IMAPUploadQueue queue;
   struct IMAPUploadRecord *record;
-  char pendingKeys[100][18];
+  struct IMAPPendingDraft *pending = NULL;
   size_t count = 0;
+  size_t i;
   IPTR beginResult;
   enum IMAPUploadExecutionStatus execution = IMAP_UPLOAD_EXECUTION_FINISHED;
 
@@ -3350,33 +3369,71 @@ enum IMAPUploadExecutionStatus ProcessPendingIMAPDraftUploads(
 
   if(LoadIMAPDraftUploadQueue(request.lockedFolder, server, mailbox, &queue) == TRUE)
   {
-    for(record = queue.records; record != NULL && count < 100; record = record->next)
-    {
+    for(record = queue.records; record != NULL; record = record->next)
       if(record->phase == IMAP_UPLOAD_PENDING)
       {
-        strlcpy(pendingKeys[count], record->filenameKey, sizeof(pendingKeys[count]));
+        if(count == (size_t)-1 / sizeof(*pending))
+        {
+          W(DBF_NET, "too many pending IMAP draft uploads");
+          execution = IMAP_UPLOAD_EXECUTION_ERROR;
+          break;
+        }
         count++;
+      }
+    if(execution == IMAP_UPLOAD_EXECUTION_FINISHED && count != 0)
+    {
+      if((pending = malloc(count * sizeof(*pending))) == NULL)
+      {
+        W(DBF_NET, "could not allocate the pending IMAP draft list");
+        execution = IMAP_UPLOAD_EXECUTION_ERROR;
+      }
+      else
+      {
+        i = 0;
+        for(record = queue.records; record != NULL; record = record->next)
+          if(record->phase == IMAP_UPLOAD_PENDING)
+          {
+            strlcpy(pending[i].key, record->filenameKey, sizeof(pending[i].key));
+            pending[i++].revision = record->revision;
+          }
       }
     }
     FreeIMAPUploadQueue(&queue);
   }
-  if(SendIMAPSyncRequest(&request, IMAP_SYNC_END) != TRUE)
-  {
-    execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
-  }
   else
   {
-    size_t i;
+    W(DBF_NET, "could not load the IMAP draft upload journal");
+    execution = IMAP_UPLOAD_EXECUTION_ERROR;
+  }
+
+  if(SendIMAPSyncRequest(&request, IMAP_SYNC_END) != TRUE)
+  {
+    W(DBF_NET, "could not release the IMAP draft folder lock");
+    execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
+  }
+
+  if(execution == IMAP_UPLOAD_EXECUTION_FINISHED && count != 0)
+  {
+    qsort(pending, count, sizeof(*pending), ComparePendingIMAPDrafts);
     for(i = 0; i < count; i++)
     {
       struct IMAPAppendResult result;
       BOOL cleaned = TRUE;
       enum IMAPUploadExecutionStatus current =
-          UploadIMAPDraftMail(server, mailbox, folderID, pendingKeys[i], &result, &cleaned);
-      if(current != IMAP_UPLOAD_EXECUTION_FINISHED || cleaned == FALSE)
+          UploadIMAPDraftMail(server, mailbox, folderID, pending[i].key, &result, &cleaned);
+      if(cleaned == FALSE || current != IMAP_UPLOAD_EXECUTION_FINISHED)
+        W(DBF_NET, "IMAP draft upload failed or could not be cleaned up");
+      if(cleaned == FALSE || current == IMAP_UPLOAD_FINAL_STATE_ERROR)
+      {
+        execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
+        break;
+      }
+      else if(execution == IMAP_UPLOAD_EXECUTION_FINISHED &&
+              current != IMAP_UPLOAD_EXECUTION_FINISHED)
         execution = current;
     }
   }
+  free(pending);
   return execution;
 }
 
