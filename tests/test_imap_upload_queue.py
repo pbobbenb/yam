@@ -32,7 +32,11 @@ typedef int BOOL;
 #define IMAP_UPLOAD_FILE ".imap-upload"
 #define IMAP_UPLOAD_BACKUP ".imap-upload.bak"
 #define IMAP_UPLOAD_TEMP ".imap-upload.tmp"
+#define IMAP_DRAFT_UPLOAD_FILE ".imap-draft-upload"
+#define IMAP_DRAFT_UPLOAD_BACKUP ".imap-draft-upload.bak"
+#define IMAP_DRAFT_UPLOAD_TEMP ".imap-draft-upload.tmp"
 enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED };
+enum IMAPUploadQueueKind { IMAP_UPLOAD_QUEUE_SENT, IMAP_UPLOAD_QUEUE_DRAFT };
 struct IMAPUploadRecord {
   struct IMAPUploadRecord *next;
   char filenameKey[18];
@@ -40,6 +44,7 @@ struct IMAPUploadRecord {
   unsigned long uidValidity, uid;
 };
 struct IMAPUploadQueue {
+  enum IMAPUploadQueueKind kind;
   unsigned int serverID;
   char hostname[SIZE_HOST], username[SIZE_USERID], mailbox[SIZE_PATHFILE];
   struct IMAPUploadRecord *records;
@@ -67,7 +72,8 @@ static BOOL FileExists(const char *path) {
   FILE *fh = fopen(path, "rb"); if (fh) { fclose(fh); return TRUE; } return FALSE;
 }
 static int Rename(const char *old, const char *new) {
-  if (fail_install && strstr(old, ".imap-upload.tmp")) return FALSE;
+  if (fail_install && (strstr(old, ".imap-upload.tmp") ||
+                       strstr(old, ".imap-draft-upload.tmp"))) return FALSE;
   return rename(old, new) == 0;
 }
 static int DeleteFile(const char *path) { return remove(path) == 0; }
@@ -83,7 +89,7 @@ int main(void) {
   const char *three = "ABCDEFGHIJKL.003,", *four = "MNOPQRSTUVWX.004,";
   struct Folder folder = {".", "17:imap.example:alice", "Sent/\"Work\""};
   struct MailServerNode server = {17, "imap.example", "alice"};
-  struct IMAPUploadQueue queue, loaded;
+  struct IMAPUploadQueue queue, loaded, drafts;
   struct IMAPUploadRecord *record;
   struct IMAPUIDMapping first = {0}, second = {0};
   struct IMAPSyncRequest request = {0};
@@ -108,6 +114,37 @@ int main(void) {
   assert(SetIMAPUploadRecord(&queue, one, IMAP_UPLOAD_PENDING, 0, 0));
   assert(SetIMAPUploadRecord(&queue, two, IMAP_UPLOAD_CONFIRMED, 7, 42));
   assert(SaveIMAPUploadQueue(&folder, &server, &queue));
+  assert(LoadIMAPDraftUploadQueue(&folder, &server, "Sent/\"Work\"", &drafts));
+  assert(drafts.kind == IMAP_UPLOAD_QUEUE_DRAFT && !drafts.records);
+  assert(SetIMAPUploadRecord(&drafts, one, IMAP_UPLOAD_UNCERTAIN, 0, 0));
+  assert(SaveIMAPUploadQueue(&folder, &server, &drafts));
+  assert(LoadIMAPDraftUploadQueue(&folder, &server, "Sent/\"Work\"", &loaded));
+  assert(loaded.records && !loaded.records->next &&
+         loaded.records->phase == IMAP_UPLOAD_UNCERTAIN);
+  FreeIMAPUploadQueue(&loaded);
+  assert(SetIMAPUploadRecord(&drafts, one, IMAP_UPLOAD_CONFIRMED, 7, 55));
+  fail_install = 1;
+  assert(!SaveIMAPUploadQueue(&folder, &server, &drafts));
+  fail_install = 0;
+  assert(LoadIMAPDraftUploadQueue(&folder, &server, "Sent/\"Work\"", &loaded));
+  assert(loaded.records && loaded.records->phase == IMAP_UPLOAD_UNCERTAIN);
+  FreeIMAPUploadQueue(&loaded);
+  assert(!FileExists("./.imap-draft-upload.tmp"));
+  assert(Rename("./.imap-draft-upload", "./.imap-draft-upload.bak"));
+  assert(LoadIMAPDraftUploadQueue(&folder, &server, "Sent/\"Work\"", &loaded));
+  assert(loaded.records && loaded.records->phase == IMAP_UPLOAD_UNCERTAIN);
+  FreeIMAPUploadQueue(&loaded);
+  assert(Rename("./.imap-draft-upload", "./.imap-draft-upload.bak"));
+  assert(Rename("./.imap-upload", "./.imap-draft-upload"));
+  assert(!LoadIMAPDraftUploadQueue(&folder, &server, "Sent/\"Work\"", &loaded));
+  assert(Rename("./.imap-draft-upload", "./.imap-upload"));
+  assert(Rename("./.imap-draft-upload.bak", "./.imap-draft-upload"));
+  strcpy(server.username, "bob");
+  assert(!LoadIMAPDraftUploadQueue(&folder, &server, "Sent/\"Work\"", &loaded));
+  strcpy(server.username, "alice");
+  drafts.kind = (enum IMAPUploadQueueKind)2;
+  assert(!SaveIMAPUploadQueue(&folder, &server, &drafts));
+  FreeIMAPUploadQueue(&drafts);
   assert(LoadIMAPUploadQueue(&folder, &server, "Sent/\"Work\"", &loaded));
   record = loaded.records;
   assert(record && record->next && !record->next->next);

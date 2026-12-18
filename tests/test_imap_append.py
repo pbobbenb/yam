@@ -154,6 +154,18 @@ int main(void) {
   assert(!memcmp(conn.data, bytes, sizeof(bytes)));
   assert(!memcmp(conn.data + sizeof(bytes), "\r\n", 2));
 
+  memset(&conn, 0, sizeof(conn)); number = 1; conn.responses = ok;
+  result = AppendIMAPDraftLiteral(&conn, &number, "Drafts", message);
+  assert(result.status == IMAP_APPEND_CONFIRMED && result.uidValidity == 45 && result.uid == 67);
+  assert(!strcmp(conn.command, "A001 APPEND \"Drafts\" (\\Draft) {11}\r\n"));
+  assert(conn.dataLength == sizeof(bytes) + 2 && !memcmp(conn.data, bytes, sizeof(bytes)));
+  memset(&conn, 0, sizeof(conn)); number = 1; conn.responses = interrupted;
+  result = AppendIMAPDraftLiteral(&conn, &number, "Drafts", message);
+  assert(result.status == IMAP_APPEND_UNKNOWN);
+  memset(&conn, 0, sizeof(conn)); number = 1; conn.responses = reject_before;
+  result = AppendIMAPDraftLiteral(&conn, &number, "Drafts", message);
+  assert(result.status == IMAP_APPEND_REJECTED && !conn.dataLength);
+
   memset(&conn, 0, sizeof(conn)); number = 1; conn.responses = no_uid;
   result = AppendIMAPMessageLiteral(&conn, &number, "Sent", message);
   assert(result.status == IMAP_APPEND_CONFIRMED && !result.uid && !result.uidValidity);

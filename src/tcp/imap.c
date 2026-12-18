@@ -547,11 +547,37 @@ static BOOL ParseIMAPUploadNumber(const char **cursor, unsigned long *value)
   return TRUE;
 }
 
-static BOOL RestoreIMAPUploadQueue(const struct Folder *folder)
+struct IMAPUploadJournal
+{
+  const char *filename;
+  const char *backup;
+  const char *temporary;
+  const char *header;
+};
+
+static const struct IMAPUploadJournal *GetIMAPUploadJournal(enum IMAPUploadQueueKind kind)
+{
+  static const struct IMAPUploadJournal sent = {
+    IMAP_UPLOAD_FILE, IMAP_UPLOAD_BACKUP, IMAP_UPLOAD_TEMP, "YAM-IMAP-UPLOAD 1"
+  };
+  static const struct IMAPUploadJournal draft = {
+    IMAP_DRAFT_UPLOAD_FILE, IMAP_DRAFT_UPLOAD_BACKUP, IMAP_DRAFT_UPLOAD_TEMP,
+    "YAM-IMAP-DRAFT-UPLOAD 1"
+  };
+
+  if(kind == IMAP_UPLOAD_QUEUE_SENT)
+    return &sent;
+  if(kind == IMAP_UPLOAD_QUEUE_DRAFT)
+    return &draft;
+  return NULL;
+}
+
+static BOOL RestoreIMAPUploadQueue(const struct Folder *folder,
+                                   const struct IMAPUploadJournal *journal)
 {
   char filename[SIZE_PATHFILE], backup[SIZE_PATHFILE];
-  if(AddPath(filename, folder->Fullpath, IMAP_UPLOAD_FILE, sizeof(filename)) == NULL ||
-     AddPath(backup, folder->Fullpath, IMAP_UPLOAD_BACKUP, sizeof(backup)) == NULL)
+  if(AddPath(filename, folder->Fullpath, journal->filename, sizeof(filename)) == NULL ||
+     AddPath(backup, folder->Fullpath, journal->backup, sizeof(backup)) == NULL)
     return FALSE;
   if(FileExists(filename) == FALSE && FileExists(backup) == TRUE)
     return Rename(backup, filename) != DOSFALSE;
@@ -571,9 +597,11 @@ static BOOL IMAPUploadDestinationMatches(const struct Folder *folder,
 }
 
 // The caller must pass an empty queue and serialize access to the folder.
-BOOL LoadIMAPUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
-                         const char *mailbox, struct IMAPUploadQueue *queue)
+static BOOL LoadIMAPUploadQueueKind(const struct Folder *folder, const struct MailServerNode *server,
+                                    const char *mailbox, struct IMAPUploadQueue *queue,
+                                    enum IMAPUploadQueueKind kind)
 {
+  const struct IMAPUploadJournal *journal = GetIMAPUploadJournal(kind);
   char filename[SIZE_PATHFILE];
   char line[2 * SIZE_PATHFILE + 128];
   char decoded[SIZE_PATHFILE];
@@ -582,24 +610,25 @@ BOOL LoadIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
   FILE *fh;
   BOOL valid = TRUE;
 
-  if(queue == NULL)
+  if(queue == NULL || journal == NULL)
     return FALSE;
   memset(queue, 0, sizeof(*queue));
   if(IMAPUploadDestinationMatches(folder, server, mailbox) == FALSE ||
      server->hostname[0] == '\0')
     return FALSE;
+  queue->kind = kind;
   queue->serverID = (unsigned int)server->id;
   if(strlcpy(queue->hostname, server->hostname, sizeof(queue->hostname)) >= sizeof(queue->hostname) ||
      strlcpy(queue->username, server->username, sizeof(queue->username)) >= sizeof(queue->username) ||
      strlcpy(queue->mailbox, mailbox, sizeof(queue->mailbox)) >= sizeof(queue->mailbox) ||
-     RestoreIMAPUploadQueue(folder) == FALSE)
+     RestoreIMAPUploadQueue(folder, journal) == FALSE)
     return FALSE;
-  if(AddPath(filename, folder->Fullpath, IMAP_UPLOAD_FILE, sizeof(filename)) == NULL)
+  if(AddPath(filename, folder->Fullpath, journal->filename, sizeof(filename)) == NULL)
     return FALSE;
   if((fh = fopen(filename, "r")) == NULL)
     return errno == ENOENT;
 
-  if(ReadIMAPUploadLine(fh, line, sizeof(line)) == FALSE || strcmp(line, "YAM-IMAP-UPLOAD 1") != 0 ||
+  if(ReadIMAPUploadLine(fh, line, sizeof(line)) == FALSE || strcmp(line, journal->header) != 0 ||
      ReadIMAPUploadLine(fh, line, sizeof(line)) == FALSE || strncmp(line, "ServerID=", 9) != 0)
     valid = FALSE;
   else
@@ -688,32 +717,46 @@ BOOL LoadIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
   return valid;
 }
 
+BOOL LoadIMAPUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
+                         const char *mailbox, struct IMAPUploadQueue *queue)
+{
+  return LoadIMAPUploadQueueKind(folder, server, mailbox, queue, IMAP_UPLOAD_QUEUE_SENT);
+}
+
+BOOL LoadIMAPDraftUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
+                              const char *mailbox, struct IMAPUploadQueue *queue)
+{
+  return LoadIMAPUploadQueueKind(folder, server, mailbox, queue, IMAP_UPLOAD_QUEUE_DRAFT);
+}
+
 // Save the UNCERTAIN state before starting APPEND; never retry it blindly.
 BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
                          const struct IMAPUploadQueue *queue)
 {
+  const struct IMAPUploadJournal *journal;
   char filename[SIZE_PATHFILE], temporary[SIZE_PATHFILE], backup[SIZE_PATHFILE];
   const struct IMAPUploadRecord *record;
   FILE *fh;
   BOOL success;
 
-  if(queue == NULL || IMAPUploadDestinationMatches(folder, server, queue->mailbox) == FALSE ||
+  if(queue == NULL || (journal = GetIMAPUploadJournal(queue->kind)) == NULL ||
+     IMAPUploadDestinationMatches(folder, server, queue->mailbox) == FALSE ||
      queue->serverID != (unsigned int)server->id ||
      strcmp(queue->hostname, server->hostname) != 0 ||
      strcmp(queue->username, server->username) != 0 || queue->hostname[0] == '\0' ||
      queue->username[0] == '\0' || queue->mailbox[0] == '\0' ||
-     RestoreIMAPUploadQueue(folder) == FALSE)
+     RestoreIMAPUploadQueue(folder, journal) == FALSE)
     return FALSE;
   for(record = queue->records; record != NULL; record = record->next)
     if(ValidIMAPUploadRecord(record->filenameKey, record->phase, record->uidValidity, record->uid) == FALSE)
       return FALSE;
-  if(AddPath(filename, folder->Fullpath, IMAP_UPLOAD_FILE, sizeof(filename)) == NULL ||
-     AddPath(temporary, folder->Fullpath, IMAP_UPLOAD_TEMP, sizeof(temporary)) == NULL ||
-     AddPath(backup, folder->Fullpath, IMAP_UPLOAD_BACKUP, sizeof(backup)) == NULL)
+  if(AddPath(filename, folder->Fullpath, journal->filename, sizeof(filename)) == NULL ||
+     AddPath(temporary, folder->Fullpath, journal->temporary, sizeof(temporary)) == NULL ||
+     AddPath(backup, folder->Fullpath, journal->backup, sizeof(backup)) == NULL)
     return FALSE;
   if((fh = fopen(temporary, "w")) == NULL)
     return FALSE;
-  fprintf(fh, "YAM-IMAP-UPLOAD 1\nServerID=%u\nHostname=", queue->serverID);
+  fprintf(fh, "%s\nServerID=%u\nHostname=", journal->header, queue->serverID);
   WriteIMAPUploadHex(fh, queue->hostname);
   fputs("\nUsername=", fh);
   WriteIMAPUploadHex(fh, queue->username);
@@ -740,7 +783,7 @@ BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
       success = FALSE;
     if(success && Rename(temporary, filename) != DOSFALSE)
       return TRUE;
-    RestoreIMAPUploadQueue(folder);
+    RestoreIMAPUploadQueue(folder, journal);
   }
   remove(temporary);
   return FALSE;
@@ -930,8 +973,9 @@ static BOOL IMAPAppendCompleteLine(const char *line)
 }
 
 // The message stream must already contain the exact CRLF-normalized IMAP literal.
-struct IMAPAppendResult AppendIMAPMessageLiteral(struct Connection *conn, int *commandNumber,
-                                                 const char *mailbox, FILE *message)
+static struct IMAPAppendResult AppendIMAPMessageWithFlags(struct Connection *conn, int *commandNumber,
+                                                         const char *mailbox, FILE *message,
+                                                         const char *flags)
 {
   struct IMAPAppendResult result = { IMAP_APPEND_NOT_ATTEMPTED, 0, 0 };
   char command[SIZE_PATHFILE + 64];
@@ -963,7 +1007,7 @@ struct IMAPAppendResult AppendIMAPMessageLiteral(struct Connection *conn, int *c
   remaining = sizeof(command) - (size_t)length;
   if(AppendQuotedString(&cursor, &remaining, mailbox, TRUE) == FALSE)
     return result;
-  length = snprintf(cursor, remaining, "(\\Seen) {%lu}\r\n", (unsigned long)size);
+  length = snprintf(cursor, remaining, "(%s) {%lu}\r\n", flags, (unsigned long)size);
   if(length < 0 || (size_t)length >= remaining)
     return result;
 
@@ -1021,6 +1065,18 @@ struct IMAPAppendResult AppendIMAPMessageLiteral(struct Connection *conn, int *c
     }
   }
   return result;
+}
+
+struct IMAPAppendResult AppendIMAPMessageLiteral(struct Connection *conn, int *commandNumber,
+                                                 const char *mailbox, FILE *message)
+{
+  return AppendIMAPMessageWithFlags(conn, commandNumber, mailbox, message, "\\Seen");
+}
+
+struct IMAPAppendResult AppendIMAPDraftLiteral(struct Connection *conn, int *commandNumber,
+                                               const char *mailbox, FILE *message)
+{
+  return AppendIMAPMessageWithFlags(conn, commandNumber, mailbox, message, "\\Draft");
 }
 
 // The caller must hold the destination folder's IMAP lock for this entire operation.

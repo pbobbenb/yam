@@ -47,6 +47,12 @@ enum IMAPUploadPhase
   IMAP_UPLOAD_CONFIRMED
 };
 
+enum IMAPUploadQueueKind
+{
+  IMAP_UPLOAD_QUEUE_SENT,
+  IMAP_UPLOAD_QUEUE_DRAFT
+};
+
 struct IMAPUploadRecord
 {
   struct IMAPUploadRecord *next;
@@ -58,6 +64,7 @@ struct IMAPUploadRecord
 
 struct IMAPUploadQueue
 {
+  enum IMAPUploadQueueKind kind;
   unsigned int serverID;
   char hostname[SIZE_HOST];
   char username[SIZE_USERID];
@@ -220,6 +227,9 @@ enum IMAPIdleWorkerResult
 #define IMAP_UPLOAD_FILE ".imap-upload"
 #define IMAP_UPLOAD_BACKUP ".imap-upload.bak"
 #define IMAP_UPLOAD_TEMP ".imap-upload.tmp"
+#define IMAP_DRAFT_UPLOAD_FILE ".imap-draft-upload"
+#define IMAP_DRAFT_UPLOAD_BACKUP ".imap-draft-upload.bak"
+#define IMAP_DRAFT_UPLOAD_TEMP ".imap-draft-upload.tmp"
 #define IMAP_SYNC_BUSY 2
 
 void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
@@ -231,8 +241,13 @@ BOOL TestIMAPConnection(struct MailServerNode *msn);
 BOOL PrepareIMAPSentMessage(FILE *source, FILE *destination);
 struct IMAPAppendResult AppendIMAPMessageLiteral(struct Connection *conn, int *commandNumber,
                                                  const char *mailbox, FILE *message);
+struct IMAPAppendResult AppendIMAPDraftLiteral(struct Connection *conn, int *commandNumber,
+                                               const char *mailbox, FILE *message);
 BOOL LoadIMAPUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
                          const char *mailbox, struct IMAPUploadQueue *queue);
+// Draft keys must identify immutable snapshots, not files that can be edited in place.
+BOOL LoadIMAPDraftUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
+                              const char *mailbox, struct IMAPUploadQueue *queue);
 BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
                          const struct IMAPUploadQueue *queue);
 void FreeIMAPUploadQueue(struct IMAPUploadQueue *queue);

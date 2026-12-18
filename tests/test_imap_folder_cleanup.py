@@ -75,6 +75,9 @@ typedef int BOOL;
 #define IMAP_UPLOAD_FILE ".imap-upload"
 #define IMAP_UPLOAD_BACKUP ".imap-upload.bak"
 #define IMAP_UPLOAD_TEMP ".imap-upload.tmp"
+#define IMAP_DRAFT_UPLOAD_FILE ".imap-draft-upload"
+#define IMAP_DRAFT_UPLOAD_BACKUP ".imap-draft-upload.bak"
+#define IMAP_DRAFT_UPLOAD_TEMP ".imap-draft-upload.tmp"
 #define DOSFALSE 0
 #define W(...) ((void)0)
 struct Folder { const char *Fullpath; };
@@ -105,16 +108,20 @@ int main(void) {
   put("old/.imap-sync"); put("old/.imap-sync.bak");
   put("old/.imap-uid-map"); put("old/.imap-uid-map.bak");
   put("old/.imap-upload"); put("old/.imap-upload.bak");
+  put("old/.imap-draft-upload"); put("old/.imap-draft-upload.bak");
   assert(MoveIMAPSyncFiles(&new, &old));
   assert(FileExists("new/.imap-sync") && FileExists("new/.imap-sync.bak"));
   assert(FileExists("new/.imap-uid-map") && FileExists("new/.imap-uid-map.bak"));
   assert(FileExists("new/.imap-upload") && FileExists("new/.imap-upload.bak"));
+  assert(FileExists("new/.imap-draft-upload") && FileExists("new/.imap-draft-upload.bak"));
   assert(!FileExists("old/.imap-sync"));
   fail_rename = 1; put("old/.imap-sync.tmp"); put("old/.imap-uid-map.tmp"); put("old/.imap-upload.tmp");
+  put("old/.imap-draft-upload.tmp");
   assert(MoveIMAPSyncFiles(&new, &old));
   assert(FileExists("new/.imap-sync.tmp") && !FileExists("old/.imap-sync.tmp"));
   assert(FileExists("new/.imap-uid-map.tmp") && !FileExists("old/.imap-uid-map.tmp"));
   assert(FileExists("new/.imap-upload.tmp") && !FileExists("old/.imap-upload.tmp"));
+  assert(FileExists("new/.imap-draft-upload.tmp") && !FileExists("old/.imap-draft-upload.tmp"));
   put("old/.imap-sync");
   assert(!CanMoveIMAPSyncFiles(&new, &old));
   assert(!MoveIMAPSyncFiles(&new, &old) && FileExists("old/.imap-sync"));
@@ -350,7 +357,8 @@ int main(int argc, char **argv) {
         header = (ROOT / "src/tcp/imap.h").read_text()
         constants = "\n".join(
             line for line in header.splitlines()
-            if line.startswith(("#define IMAP_STATE_", "#define IMAP_UID_MAP_", "#define IMAP_UPLOAD_"))
+            if line.startswith(("#define IMAP_STATE_", "#define IMAP_UID_MAP_",
+                                "#define IMAP_UPLOAD_", "#define IMAP_DRAFT_UPLOAD_"))
         )
         harness = r'''
 #include <dirent.h>
@@ -424,6 +432,7 @@ int main(int argc, char **argv) {
             for name in (".imap-sync", ".imap-sync.bak", ".imap-sync.tmp",
                          ".imap-uid-map", ".imap-uid-map.bak", ".imap-uid-map.tmp",
                          ".imap-upload", ".imap-upload.bak", ".imap-upload.tmp",
+                         ".imap-draft-upload", ".imap-draft-upload.bak", ".imap-draft-upload.tmp",
                          ".fconfig", ".index", "message"):
                 (mailbox / name).write_text("data")
             subprocess.run([str(executable), str(mailbox)], check=True)
