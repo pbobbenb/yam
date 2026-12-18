@@ -10053,6 +10053,14 @@ msgstr ""
 "If enabled, YAM saves drafts on the selected IMAP server. The local draft\n"
 "is kept when the server upload fails or its result is uncertain."
 
+msgctxt "MSG_CO_IDENTITY_UPLOADDRAFT_PAUSED (2621//)"
+msgid "Save drafts on the server (temporarily unavailable)."
+msgstr "Save drafts on the server (temporarily unavailable)."
+
+msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_PAUSED (2622//)"
+msgid "Server draft uploads are temporarily unavailable. This draft was saved locally only."
+msgstr "Server draft uploads are temporarily unavailable. This draft was saved locally only."
+
 #. FOLDER
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_WARNING (2598//)"
 msgid "The message was sent, but its copy in the IMAP 'Sent' folder could not be confirmed. Check the server before retrying."

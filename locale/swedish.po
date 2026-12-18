@@ -11675,6 +11675,14 @@ msgstr ""
 "Om aktiverat sparar YAM utkast på den valda IMAP-servern. Det lokala\n"
 "utkastet behålls om uppladdningen misslyckas eller resultatet är osäkert."
 
+msgctxt "MSG_CO_IDENTITY_UPLOADDRAFT_PAUSED (2621//)"
+msgid "Save drafts on the server (temporarily unavailable)."
+msgstr "Spara utkast på servern (tillfälligt otillgängligt)."
+
+msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_PAUSED (2622//)"
+msgid "Server draft uploads are temporarily unavailable. This draft was saved locally only."
+msgstr "Uppladdning av utkast till servern är tillfälligt otillgänglig. Utkastet sparades endast lokalt."
+
 #. FOLDER
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_WARNING (2598//)"
 msgid ""

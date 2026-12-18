@@ -55,6 +55,7 @@
 
 #define IMAP_RESPONSE_LINE_SIZE 8192
 #define IMAP_UID_BATCH_SIZE 100
+#define IMAP_DRAFT_UPLOADS_ENABLED FALSE
 
 struct IMAPMailbox
 {
@@ -85,6 +86,11 @@ struct IMAPSyncState
   BOOL uidMapDirty;
   BOOL uidMapRebuilding;
 };
+
+static BOOL LoadIMAPSyncState(const struct MailServerNode *msn, const char *mailbox,
+                              const struct Folder *folder, struct IMAPSyncState *state);
+static BOOL LoadIMAPUIDMap(const struct Folder *folder, struct IMAPSyncState *state);
+static void FreeIMAPUIDMappings(struct IMAPSyncState *state);
 
 struct IMAPSelection
 {
@@ -3330,6 +3336,13 @@ enum IMAPUploadExecutionStatus UploadIMAPDraftMail(
      folderID == 0 || snapshotKey == NULL || snapshotKey[0] == '\0')
     return execution;
 
+  // Draft upload is paused until snapshot preparation and conflict handling are safe.
+  if(IMAP_DRAFT_UPLOADS_ENABLED == FALSE)
+  {
+    W(DBF_NET, "IMAP draft upload is temporarily unavailable");
+    return IMAP_UPLOAD_PREPARATION_ERROR;
+  }
+
   memset(&request, 0, sizeof(request));
   request.server = server;
   request.mailbox = mailbox;
@@ -3364,6 +3377,12 @@ enum IMAPUploadExecutionStatus ProcessPendingIMAPDraftUploads(
 
   if(server == NULL || mailbox == NULL || mailbox[0] == '\0' || folderID == 0)
     return IMAP_UPLOAD_EXECUTION_ERROR;
+
+  if(IMAP_DRAFT_UPLOADS_ENABLED == FALSE)
+  {
+    W(DBF_NET, "pending IMAP draft uploads are temporarily unavailable");
+    return IMAP_UPLOAD_PREPARATION_ERROR;
+  }
 
   memset(&request, 0, sizeof(request));
   request.server = server;

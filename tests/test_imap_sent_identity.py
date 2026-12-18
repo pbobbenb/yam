@@ -24,15 +24,19 @@ class IMAPSentIdentityTest(unittest.TestCase):
         self.assertIn('ID%02d.UploadDraftMail', config)
         self.assertIn("CH_IDENTITY_UPLOADDRAFTMAIL", ui)
         self.assertIn("uin->uploadDraftMail = GetMUICheck", ui)
-        self.assertIn("uin == NULL || uin->incomingType != MST_IMAP", ui)
-        self.assertIn("QueueLocalDraftSnapshot(obj, wmData->identity, newMailFile)", write)
-        self.assertIn("TT_UploadIMAPDraft_SnapshotKey", write)
-        self.assertIn("MoveServerDraftToTrash(obj, wmData->draftMail)", write)
-        self.assertIn("wmData->draftMail->Folder->imapIconType == FT_DRAFTS", write)
+        self.assertIn("set(data->CH_IDENTITY_UPLOADDRAFTMAIL, MUIA_Disabled, TRUE)", ui)
+        self.assertIn("MSG_CO_IDENTITY_UPLOADDRAFT_PAUSED", ui)
+        pop_page = ui[ui.index("Child, PG_SENT_FOLDERS = PageGroup"):
+                      ui.index("Child, CH_IDENTITY_UPLOADDRAFTMAIL = MakeCheck")]
+        self.assertIn("CH_IDENTITY_SAVESENTMAIL = MakeCheck", pop_page)
+        self.assertIn("PO_IDENTITY_POP_SENTFOLDER = FolderRequestPopupObject", pop_page)
+        self.assertIn("MSG_CO_IMAP_DRAFT_UPLOAD_PAUSED", write)
+        self.assertNotIn("QueueLocalDraftSnapshot(", write)
+        self.assertNotIn("MoveServerDraftToTrash(", write)
         self.assertIn("case TA_UploadIMAPDraft:", threads)
         self.assertIn("UploadIMAPDraftMail(msn,", threads)
         self.assertIn("TT_UploadIMAPDraft_SnapshotKey", thread_header)
-        self.assertIn('Type == FT_DRAFTS || (folder)->imapIconType == FT_DRAFTS', folder)
+        self.assertIn("#define isDraftsFolder(folder)      ((folder) != NULL && (folder)->Type == FT_DRAFTS)", folder)
 
     def test_imap_defaults_to_keep_sent_mail(self):
         source = (ROOT / "src/mui/WriteWindow.c").read_text()
@@ -258,7 +262,7 @@ int main(void) {
         self.assertIn("CH_IDENTITY_UPLOADSENTMAIL = MakeCheck", config_page)
         self.assertIn("nnset(data->CH_IDENTITY_UPLOADSENTMAIL,MUIA_Selected,                    uin->uploadSentMail)", config_page)
         self.assertIn("uin->uploadSentMail = GetMUICheck(data->CH_IDENTITY_UPLOADSENTMAIL)", config_page)
-        self.assertIn("uin == NULL,\n    data->CH_IDENTITY_UPLOADSENTMAIL,\n    data->CH_IDENTITY_UPLOADDRAFTMAIL,\n    data->PO_IDENTITY_ALTSENTFOLDER", config_page)
+        self.assertIn("uin == NULL,\n    data->CH_IDENTITY_UPLOADSENTMAIL,\n    data->PO_IDENTITY_ALTSENTFOLDER", config_page)
         self.assertNotIn("CH_IDENTITY_ALTSENTFOLDER", config_page)
         self.assertIn("uin->sentFolderID = xget(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID)", config_page)
         section = config_page[config_page.index("Child, CH_IDENTITY_UPLOADSENTMAIL = MakeCheck"):

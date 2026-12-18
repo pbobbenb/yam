@@ -14,6 +14,8 @@ class IMAPUploadExecutionTest(unittest.TestCase):
         source = (ROOT / "src/tcp/imap.c").read_text()
         code = source[source.index("static enum IMAPUploadExecutionStatus UploadIMAPSentMailInternal("):
                       source.index("static BOOL\nReconcileIMAPStatus(")]
+        draft_switch = next(line for line in source.splitlines()
+                            if line.startswith("#define IMAP_DRAFT_UPLOADS_ENABLED "))
         harness = r'''
 #include <assert.h>
 #include <stdio.h>
@@ -23,6 +25,8 @@ typedef int BOOL;
 #define TRUE 1
 #define FALSE 0
 #define IMAP_SYNC_BUSY 2
+#define IMAP_DRAFT_UPLOADS_ENABLED FALSE
+#define W(...) ((void)0)
 enum IMAPAppendStatus { IMAP_APPEND_NOT_ATTEMPTED, IMAP_APPEND_UNKNOWN, IMAP_APPEND_CONFIRMED };
 enum IMAPUploadPhase { IMAP_UPLOAD_PENDING };
 enum IMAPUploadExecutionStatus {
@@ -56,7 +60,7 @@ static size_t strlcpy(char *dst, const char *src, size_t size) {
   return len;
 }
 static struct IMAPUIDMapping mapping;
-static int begin_result, prepare_ok, end_ok, locked, prepares, executions, ends, mapped, expectedRetry;
+static int begin_result, prepare_ok, end_ok, locked, prepares, executions, ends, mapped, expectedRetry, loads;
 static enum IMAPUploadExecutionStatus execution_result;
 static enum IMAPAppendStatus append_status;
 static struct IMAPUIDMapping *FindIMAPFilenameMapping(const struct IMAPSyncState *state,
@@ -105,7 +109,7 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
 }
 static BOOL LoadIMAPDraftUploadQueue(struct Folder *folder, struct MailServerNode *server,
                                      const char *mailbox, struct IMAPUploadQueue *queue) {
-  (void)folder; (void)server; (void)mailbox; queue->records = NULL; return TRUE;
+  (void)folder; (void)server; (void)mailbox; loads++; queue->records = NULL; return TRUE;
 }
 static void FreeIMAPUploadQueue(struct IMAPUploadQueue *queue) { queue->records = NULL; }
 '''
@@ -117,6 +121,13 @@ int main(void) {
   enum IMAPUploadExecutionStatus status;
   BOOL cleaned;
   temp.FP = tmpfile(); assert(temp.FP);
+  result.status = IMAP_APPEND_CONFIRMED;
+  assert(UploadIMAPDraftMail(&server, "Drafts", 12, "abcdefghijkl.001,",
+                             &result, &cleaned) == IMAP_UPLOAD_PREPARATION_ERROR);
+  assert(result.status == IMAP_APPEND_NOT_ATTEMPTED && cleaned);
+  assert(!locked && !prepares && !executions && !ends);
+  assert(ProcessPendingIMAPDraftUploads(&server, "Drafts", 12) == IMAP_UPLOAD_PREPARATION_ERROR);
+  assert(!locked && !prepares && !executions && !ends && !loads);
   assert(UploadIMAPSentMail(&server, "Sent", 12, &mail, NULL, &cleaned) == IMAP_UPLOAD_EXECUTION_ERROR);
   assert(UploadIMAPSentMail(&server, "", 12, &mail, &result, &cleaned) == IMAP_UPLOAD_EXECUTION_ERROR);
   assert(cleaned);
@@ -155,7 +166,8 @@ int main(void) {
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "test.c"
             executable = pathlib.Path(tmp) / "test"
-            path.write_text(harness + code + main)
+            path.write_text(harness.replace("#define IMAP_DRAFT_UPLOADS_ENABLED FALSE",
+                                            draft_switch) + code + main)
             subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra",
                             "-Wdeclaration-after-statement", "-Werror",
                             str(path), "-o", str(executable)], check=True)

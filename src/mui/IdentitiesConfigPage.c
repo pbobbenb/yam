@@ -341,11 +341,6 @@ OVERLOAD(OM_NEW)
                   NoFrame,
                   Child, VGroup,
                     Child, HGroup,
-                      Child, CH_IDENTITY_UPLOADDRAFTMAIL = MakeCheck(tr(MSG_CO_IDENTITY_UPLOADDRAFTMAIL)),
-                      Child, LLabel1(tr(MSG_CO_IDENTITY_UPLOADDRAFTMAIL)),
-                      Child, HSpace(0),
-                    End,
-                    Child, HGroup,
                       Child, CH_IDENTITY_SAVESENTMAIL = MakeCheck(tr(MSG_CO_IDENTITY_SAVESENTMAIL)),
                       Child, LLabel1(tr(MSG_CO_IDENTITY_SAVESENTMAIL)),
                       Child, HSpace(0),
@@ -356,6 +351,11 @@ OVERLOAD(OM_NEW)
                     End,
                   End,
                   Child, VGroup,
+                    Child, HGroup,
+                      Child, CH_IDENTITY_UPLOADDRAFTMAIL = MakeCheck(tr(MSG_CO_IDENTITY_UPLOADDRAFT_PAUSED)),
+                      Child, LLabel1(tr(MSG_CO_IDENTITY_UPLOADDRAFT_PAUSED)),
+                      Child, HSpace(0),
+                    End,
                     Child, HGroup,
                       Child, CH_IDENTITY_UPLOADSENTMAIL = MakeCheck(tr(MSG_CO_IDENTITY_UPLOADSENTMAIL)),
                       Child, LLabel1(tr(MSG_CO_IDENTITY_UPLOADSENTMAIL)),
@@ -831,11 +831,9 @@ DECLARE(IdentityToGUI)
 
   DoMethod(_win(obj), MUIM_MultiSet, MUIA_Disabled, uin == NULL,
     data->CH_IDENTITY_UPLOADSENTMAIL,
-    data->CH_IDENTITY_UPLOADDRAFTMAIL,
     data->PO_IDENTITY_ALTSENTFOLDER,
     NULL);
-  set(data->CH_IDENTITY_UPLOADDRAFTMAIL, MUIA_Disabled,
-      uin == NULL || uin->incomingType != MST_IMAP);
+  set(data->CH_IDENTITY_UPLOADDRAFTMAIL, MUIA_Disabled, TRUE);
   set(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_Disabled, uin == NULL || uin->saveSentMail == FALSE);
 
   RETURN(0);
