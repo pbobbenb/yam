@@ -31,6 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <proto/codesets.h>
 #include <proto/dos.h>
 #include <proto/icon.h>
 #include <proto/muimaster.h>
@@ -957,6 +958,140 @@ static struct Folder *EnsureIMAPGroup(const char *key, const char *name, struct 
   return group;
 }
 
+// Decode IMAP modified UTF-7 into UTF-8; mailbox identifiers remain unchanged.
+static BOOL DecodeIMAPMailboxUTF8(const char *src, char *dst, size_t size)
+{
+  static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+,";
+  size_t used = 0;
+
+  while(*src != '\0')
+  {
+    if(*src != '&')
+    {
+      unsigned char c = (unsigned char)*src++;
+      if(c < 0x20 || c >= 0x7f || used + 1 >= size)
+        return FALSE;
+      dst[used++] = (char)c;
+    }
+    else if(src[1] == '-')
+    {
+      if(used + 1 >= size)
+        return FALSE;
+      dst[used++] = '&';
+      src += 2;
+    }
+    else
+    {
+      unsigned int bits = 0, bitCount = 0, firstByte = 0, highSurrogate = 0;
+      BOOL haveByte = FALSE, haveUnit = FALSE;
+
+      src++;
+      while(*src != '\0' && *src != '-')
+      {
+        const char *digit = strchr(alphabet, *src++);
+        if(digit == NULL)
+          return FALSE;
+        bits = (bits << 6) | (unsigned int)(digit - alphabet);
+        bitCount += 6;
+        if(bitCount >= 8)
+        {
+          unsigned int byte;
+          bitCount -= 8;
+          byte = (bits >> bitCount) & 0xff;
+          bits &= (1U << bitCount) - 1;
+          if(haveByte == FALSE)
+          {
+            firstByte = byte;
+            haveByte = TRUE;
+          }
+          else
+          {
+            unsigned int codepoint = (firstByte << 8) | byte;
+            haveByte = FALSE;
+            haveUnit = TRUE;
+            if(codepoint >= 0xd800 && codepoint <= 0xdbff)
+            {
+              if(highSurrogate != 0)
+                return FALSE;
+              highSurrogate = codepoint;
+              continue;
+            }
+            if(codepoint >= 0xdc00 && codepoint <= 0xdfff)
+            {
+              if(highSurrogate == 0)
+                return FALSE;
+              codepoint = 0x10000 + ((highSurrogate - 0xd800) << 10) + (codepoint - 0xdc00);
+              highSurrogate = 0;
+            }
+            else if(highSurrogate != 0 || codepoint < 0x20 || codepoint == 0x7f)
+              return FALSE;
+
+            if(codepoint < 0x80)
+            {
+              if(used + 1 >= size) return FALSE;
+              dst[used++] = (char)codepoint;
+            }
+            else if(codepoint < 0x800)
+            {
+              if(used + 2 >= size) return FALSE;
+              dst[used++] = (char)(0xc0 | (codepoint >> 6));
+              dst[used++] = (char)(0x80 | (codepoint & 0x3f));
+            }
+            else if(codepoint < 0x10000)
+            {
+              if(used + 3 >= size) return FALSE;
+              dst[used++] = (char)(0xe0 | (codepoint >> 12));
+              dst[used++] = (char)(0x80 | ((codepoint >> 6) & 0x3f));
+              dst[used++] = (char)(0x80 | (codepoint & 0x3f));
+            }
+            else
+            {
+              if(used + 4 >= size) return FALSE;
+              dst[used++] = (char)(0xf0 | (codepoint >> 18));
+              dst[used++] = (char)(0x80 | ((codepoint >> 12) & 0x3f));
+              dst[used++] = (char)(0x80 | ((codepoint >> 6) & 0x3f));
+              dst[used++] = (char)(0x80 | (codepoint & 0x3f));
+            }
+          }
+        }
+      }
+      if(*src != '-' || haveUnit == FALSE || haveByte || highSurrogate != 0 ||
+         bitCount >= 6 || bits != 0)
+        return FALSE;
+      src++;
+    }
+  }
+  if(used >= size)
+    return FALSE;
+  dst[used] = '\0';
+  return TRUE;
+}
+
+static void DecodeIMAPDisplayName(const char *mailbox, char *name, size_t size)
+{
+  char utf8[SIZE_PATHFILE * 2];
+  char *local;
+
+  if(DecodeIMAPMailboxUTF8(mailbox, utf8, sizeof(utf8)) == FALSE)
+  {
+    W(DBF_GUI, "invalid modified UTF-7 mailbox name");
+    strlcpy(name, mailbox, size);
+  }
+  else if((local = CodesetsUTF8ToStr(CSA_Source, utf8,
+                                     CSA_DestCodeset, G->localCodeset,
+                                     CSA_MapForeignChars, C->MapForeignChars,
+                                     TAG_DONE)) != NULL)
+  {
+    strlcpy(name, local, size);
+    CodesetsFreeA(local, NULL);
+  }
+  else
+  {
+    W(DBF_GUI, "could not convert IMAP mailbox name to local codeset");
+    strlcpy(name, mailbox, size);
+  }
+}
+
 // Use the same translations as YAM's local standard folders.
 static const char *IMAPDisplayName(ULONG kind, const char *leaf)
 {
@@ -1150,6 +1285,7 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
   char path[SIZE_PATHFILE];
   char name[SIZE_NAME];
   char groupName[SIZE_NAME];
+  char decodedName[SIZE_NAME];
   char prefix[SIZE_PATHFILE];
   char *cursor;
   char *leaf;
@@ -1184,7 +1320,8 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
       goto out;
     BuildIMAPFolderNames(msg->msn, prefix, path, sizeof(path), name, sizeof(name));
     parentMailbox = FindIMAPMailboxFolder(msg->msn, account, prefix, delimiter);
-    displayName = component;
+    DecodeIMAPDisplayName(component, decodedName, sizeof(decodedName));
+    displayName = decodedName;
     if(parentMailbox != NULL)
     {
       ULONG kind;
@@ -1200,10 +1337,16 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
     }
     if((group = EnsureIMAPGroup(path, displayName, group)) == NULL)
       goto out;
-    displayName = parentMailbox != NULL ? parentMailbox->Name : component;
-    if(parentMailbox != NULL && strcmp(parentMailbox->Name, component) != 0 &&
-       (strcmp(parentMailbox->Name, prefix) == 0 || strcmp(parentMailbox->Name, name) == 0))
-      displayName = component;
+    if(strcmp(group->Name, component) == 0 && strcmp(group->Name, displayName) != 0)
+    {
+      strlcpy(group->Name, displayName, sizeof(group->Name));
+      DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_NListtree_Rename, group->Treenode, group->Name, MUIF_NONE);
+    }
+    displayName = parentMailbox != NULL ? parentMailbox->Name : decodedName;
+    if(parentMailbox != NULL &&
+       (strcmp(parentMailbox->Name, component) == 0 || strcmp(parentMailbox->Name, prefix) == 0 ||
+        strcmp(parentMailbox->Name, name) == 0))
+      displayName = decodedName;
     if(parentMailbox != NULL &&
        PlaceIMAPFolder(parentMailbox, account, previous, group, prefix, component, name,
                        displayName) == FALSE)
@@ -1214,7 +1357,8 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
 
   if(*leaf == '\0')
     goto out;
-  displayName = IMAPDisplayName(msg->kind, leaf);
+  DecodeIMAPDisplayName(leaf, decodedName, sizeof(decodedName));
+  displayName = IMAPDisplayName(msg->kind, decodedName);
   BuildIMAPFolderNames(msg->msn, msg->mailbox, path, sizeof(path), name, sizeof(name));
   if((folder = FindIMAPMailboxFolder(msg->msn, account, msg->mailbox, delimiter)) == NULL)
   {

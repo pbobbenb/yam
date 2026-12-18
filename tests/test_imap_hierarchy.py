@@ -26,6 +26,37 @@ def run_c(source):
 
 
 class IMAPHierarchyTest(unittest.TestCase):
+    def test_modified_utf7_mailbox_decoding(self):
+        source = (ROOT / "src/mui/YAMApplication.c").read_text()
+        code = section(source, "static BOOL DecodeIMAPMailboxUTF8(",
+                       "static void DecodeIMAPDisplayName(")
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+#include <string.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+'''
+        main = r'''
+int main(void) {
+  char out[128];
+  assert(DecodeIMAPMailboxUTF8("Skr&AOQ-ppost", out, sizeof(out)));
+  assert(!strcmp(out, "Skr\xc3\xa4ppost"));
+  assert(DecodeIMAPMailboxUTF8("A &- B", out, sizeof(out)));
+  assert(!strcmp(out, "A & B"));
+  assert(DecodeIMAPMailboxUTF8("&2D3eAA-", out, sizeof(out)));
+  assert(!strcmp(out, "\xf0\x9f\x98\x80"));
+  assert(!DecodeIMAPMailboxUTF8("&AOQ", out, sizeof(out)));
+  assert(!DecodeIMAPMailboxUTF8("&AOR-", out, sizeof(out)));
+  assert(!DecodeIMAPMailboxUTF8("&2AA-", out, sizeof(out)));
+  assert(!DecodeIMAPMailboxUTF8("&AAA-", out, sizeof(out)));
+  assert(!DecodeIMAPMailboxUTF8("Skr&AOQ-ppost", out, 4));
+  return 0;
+}
+'''
+        run_c(harness + code + main)
+
     def test_list_retains_server_hierarchy_delimiter(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         code = section(source, "static char *ParseIMAPString(",
@@ -177,9 +208,28 @@ enum FType { FT_X };
 static const char *const FolderName[FT_NUM] = { "incoming", "sent", NULL };
 static char renamed_from[SIZE_PATHFILE], renamed_to[SIZE_PATHFILE];
 struct Msg { const struct MailServerNode *msn; const char *mailbox; unsigned long delimiter, kind; };
-struct Global { struct FolderNode *folders; struct { struct { void *LT_FOLDERS; } GUI; } *MA; };
+struct Global { struct FolderNode *folders; struct { struct { void *LT_FOLDERS; } GUI; } *MA; void *localCodeset; };
 static struct Global global;
 static struct Global *G = &global;
+static struct { int MapForeignChars; } config, *C = &config;
+#define CSA_Source 1
+#define CSA_DestCodeset 2
+#define CSA_MapForeignChars 3
+#define TAG_DONE 0
+#define DBF_GUI 0
+#define W(...) ((void)0)
+static char *CodesetsUTF8ToStr(int tag, const char *src, ...) {
+  char *out = malloc(strlen(src) + 1), *p = out;
+  assert(tag == CSA_Source && out);
+  while (*src) {
+    if ((unsigned char)src[0] == 0xc3 && (unsigned char)src[1] == 0xa4) {
+      *p++ = (char)0xe4; src += 2;
+    } else *p++ = *src++;
+  }
+  *p = 0;
+  return out;
+}
+static void CodesetsFreeA(void *p, void *tags) { (void)tags; free(p); }
 #define ForEachFolderNode(list, node) for ((node) = (list); (node); (node) = (node)->next)
 #define LockFolderListShared(x) ((void)0)
 #define LockFolderList(x) ((void)0)
@@ -377,6 +427,23 @@ int main(void) {
   fau->imapEditing = TRUE;
   assert(!EnsureIMAPFolder(&msg));
   fau->imapEditing = FALSE;
+  /* Existing encoded names are corrected without changing their server identity. */
+  msg.mailbox = "Skr&AOQ-ppost";
+  assert(FO_CreateFolder(FT_CUSTOM, "Account/Skr&AOQ-ppost", "Skr&AOQ-ppost"));
+  fau = FO_GetFolderByPath("Account/Skr&AOQ-ppost", NULL); fau->marker = 321;
+  assert((struct Folder *)EnsureIMAPFolder(&msg) == fau);
+  assert(!strcmp(fau->Name, "Skr\xe4ppost") && fau->marker == 321);
+  assert(!strcmp(fau->imapMailbox, "Skr&AOQ-ppost"));
+  assert(!strcmp(fau->Path, "Account/Skr&AOQ-ppost"));
+  group = EnsureIMAPGroup("key:Skr&AOQ-ppost", "Skr&AOQ-ppost", account);
+  assert(group);
+  msg.mailbox = "Skr&AOQ-ppost.Child";
+  assert(EnsureIMAPFolder(&msg));
+  assert(!strcmp(group->Name, "Skr\xe4ppost"));
+  strlcpy(fau->Name, "Custom name", sizeof(fau->Name));
+  msg.mailbox = "Skr&AOQ-ppost";
+  assert((struct Folder *)EnsureIMAPFolder(&msg) == fau);
+  assert(!strcmp(fau->Name, "Custom name"));
   generated_id = 0;
   msg.mailbox = "Zero ID";
   fau = (struct Folder *)EnsureIMAPFolder(&msg);
