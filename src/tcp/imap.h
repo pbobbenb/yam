@@ -53,6 +53,17 @@ enum IMAPUploadQueueKind
   IMAP_UPLOAD_QUEUE_DRAFT
 };
 
+enum IMAPDraftUploadReadiness
+{
+  IMAP_DRAFT_UPLOAD_INVALID,
+  IMAP_DRAFT_UPLOAD_READY,
+  IMAP_DRAFT_UPLOAD_WAIT_PREDECESSOR,
+  IMAP_DRAFT_UPLOAD_UNCERTAIN,
+  IMAP_DRAFT_UPLOAD_UNRESOLVED_PREDECESSOR,
+  IMAP_DRAFT_UPLOAD_UIDVALIDITY_CHANGED,
+  IMAP_DRAFT_UPLOAD_ALREADY_CONFIRMED
+};
+
 struct IMAPUploadRecord
 {
   struct IMAPUploadRecord *next;
@@ -60,6 +71,11 @@ struct IMAPUploadRecord
   enum IMAPUploadPhase phase;
   unsigned long uidValidity;
   unsigned long uid;
+  char draftKey[18];
+  unsigned long revision;
+  unsigned long previousRevision;
+  unsigned long previousUidValidity;
+  unsigned long previousUid;
 };
 
 struct IMAPUploadQueue
@@ -253,7 +269,16 @@ BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
 void FreeIMAPUploadQueue(struct IMAPUploadQueue *queue);
 BOOL SetIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey,
                          enum IMAPUploadPhase phase, unsigned long uidValidity, unsigned long uid);
-void RemoveIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey);
+BOOL SetIMAPDraftUploadRecord(struct IMAPUploadQueue *queue, const char *snapshotKey,
+                              const char *draftKey, unsigned long revision,
+                              unsigned long previousRevision,
+                              unsigned long previousUidValidity, unsigned long previousUid,
+                              enum IMAPUploadPhase phase, unsigned long uidValidity,
+                              unsigned long uid);
+// READY only identifies the previous UID; the caller must still check it on the server.
+enum IMAPDraftUploadReadiness GetIMAPDraftUploadReadiness(const struct IMAPUploadQueue *queue,
+    const char *snapshotKey, unsigned long selectedUidValidity, unsigned long *previousUid);
+BOOL RemoveIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey);
 // Retain the mail and server configuration for this call. Check both the
 // execution and APPEND result; retry unknown results only after explicit confirmation.
 enum IMAPUploadExecutionStatus UploadIMAPSentMail(

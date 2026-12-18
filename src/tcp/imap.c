@@ -444,7 +444,8 @@ BOOL SetIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey,
 {
   struct IMAPUploadRecord *record;
 
-  if(queue == NULL || ValidIMAPUploadRecord(filenameKey, phase, uidValidity, uid) == FALSE)
+  if(queue == NULL || queue->kind != IMAP_UPLOAD_QUEUE_SENT ||
+     ValidIMAPUploadRecord(filenameKey, phase, uidValidity, uid) == FALSE)
     return FALSE;
   for(record = queue->records; record != NULL; record = record->next)
     if(strcmp(record->filenameKey, filenameKey) == 0)
@@ -463,21 +464,153 @@ BOOL SetIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey,
   return TRUE;
 }
 
-void RemoveIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey)
+static BOOL ValidIMAPDraftUploadDetails(const char *draftKey, unsigned long revision,
+                                        unsigned long previousRevision,
+                                        unsigned long previousUidValidity, unsigned long previousUid)
+{
+  return ValidIMAPUploadRecord(draftKey, IMAP_UPLOAD_CONFIRMED, previousUidValidity, previousUid) &&
+         revision != 0 && (revision & ~0xffffffffUL) == 0 &&
+         previousRevision < revision &&
+         (previousRevision == 0 || previousUid == 0);
+}
+
+BOOL SetIMAPDraftUploadRecord(struct IMAPUploadQueue *queue, const char *snapshotKey,
+                              const char *draftKey, unsigned long revision,
+                              unsigned long previousRevision,
+                              unsigned long previousUidValidity, unsigned long previousUid,
+                              enum IMAPUploadPhase phase, unsigned long uidValidity,
+                              unsigned long uid)
+{
+  struct IMAPUploadRecord *record;
+  struct IMAPUploadRecord *existing = NULL;
+
+  if(queue == NULL || queue->kind != IMAP_UPLOAD_QUEUE_DRAFT ||
+     ValidIMAPUploadRecord(snapshotKey, phase, uidValidity, uid) == FALSE ||
+     ValidIMAPDraftUploadDetails(draftKey, revision, previousRevision,
+                                 previousUidValidity, previousUid) == FALSE)
+    return FALSE;
+  for(record = queue->records; record != NULL; record = record->next)
+  {
+    if(strcmp(record->filenameKey, snapshotKey) == 0)
+      existing = record;
+    else if(strcmp(record->draftKey, draftKey) == 0 && record->revision == revision)
+      return FALSE;
+  }
+  if(existing != NULL)
+  {
+    if(strcmp(existing->draftKey, draftKey) != 0 || existing->revision != revision ||
+       existing->previousRevision != previousRevision ||
+       existing->previousUidValidity != previousUidValidity || existing->previousUid != previousUid ||
+       (existing->phase == IMAP_UPLOAD_CONFIRMED &&
+        (phase != IMAP_UPLOAD_CONFIRMED || existing->uidValidity != uidValidity || existing->uid != uid)) ||
+       (existing->phase == IMAP_UPLOAD_UNCERTAIN && phase == IMAP_UPLOAD_PENDING))
+      return FALSE;
+  }
+  else
+  {
+    if((existing = calloc(1, sizeof(*existing))) == NULL)
+      return FALSE;
+    strlcpy(existing->filenameKey, snapshotKey, sizeof(existing->filenameKey));
+    strlcpy(existing->draftKey, draftKey, sizeof(existing->draftKey));
+    existing->revision = revision;
+    existing->previousRevision = previousRevision;
+    existing->previousUidValidity = previousUidValidity;
+    existing->previousUid = previousUid;
+    existing->next = queue->records;
+    queue->records = existing;
+  }
+  existing->phase = phase;
+  existing->uidValidity = uidValidity;
+  existing->uid = uid;
+  return TRUE;
+}
+
+enum IMAPDraftUploadReadiness GetIMAPDraftUploadReadiness(const struct IMAPUploadQueue *queue,
+    const char *snapshotKey, unsigned long selectedUidValidity, unsigned long *previousUid)
+{
+  const struct IMAPUploadRecord *record;
+  const struct IMAPUploadRecord *predecessor = NULL;
+  const struct IMAPUploadRecord *candidate;
+  unsigned long validity, uid;
+
+  if(previousUid == NULL)
+    return IMAP_DRAFT_UPLOAD_INVALID;
+  *previousUid = 0;
+  if(queue == NULL || queue->kind != IMAP_UPLOAD_QUEUE_DRAFT || snapshotKey == NULL ||
+     selectedUidValidity == 0 || (selectedUidValidity & ~0xffffffffUL) != 0)
+    return IMAP_DRAFT_UPLOAD_INVALID;
+  for(record = queue->records; record != NULL; record = record->next)
+    if(strcmp(record->filenameKey, snapshotKey) == 0)
+      break;
+  if(record == NULL ||
+     ValidIMAPUploadRecord(record->filenameKey, record->phase, record->uidValidity, record->uid) == FALSE ||
+     ValidIMAPDraftUploadDetails(record->draftKey, record->revision, record->previousRevision,
+                                 record->previousUidValidity, record->previousUid) == FALSE)
+    return IMAP_DRAFT_UPLOAD_INVALID;
+  if(record->phase == IMAP_UPLOAD_UNCERTAIN)
+    return IMAP_DRAFT_UPLOAD_UNCERTAIN;
+  if(record->phase == IMAP_UPLOAD_CONFIRMED)
+    return IMAP_DRAFT_UPLOAD_ALREADY_CONFIRMED;
+
+  for(candidate = queue->records; candidate != NULL; candidate = candidate->next)
+  {
+    if(candidate == record || strcmp(candidate->draftKey, record->draftKey) != 0)
+      continue;
+    if(candidate->revision == record->revision)
+      return IMAP_DRAFT_UPLOAD_INVALID;
+    if(candidate->revision > record->revision && candidate->phase != IMAP_UPLOAD_PENDING)
+      return IMAP_DRAFT_UPLOAD_INVALID;
+    if(candidate->revision < record->revision &&
+       (predecessor == NULL || candidate->revision > predecessor->revision))
+      predecessor = candidate;
+  }
+  if(predecessor != NULL && predecessor->revision != record->previousRevision)
+    return IMAP_DRAFT_UPLOAD_INVALID;
+
+  validity = record->previousUidValidity;
+  uid = record->previousUid;
+  if(record->previousRevision != 0)
+  {
+    if(predecessor == NULL)
+      return IMAP_DRAFT_UPLOAD_UNRESOLVED_PREDECESSOR;
+    if(predecessor->phase == IMAP_UPLOAD_PENDING)
+      return IMAP_DRAFT_UPLOAD_WAIT_PREDECESSOR;
+    if(predecessor->phase != IMAP_UPLOAD_CONFIRMED || predecessor->uid == 0 ||
+       ValidIMAPUploadRecord(predecessor->filenameKey, predecessor->phase,
+                             predecessor->uidValidity, predecessor->uid) == FALSE)
+      return IMAP_DRAFT_UPLOAD_UNRESOLVED_PREDECESSOR;
+    validity = predecessor->uidValidity;
+    uid = predecessor->uid;
+  }
+  if(validity != 0 && validity != selectedUidValidity)
+    return IMAP_DRAFT_UPLOAD_UIDVALIDITY_CHANGED;
+  *previousUid = uid;
+  return IMAP_DRAFT_UPLOAD_READY;
+}
+
+BOOL RemoveIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey)
 {
   struct IMAPUploadRecord **link;
   if(queue == NULL || filenameKey == NULL)
-    return;
+    return FALSE;
   for(link = &queue->records; *link != NULL; link = &(*link)->next)
   {
     if(strcmp((*link)->filenameKey, filenameKey) == 0)
     {
       struct IMAPUploadRecord *record = *link;
+      struct IMAPUploadRecord *dependent;
+
+      if(queue->kind == IMAP_UPLOAD_QUEUE_DRAFT)
+        for(dependent = queue->records; dependent != NULL; dependent = dependent->next)
+          if(dependent != record && strcmp(dependent->draftKey, record->draftKey) == 0 &&
+             dependent->previousRevision == record->revision)
+            return FALSE;
       *link = record->next;
       free(record);
-      return;
+      return TRUE;
     }
   }
+  return FALSE;
 }
 
 static struct IMAPUIDMapping *FindIMAPFilenameMapping(const struct IMAPSyncState *state,
@@ -562,7 +695,7 @@ static const struct IMAPUploadJournal *GetIMAPUploadJournal(enum IMAPUploadQueue
   };
   static const struct IMAPUploadJournal draft = {
     IMAP_DRAFT_UPLOAD_FILE, IMAP_DRAFT_UPLOAD_BACKUP, IMAP_DRAFT_UPLOAD_TEMP,
-    "YAM-IMAP-DRAFT-UPLOAD 1"
+    "YAM-IMAP-DRAFT-UPLOAD 2"
   };
 
   if(kind == IMAP_UPLOAD_QUEUE_SENT)
@@ -659,8 +792,9 @@ static BOOL LoadIMAPUploadQueueKind(const struct Folder *folder, const struct Ma
     struct IMAPUploadRecord *record;
     char *separator;
     char key[18];
+    char draftKey[18];
     enum IMAPUploadPhase phase;
-    unsigned long validity, uid;
+    unsigned long validity, uid, revision = 0, previousRevision = 0, previousValidity = 0, previousUid = 0;
     size_t length = strlen(line);
 
     if(length == 0 || line[length - 1] != '\n' || strncmp(line, "File=", 5) != 0 ||
@@ -697,7 +831,56 @@ static BOOL LoadIMAPUploadQueueKind(const struct Folder *folder, const struct Ma
       break;
     }
     cursor += 5;
-    if(ParseIMAPUploadNumber(&cursor, &uid) == FALSE || *cursor != '\0')
+    if(ParseIMAPUploadNumber(&cursor, &uid) == FALSE)
+    {
+      valid = FALSE;
+      break;
+    }
+    if(kind == IMAP_UPLOAD_QUEUE_DRAFT)
+    {
+      char *draftEnd;
+
+      if(strncmp(cursor, ",Draft=", 7) != 0 ||
+         (draftEnd = strstr(cursor + 7, ",Revision=")) == NULL)
+      {
+        valid = FALSE;
+        break;
+      }
+      *draftEnd = '\0';
+      if(ReadIMAPUploadHex(cursor + 7, draftKey, sizeof(draftKey)) == FALSE)
+      {
+        valid = FALSE;
+        break;
+      }
+      cursor = draftEnd + 10;
+      if(ParseIMAPUploadNumber(&cursor, &revision) == FALSE ||
+         strncmp(cursor, ",PreviousRevision=", 18) != 0)
+      {
+        valid = FALSE;
+        break;
+      }
+      cursor += 18;
+      if(ParseIMAPUploadNumber(&cursor, &previousRevision) == FALSE ||
+         strncmp(cursor, ",PreviousUIDValidity=", 21) != 0)
+      {
+        valid = FALSE;
+        break;
+      }
+      cursor += 21;
+      if(ParseIMAPUploadNumber(&cursor, &previousValidity) == FALSE ||
+         strncmp(cursor, ",PreviousUID=", 13) != 0)
+      {
+        valid = FALSE;
+        break;
+      }
+      cursor += 13;
+      if(ParseIMAPUploadNumber(&cursor, &previousUid) == FALSE)
+      {
+        valid = FALSE;
+        break;
+      }
+    }
+    if(*cursor != '\0')
     {
       valid = FALSE;
       break;
@@ -705,7 +888,11 @@ static BOOL LoadIMAPUploadQueueKind(const struct Folder *folder, const struct Ma
     for(record = queue->records; record != NULL; record = record->next)
       if(strcmp(record->filenameKey, key) == 0)
         break;
-    if(record != NULL || SetIMAPUploadRecord(queue, key, phase, validity, uid) == FALSE)
+    if(record != NULL ||
+       (kind == IMAP_UPLOAD_QUEUE_SENT ?
+        SetIMAPUploadRecord(queue, key, phase, validity, uid) :
+        SetIMAPDraftUploadRecord(queue, key, draftKey, revision, previousRevision, previousValidity,
+                                 previousUid, phase, validity, uid)) == FALSE)
       valid = FALSE;
   }
   if(ferror(fh) != 0)
@@ -748,8 +935,20 @@ BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
      RestoreIMAPUploadQueue(folder, journal) == FALSE)
     return FALSE;
   for(record = queue->records; record != NULL; record = record->next)
-    if(ValidIMAPUploadRecord(record->filenameKey, record->phase, record->uidValidity, record->uid) == FALSE)
+  {
+    const struct IMAPUploadRecord *other;
+
+    if(ValidIMAPUploadRecord(record->filenameKey, record->phase, record->uidValidity, record->uid) == FALSE ||
+       (queue->kind == IMAP_UPLOAD_QUEUE_DRAFT &&
+        ValidIMAPDraftUploadDetails(record->draftKey, record->revision, record->previousRevision, record->previousUidValidity,
+                                    record->previousUid) == FALSE))
       return FALSE;
+    for(other = record->next; other != NULL; other = other->next)
+      if(strcmp(record->filenameKey, other->filenameKey) == 0 ||
+         (queue->kind == IMAP_UPLOAD_QUEUE_DRAFT &&
+          strcmp(record->draftKey, other->draftKey) == 0 && record->revision == other->revision))
+        return FALSE;
+  }
   if(AddPath(filename, folder->Fullpath, journal->filename, sizeof(filename)) == NULL ||
      AddPath(temporary, folder->Fullpath, journal->temporary, sizeof(temporary)) == NULL ||
      AddPath(backup, folder->Fullpath, journal->backup, sizeof(backup)) == NULL)
@@ -767,10 +966,18 @@ BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
   {
     fputs("File=", fh);
     WriteIMAPUploadHex(fh, record->filenameKey);
-    fprintf(fh, ",State=%c,UIDValidity=%lu,UID=%lu\n",
+    fprintf(fh, ",State=%c,UIDValidity=%lu,UID=%lu",
             record->phase == IMAP_UPLOAD_PENDING ? 'P' :
             record->phase == IMAP_UPLOAD_UNCERTAIN ? 'U' : 'C',
             record->uidValidity, record->uid);
+    if(queue->kind == IMAP_UPLOAD_QUEUE_DRAFT)
+    {
+      fputs(",Draft=", fh);
+      WriteIMAPUploadHex(fh, record->draftKey);
+      fprintf(fh, ",Revision=%lu,PreviousRevision=%lu,PreviousUIDValidity=%lu,PreviousUID=%lu",
+              record->revision, record->previousRevision, record->previousUidValidity, record->previousUid);
+    }
+    fputc('\n', fh);
   }
   success = ferror(fh) == 0;
   if(fclose(fh) != 0)

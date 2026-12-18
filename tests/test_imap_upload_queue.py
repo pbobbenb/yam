@@ -37,11 +37,18 @@ typedef int BOOL;
 #define IMAP_DRAFT_UPLOAD_TEMP ".imap-draft-upload.tmp"
 enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED };
 enum IMAPUploadQueueKind { IMAP_UPLOAD_QUEUE_SENT, IMAP_UPLOAD_QUEUE_DRAFT };
+enum IMAPDraftUploadReadiness {
+  IMAP_DRAFT_UPLOAD_INVALID, IMAP_DRAFT_UPLOAD_READY, IMAP_DRAFT_UPLOAD_WAIT_PREDECESSOR,
+  IMAP_DRAFT_UPLOAD_UNCERTAIN, IMAP_DRAFT_UPLOAD_UNRESOLVED_PREDECESSOR,
+  IMAP_DRAFT_UPLOAD_UIDVALIDITY_CHANGED, IMAP_DRAFT_UPLOAD_ALREADY_CONFIRMED
+};
 struct IMAPUploadRecord {
   struct IMAPUploadRecord *next;
   char filenameKey[18];
   enum IMAPUploadPhase phase;
   unsigned long uidValidity, uid;
+  char draftKey[18];
+  unsigned long revision, previousRevision, previousUidValidity, previousUid;
 };
 struct IMAPUploadQueue {
   enum IMAPUploadQueueKind kind;
@@ -94,6 +101,7 @@ int main(void) {
   struct IMAPUIDMapping first = {0}, second = {0};
   struct IMAPSyncRequest request = {0};
   int count, saw_one, saw_two, saw_three, saw_four;
+  unsigned long previousUid;
   FILE *fh;
 
   server.username[0] = '\0';
@@ -116,13 +124,32 @@ int main(void) {
   assert(SaveIMAPUploadQueue(&folder, &server, &queue));
   assert(LoadIMAPDraftUploadQueue(&folder, &server, "Sent/\"Work\"", &drafts));
   assert(drafts.kind == IMAP_UPLOAD_QUEUE_DRAFT && !drafts.records);
-  assert(SetIMAPUploadRecord(&drafts, one, IMAP_UPLOAD_UNCERTAIN, 0, 0));
+  assert(!SetIMAPUploadRecord(&drafts, one, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(!SetIMAPDraftUploadRecord(&queue, one, two, 1, 0, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(!SetIMAPDraftUploadRecord(&drafts, one, two, 0, 0, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(!SetIMAPDraftUploadRecord(&drafts, one, two, 1, 0, 7, 0, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(!SetIMAPDraftUploadRecord(&drafts, one, "bad", 1, 0, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(!SetIMAPDraftUploadRecord(&drafts, one, two, 1, 1, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(!SetIMAPDraftUploadRecord(&drafts, one, two, 2, 1, 7, 42, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(SetIMAPDraftUploadRecord(&drafts, one, two, 1, 0, 7, 42, IMAP_UPLOAD_UNCERTAIN, 0, 0));
+  assert(!SetIMAPDraftUploadRecord(&drafts, one, two, 2, 0, 7, 42, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(!SetIMAPDraftUploadRecord(&drafts, three, two, 1, 0, 7, 42, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(GetIMAPDraftUploadReadiness(&drafts, one, 7, &previousUid) == IMAP_DRAFT_UPLOAD_UNCERTAIN);
+  assert(!SetIMAPDraftUploadRecord(&drafts, one, two, 1, 0, 7, 42, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(SetIMAPDraftUploadRecord(&drafts, three, two, 2, 1, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(GetIMAPDraftUploadReadiness(&drafts, three, 7, &previousUid) ==
+         IMAP_DRAFT_UPLOAD_UNRESOLVED_PREDECESSOR && previousUid == 0);
+  RemoveIMAPUploadRecord(&drafts, three);
   assert(SaveIMAPUploadQueue(&folder, &server, &drafts));
   assert(LoadIMAPDraftUploadQueue(&folder, &server, "Sent/\"Work\"", &loaded));
   assert(loaded.records && !loaded.records->next &&
-         loaded.records->phase == IMAP_UPLOAD_UNCERTAIN);
+         loaded.records->phase == IMAP_UPLOAD_UNCERTAIN &&
+         !strcmp(loaded.records->filenameKey, one) && !strcmp(loaded.records->draftKey, two) &&
+         loaded.records->revision == 1 && loaded.records->previousRevision == 0 &&
+         loaded.records->previousUidValidity == 7 &&
+         loaded.records->previousUid == 42);
   FreeIMAPUploadQueue(&loaded);
-  assert(SetIMAPUploadRecord(&drafts, one, IMAP_UPLOAD_CONFIRMED, 7, 55));
+  assert(SetIMAPDraftUploadRecord(&drafts, one, two, 1, 0, 7, 42, IMAP_UPLOAD_CONFIRMED, 7, 55));
   fail_install = 1;
   assert(!SaveIMAPUploadQueue(&folder, &server, &drafts));
   fail_install = 0;
@@ -142,6 +169,51 @@ int main(void) {
   strcpy(server.username, "bob");
   assert(!LoadIMAPDraftUploadQueue(&folder, &server, "Sent/\"Work\"", &loaded));
   strcpy(server.username, "alice");
+  assert(SetIMAPDraftUploadRecord(&drafts, three, two, 2, 1, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(GetIMAPDraftUploadReadiness(&drafts, three, 8, &previousUid) ==
+         IMAP_DRAFT_UPLOAD_UIDVALIDITY_CHANGED && previousUid == 0);
+  assert(GetIMAPDraftUploadReadiness(&drafts, three, 7, &previousUid) == IMAP_DRAFT_UPLOAD_READY &&
+         previousUid == 55);
+  assert(SetIMAPDraftUploadRecord(&drafts, four, two, 3, 0, 7, 42, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(GetIMAPDraftUploadReadiness(&drafts, four, 7, &previousUid) == IMAP_DRAFT_UPLOAD_INVALID);
+  RemoveIMAPUploadRecord(&drafts, four);
+  record = drafts.records;
+  assert(record && record->next);
+  record->revision = record->next->revision;
+  assert(!SaveIMAPUploadQueue(&folder, &server, &drafts));
+  record->revision = 2;
+  assert(SaveIMAPUploadQueue(&folder, &server, &drafts));
+  assert(LoadIMAPDraftUploadQueue(&folder, &server, "Sent/\"Work\"", &loaded));
+  assert(GetIMAPDraftUploadReadiness(&loaded, three, 7, &previousUid) == IMAP_DRAFT_UPLOAD_READY &&
+         previousUid == 55);
+  assert(!RemoveIMAPUploadRecord(&loaded, one));
+  assert(RemoveIMAPUploadRecord(&loaded, three));
+  assert(RemoveIMAPUploadRecord(&loaded, one));
+  assert(SetIMAPDraftUploadRecord(&loaded, three, two, 2, 1, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(GetIMAPDraftUploadReadiness(&loaded, three, 7, &previousUid) ==
+         IMAP_DRAFT_UPLOAD_UNRESOLVED_PREDECESSOR);
+  FreeIMAPUploadQueue(&loaded);
+  assert(!SetIMAPDraftUploadRecord(&drafts, one, two, 1, 0, 7, 42, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(RemoveIMAPUploadRecord(&drafts, three));
+  assert(RemoveIMAPUploadRecord(&drafts, one));
+  assert(SetIMAPDraftUploadRecord(&drafts, one, two, 1, 0, 7, 42, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(SetIMAPDraftUploadRecord(&drafts, three, two, 2, 1, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(GetIMAPDraftUploadReadiness(&drafts, three, 7, &previousUid) ==
+         IMAP_DRAFT_UPLOAD_WAIT_PREDECESSOR);
+  assert(GetIMAPDraftUploadReadiness(&drafts, one, 8, &previousUid) ==
+         IMAP_DRAFT_UPLOAD_UIDVALIDITY_CHANGED);
+  assert(GetIMAPDraftUploadReadiness(&drafts, one, 7, &previousUid) == IMAP_DRAFT_UPLOAD_READY &&
+         previousUid == 42);
+  assert(SetIMAPDraftUploadRecord(&drafts, one, two, 1, 0, 7, 42, IMAP_UPLOAD_CONFIRMED, 0, 0));
+  assert(GetIMAPDraftUploadReadiness(&drafts, three, 7, &previousUid) ==
+         IMAP_DRAFT_UPLOAD_UNRESOLVED_PREDECESSOR);
+  fh = fopen("./.imap-draft-upload", "a"); assert(fh);
+  fputs("File=", fh); WriteIMAPUploadHex(fh, four);
+  fputs(",State=P,UIDValidity=0,UID=0,Draft=", fh); WriteIMAPUploadHex(fh, two);
+  fputs(",Revision=2,PreviousRevision=1,PreviousUIDValidity=0,PreviousUID=0\n", fh);
+  fclose(fh);
+  assert(!LoadIMAPDraftUploadQueue(&folder, &server, "Sent/\"Work\"", &loaded));
+  assert(!loaded.records);
   drafts.kind = (enum IMAPUploadQueueKind)2;
   assert(!SaveIMAPUploadQueue(&folder, &server, &drafts));
   FreeIMAPUploadQueue(&drafts);
