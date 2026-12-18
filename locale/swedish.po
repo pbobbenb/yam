@@ -11662,12 +11662,12 @@ msgstr ""
 "kopian behålls om uppladdningen misslyckas eller resultatet är osäkert."
 
 #. CONFIG
-msgctxt "MSG_CO_IDENTITY_UPLOADDRAFTMAIL (2602//)"
+msgctxt "MSG_CO_IDENTITY_UPLOADDRAFTMAIL (2619//)"
 msgid "Save drafts on the server."
 msgstr "Spara utkast på servern."
 
 #. HELP
-msgctxt "MSG_HELP_CO_CH_IDENTITY_UPLOADDRAFTMAIL (2603//)"
+msgctxt "MSG_HELP_CO_CH_IDENTITY_UPLOADDRAFTMAIL (2620//)"
 msgid ""
 "If enabled, YAM saves drafts on the selected IMAP server. The local draft\n"
 "is kept when the server upload fails or its result is uncertain."
