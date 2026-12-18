@@ -455,6 +455,9 @@ static struct TempFile *PrepareIMAPSentMailFile(const struct Mail *mail) {
   if (renamed_sent) strcpy(renamed_sent->MailFile, "mnopqrstuvwx.002,SU");
   return fail_prepare_sent ? NULL : &sentFile;
 }
+static BOOL PrepareIMAPSentMessage(FILE *source, FILE *destination) {
+  (void)source; (void)destination; return TRUE;
+}
 static void CloseTempFile(struct TempFile *file) {
   if (file) { assert(file == &sentFile); closed_sent++; }
 }

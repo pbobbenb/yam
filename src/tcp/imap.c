@@ -2583,6 +2583,39 @@ static BOOL IMAPLocalFileExists(const char *path, BOOL *exists)
   return FALSE;
 }
 
+static struct TempFile *PrepareIMAPDraftSnapshot(const char *path)
+{
+  struct TempFile *temp = NULL;
+  FILE *source;
+  unsigned char signature[3];
+  size_t count;
+  BOOL success = FALSE;
+
+  if((source = fopen(path, "rb")) == NULL)
+  {
+    W(DBF_NET, "could not open IMAP draft snapshot '%s'", path);
+    return NULL;
+  }
+  count = fread(signature, 1, sizeof(signature), source);
+  if(ferror(source) == 0 &&
+     !(count == sizeof(signature) && memcmp(signature, "XPK", sizeof(signature)) == 0) &&
+     fseek(source, 0, SEEK_SET) == 0 &&
+     (temp = OpenTempFile("w+b")) != NULL)
+    success = PrepareIMAPSentMessage(source, temp->FP) &&
+              fseek(temp->FP, 0, SEEK_SET) == 0;
+  else if(count == sizeof(signature) && memcmp(signature, "XPK", sizeof(signature)) == 0)
+    W(DBF_NET, "cannot prepare compressed IMAP draft snapshot '%s' without its source folder", path);
+  if(fclose(source) != 0)
+    success = FALSE;
+  if(success == FALSE)
+  {
+    W(DBF_NET, "could not prepare IMAP draft snapshot '%s'", path);
+    CloseTempFile(temp);
+    temp = NULL;
+  }
+  return temp;
+}
+
 // All operations in this function are performed on the main thread.
 int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
 {
@@ -2869,16 +2902,9 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     }
     strlcpy(request->filenameKey, request->draftSnapshotKey, sizeof(request->filenameKey));
     strlcpy(request->lock->uploadKey, request->filenameKey, sizeof(request->lock->uploadKey));
-    if((request->sentFile = OpenTempFile("w+b")) != NULL)
-    {
-      BOOL copied = CopyFile(NULL, request->sentFile->FP, snapshotPath, NULL);
-      if(copied == FALSE || fseek(request->sentFile->FP, 0, SEEK_SET) != 0)
-      {
-        CloseTempFile(request->sentFile);
-        request->sentFile = NULL;
-        request->lock->uploadKey[0] = '\0';
-      }
-    }
+    request->sentFile = PrepareIMAPDraftSnapshot(snapshotPath);
+    if(request->sentFile == NULL)
+      request->lock->uploadKey[0] = '\0';
     FreeIMAPUploadQueue(&queue);
     return request->sentFile != NULL;
   }

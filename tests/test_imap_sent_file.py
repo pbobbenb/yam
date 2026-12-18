@@ -10,6 +10,77 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPSentFileTest(unittest.TestCase):
+    def test_draft_snapshot_preparation_preserves_content_and_rejects_xpk(self):
+        source = (ROOT / "src/tcp/imap.c").read_text()
+        normalize = source[source.index("BOOL PrepareIMAPSentMessage("):
+                           source.index("static BOOL IMAPSentMailIsPresent(")]
+        prepare = source[source.index("static struct TempFile *PrepareIMAPDraftSnapshot("):
+                         source.index("// All operations in this function are performed on the main thread.")]
+        harness = r'''
+#define _POSIX_C_SOURCE 200809L
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/types.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+#define strnicmp strncasecmp
+#define W(...) ((void)0)
+struct TempFile { FILE *FP; };
+static int fail_temp, fail_write, opened, closed;
+static struct TempFile *OpenTempFile(const char *mode) {
+  struct TempFile *temp;
+  assert(!strcmp(mode, "w+b"));
+  if (fail_temp) return NULL;
+  temp = malloc(sizeof(*temp)); assert(temp);
+  temp->FP = fail_write ? fopen("/dev/full", "wb") : tmpfile();
+  assert(temp->FP); opened++; return temp;
+}
+static void CloseTempFile(struct TempFile *temp) {
+  if (temp) { fclose(temp->FP); free(temp); closed++; }
+}
+'''
+        main = r'''
+int main(void) {
+  const char input[] = "From: alice\nBcc: bob\r\nX-YAM-Local: secret\n"
+                       " continuation\nSubject: draft\n\nbody\0data\n";
+  const char expected[] = "From: alice\r\nBcc: bob\r\nSubject: draft\r\n\r\nbody\0data\r\n";
+  char result[sizeof(expected)];
+  struct TempFile *temp;
+  FILE *file = fopen("snapshot", "wb");
+  size_t count;
+  assert(file && fwrite(input, 1, sizeof(input) - 1, file) == sizeof(input) - 1);
+  assert(fclose(file) == 0);
+  temp = PrepareIMAPDraftSnapshot("snapshot"); assert(temp);
+  count = fread(result, 1, sizeof(result), temp->FP);
+  assert(count == sizeof(expected) - 1 && !memcmp(result, expected, count));
+  CloseTempFile(temp);
+
+  fail_temp = 1;
+  assert(!PrepareIMAPDraftSnapshot("snapshot"));
+  fail_temp = 0; fail_write = 1;
+  assert(!PrepareIMAPDraftSnapshot("snapshot"));
+  fail_write = 0;
+  file = fopen("snapshot", "wb"); assert(file);
+  assert(fwrite("XPK\0secret", 1, 10, file) == 10 && fclose(file) == 0);
+  assert(!PrepareIMAPDraftSnapshot("snapshot"));
+  assert(!PrepareIMAPDraftSnapshot("missing"));
+  assert(opened == 2 && closed == 2);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.c"
+            executable = pathlib.Path(tmp) / "test"
+            path.write_text(harness + normalize + prepare + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra",
+                            "-Wdeclaration-after-statement", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], cwd=tmp, check=True)
+
     def test_temporary_file_preparation_and_cleanup(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         code = source[source.index("static BOOL IMAPSentMailIsPresent("):
