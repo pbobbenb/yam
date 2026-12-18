@@ -586,7 +586,7 @@ int main(void) {
         handler = ui[start:ui.index("    default:", start)]
         source = (ROOT / "src/tcp/imap.c").read_text()
         start = source.index("  if(request->operation == IMAP_SYNC_UPLOAD_CONFIRM_RETRY)")
-        end = source.index("  if(request->operation == IMAP_SYNC_DRAFT_UPLOAD_MAP)", start)
+        end = source.index("  if(request->operation == IMAP_SYNC_UPLOAD_MAP)", start)
         confirm = source[start:end]
         harness = r'''
 #include <assert.h>

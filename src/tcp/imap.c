@@ -140,7 +140,6 @@ enum IMAPSyncOperation
   IMAP_SYNC_MOVE_END,
   IMAP_SYNC_UPLOAD_SELECTED,
   IMAP_SYNC_UPLOAD_MAP,
-  IMAP_SYNC_DRAFT_UPLOAD_MAP,
   IMAP_SYNC_UPLOAD_CONFIRM_RETRY,
   IMAP_SYNC_END
 };
@@ -1495,7 +1494,7 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
   int length;
   int commandNumber = 1;
   unsigned long previousUID = 0;
-  char snapshotPath[SIZE_PATHFILE];
+  enum IMAPDraftUploadReadiness readiness;
   enum IMAPUploadExecutionStatus execution = IMAP_UPLOAD_EXECUTION_ERROR;
 
   if(result == NULL)
@@ -1555,15 +1554,14 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
   if(SendIMAPSyncRequest(request, IMAP_SYNC_UPLOAD_SELECTED) != TRUE)
     goto out;
 
-  if(GetIMAPDraftUploadReadiness(&queue, request->draftSnapshotKey,
-                                 selection.uidValidity, &previousUID) != IMAP_DRAFT_UPLOAD_READY)
+  readiness = GetIMAPDraftUploadReadiness(&queue, request->draftSnapshotKey,
+                                          selection.uidValidity, &previousUID);
+  if(readiness != IMAP_DRAFT_UPLOAD_READY)
   {
-    if(SetIMAPDraftUploadRecord(&queue, request->draftSnapshotKey, record->draftKey,
-                                record->revision, record->previousRevision,
-                                record->previousUidValidity, record->previousUid,
-                                IMAP_UPLOAD_UNCERTAIN, 0, 0) == TRUE)
-      SaveIMAPUploadQueue(request->lockedFolder, server, &queue);
-    execution = IMAP_UPLOAD_EXECUTION_FINISHED;
+    if(readiness == IMAP_DRAFT_UPLOAD_WAIT_PREDECESSOR)
+      execution = IMAP_UPLOAD_EXECUTION_FINISHED;
+    else
+      W(DBF_NET, "IMAP draft upload blocked by unresolved revision or UID validity");
     goto out;
   }
 
@@ -1578,12 +1576,7 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
     if(FetchIMAPStatusBatch(conn, &commandNumber, previousMappings, 1, &previousBatch) == FALSE ||
        FindIMAPStatusFetchResult(&previousBatch, previousUID) == NULL)
     {
-      if(SetIMAPDraftUploadRecord(&queue, request->draftSnapshotKey, record->draftKey,
-                                  record->revision, record->previousRevision,
-                                  record->previousUidValidity, record->previousUid,
-                                  IMAP_UPLOAD_UNCERTAIN, 0, 0) == TRUE)
-        SaveIMAPUploadQueue(request->lockedFolder, server, &queue);
-      execution = IMAP_UPLOAD_EXECUTION_FINISHED;
+      W(DBF_NET, "could not verify the previous IMAP draft UID");
       goto out;
     }
   }
@@ -1598,10 +1591,6 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
   *result = AppendIMAPDraftLiteral(conn, &commandNumber, mailbox, request->sentFile->FP);
   if(result->status == IMAP_APPEND_CONFIRMED)
   {
-    snapshotPath[0] = '\0';
-    GetIMAPDraftSnapshotPath(request->lockedFolder, server, &queue,
-                             request->draftSnapshotKey, snapshotPath,
-                             sizeof(snapshotPath));
     if(SetIMAPDraftUploadRecord(&queue, request->draftSnapshotKey, record->draftKey,
                                 record->revision, record->previousRevision,
                                 record->previousUidValidity, record->previousUid,
@@ -1611,30 +1600,6 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
       execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
       goto out;
     }
-    strlcpy(request->filenameKey, record->draftKey, sizeof(request->filenameKey));
-    request->uid = result->uid;
-    request->uidValidity = result->uidValidity;
-    if(request->uid != 0 &&
-       SendIMAPSyncRequest(request, IMAP_SYNC_DRAFT_UPLOAD_MAP) != TRUE)
-    {
-      execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
-      goto out;
-    }
-
-
-    if(RemoveIMAPUploadRecord(&queue, request->draftSnapshotKey) == TRUE &&
-       SaveIMAPUploadQueue(request->lockedFolder, server, &queue) == TRUE)
-    {
-      if(snapshotPath[0] != '\0')
-        DeleteFile(snapshotPath);
-      if(queue.records == NULL)
-      {
-        char marker[SIZE_PATHFILE];
-        if(AddPath(marker, request->lockedFolder->Fullpath,
-                   IMAP_DRAFT_SNAPSHOT_MARKER, sizeof(marker)) != NULL)
-          DeleteFile(marker);
-      }
-    }
   }
   else if(result->status == IMAP_APPEND_UNKNOWN)
   {
@@ -1643,11 +1608,13 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
   else if(result->status == IMAP_APPEND_NOT_ATTEMPTED ||
           result->status == IMAP_APPEND_REJECTED)
   {
-    if(SetIMAPDraftUploadRecord(&queue, request->draftSnapshotKey, record->draftKey,
-                                record->revision, record->previousRevision,
-                                record->previousUidValidity, record->previousUid,
-                                IMAP_UPLOAD_PENDING, 0, 0) == TRUE)
-      SaveIMAPUploadQueue(request->lockedFolder, server, &queue);
+    // Only this APPEND's definite failure permits undoing its uncertain state.
+    record->phase = IMAP_UPLOAD_PENDING;
+    if(SaveIMAPUploadQueue(request->lockedFolder, server, &queue) == FALSE)
+    {
+      execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
+      goto out;
+    }
   }
   if(execution == IMAP_UPLOAD_EXECUTION_ERROR)
     execution = IMAP_UPLOAD_EXECUTION_FINISHED;
@@ -2945,35 +2912,6 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     return MUI_Request(G->App, G->MA->GUI.WI, MUIF_NONE,
                        tr(MSG_MA_ConfirmReq), tr(MSG_YesNoReq2),
                        tr(MSG_CO_IMAP_SENT_UPLOAD_RETRY_CONFIRM)) != 0;
-  }
-
-  if(request->operation == IMAP_SYNC_DRAFT_UPLOAD_MAP)
-  {
-    struct MailNode *node;
-    struct Mail *mail = NULL;
-    struct IMAPUIDMapping *mapping;
-
-    if(request->uid == 0 || request->uidValidity == 0 ||
-       request->uidValidity != request->selectedUidValidity ||
-       request->state.uidValidity != request->selectedUidValidity ||
-       request->filenameKey[0] == '\0')
-      return FALSE;
-    if(MA_GetIndex(folder) == FALSE)
-      return FALSE;
-    LockMailListShared(folder->messages);
-    node = FindMailByFilename(folder->messages, request->filenameKey);
-    if(node != NULL)
-      mail = node->mail;
-    UnlockMailList(folder->messages);
-    if(mail == NULL)
-      return FALSE;
-
-    mapping = FindIMAPUIDMapping(&request->state, request->uid);
-    if(mapping != NULL && strcmp(mapping->filenameKey, request->filenameKey) != 0)
-      return FALSE;
-    return SetIMAPUIDMapping(&request->state, request->uid, request->filenameKey,
-                             GetIMAPStatusFlags(mail->sflags)) &&
-           SaveIMAPUIDMap(folder, &request->state);
   }
 
   if(request->operation == IMAP_SYNC_UPLOAD_MAP)
