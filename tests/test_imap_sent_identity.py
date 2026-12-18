@@ -10,6 +10,20 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPSentIdentityTest(unittest.TestCase):
+    def test_draft_server_upload_is_persisted_and_default_off(self):
+        identity = (ROOT / "src/UserIdentity.h").read_text()
+        config = (ROOT / "src/Config.c").read_text()
+        ui = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        write = (ROOT / "src/mui/WriteWindow.c").read_text()
+
+        self.assertIn("BOOL uploadDraftMail;", identity)
+        self.assertIn('stricmp(q, "UploadDraftMail")', config)
+        self.assertIn('ID%02d.UploadDraftMail', config)
+        self.assertIn("CH_IDENTITY_UPLOADDRAFTMAIL", ui)
+        self.assertIn("uin->uploadDraftMail = GetMUICheck", ui)
+        self.assertIn("uin == NULL || uin->incomingType != MST_IMAP", ui)
+        self.assertIn("QueueLocalDraftSnapshot(wmData->identity, newMailFile)", write)
+
     def test_imap_defaults_to_keep_sent_mail(self):
         source = (ROOT / "src/mui/WriteWindow.c").read_text()
         start = source.index("    set(data->CH_DELSENT, MUIA_Selected, msg->uin->incomingType")
@@ -234,7 +248,7 @@ int main(void) {
         self.assertIn("CH_IDENTITY_UPLOADSENTMAIL = MakeCheck", config_page)
         self.assertIn("nnset(data->CH_IDENTITY_UPLOADSENTMAIL,MUIA_Selected,                    uin->uploadSentMail)", config_page)
         self.assertIn("uin->uploadSentMail = GetMUICheck(data->CH_IDENTITY_UPLOADSENTMAIL)", config_page)
-        self.assertIn("uin == NULL,\n    data->CH_IDENTITY_UPLOADSENTMAIL,\n    data->PO_IDENTITY_ALTSENTFOLDER", config_page)
+        self.assertIn("uin == NULL,\n    data->CH_IDENTITY_UPLOADSENTMAIL,\n    data->CH_IDENTITY_UPLOADDRAFTMAIL,\n    data->PO_IDENTITY_ALTSENTFOLDER", config_page)
         self.assertNotIn("CH_IDENTITY_ALTSENTFOLDER", config_page)
         self.assertIn("uin->sentFolderID = xget(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID)", config_page)
         section = config_page[config_page.index("Child, CH_IDENTITY_UPLOADSENTMAIL = MakeCheck"):

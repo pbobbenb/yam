@@ -169,6 +169,7 @@ static BOOL CompareUserIdentityNodes(const struct Node *n1, const struct Node *n
      uin1->sentFolderID != uin2->sentFolderID ||
      uin1->saveSentMail != uin2->saveSentMail ||
      uin1->uploadSentMail != uin2->uploadSentMail ||
+     uin1->uploadDraftMail != uin2->uploadDraftMail ||
      uin1->quoteMails != uin2->quoteMails ||
      uin1->quotePosition != uin2->quotePosition ||
      uin1->signaturePosition != uin2->signaturePosition ||

@@ -3864,6 +3864,50 @@ DECLARE(GetAttachment) // int num, struct Attach *att
 }
 
 ///
+static BOOL QueueLocalDraftSnapshot(const struct UserIdentityNode *identity, const char *draftFile)
+{
+  struct MailServerNode *server;
+  struct FolderNode *node;
+  struct Folder *draftFolder = NULL;
+  char accountKey[SIZE_PATHFILE], name[SIZE_NAME];
+  char draftKey[18];
+  char snapshotKey[18];
+  FILE *source;
+  BOOL queued = FALSE;
+
+  if(identity == NULL || identity->incomingType != MST_IMAP ||
+     identity->uploadDraftMail == FALSE || identity->incomingServerID == 0 ||
+     draftFile == NULL || draftFile[0] == '\0')
+    return FALSE;
+
+  server = FindMailServer(&C->imapServerList, identity->incomingServerID);
+  if(server == NULL || isServerActive(server) == FALSE)
+    return FALSE;
+  BuildIMAPFolderNames(server, "", accountKey, sizeof(accountKey), name, sizeof(name));
+
+  LockFolderListShared(G->folders);
+  ForEachFolderNode(G->folders, node)
+  {
+    struct Folder *folder = node->folder;
+    if(folder != NULL && !isGroupFolder(folder) && folder->imapIconType == FT_DRAFTS &&
+       folder->imapMailbox[0] != '\0' && strcmp(folder->imapAccountKey, accountKey) == 0)
+    {
+      draftFolder = folder;
+      break;
+    }
+  }
+  UnlockFolderList(G->folders);
+
+  if(draftFolder == NULL ||
+     (source = fopen(draftFile, "rb")) == NULL)
+    return FALSE;
+  strlcpy(draftKey, FilePart(draftFile), sizeof(draftKey));
+  queued = QueueIMAPDraftSnapshot(draftFolder, server, draftFolder->imapMailbox,
+                                  draftKey, 0, 0, source, snapshotKey);
+  fclose(source);
+  return queued;
+}
+
 /// DECLARE(ComposeMail)
 //  Validates write window options and generates a new message
 DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
@@ -4250,6 +4294,9 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
           // close the file handle immediately
           fclose(comp.FH);
           comp.FH = NULL;
+
+          if(mode == WRITE_DRAFT)
+            QueueLocalDraftSnapshot(wmData->identity, newMailFile);
 
           // if the WriteOut operation didn't work
           // as expected stop here

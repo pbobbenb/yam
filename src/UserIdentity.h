@@ -65,6 +65,7 @@ struct UserIdentityNode
 
   BOOL saveSentMail;                 // store sent mail to the folder yes/no
   BOOL uploadSentMail;               // upload sent mail to an IMAP folder
+  BOOL uploadDraftMail;              // upload drafts to an IMAP folder
   BOOL quoteMails;                   // TRUE if user has quoted text enabled when replying/forwarding
   enum QuotePos quotePosition;       // position where the quote should appear
   enum SigPos signaturePosition;     // where should the signature appear

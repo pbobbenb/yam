@@ -11661,6 +11661,20 @@ msgstr ""
 "IMAP-mappen 'Skickat'. Detta är avaktiverat som standard. Den lokala\n"
 "kopian behålls om uppladdningen misslyckas eller resultatet är osäkert."
 
+#. CONFIG
+msgctxt "MSG_CO_IDENTITY_UPLOADDRAFTMAIL (2602//)"
+msgid "Save drafts on the server."
+msgstr "Spara utkast på servern."
+
+#. HELP
+msgctxt "MSG_HELP_CO_CH_IDENTITY_UPLOADDRAFTMAIL (2603//)"
+msgid ""
+"If enabled, YAM saves drafts on the selected IMAP server. The local draft\n"
+"is kept when the server upload fails or its result is uncertain."
+msgstr ""
+"Om aktiverat sparar YAM utkast på den valda IMAP-servern. Det lokala\n"
+"utkastet behålls om uppladdningen misslyckas eller resultatet är osäkert."
+
 #. FOLDER
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_WARNING (2598//)"
 msgid ""

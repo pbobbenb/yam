@@ -10039,6 +10039,20 @@ msgstr ""
 "'Sent' folder. This is disabled by default. The local sent copy is kept\n"
 "if the server upload fails or its result is uncertain."
 
+#. CONFIG
+msgctxt "MSG_CO_IDENTITY_UPLOADDRAFTMAIL (2602//)"
+msgid "Save drafts on the server."
+msgstr "Save drafts on the server."
+
+#. HELP
+msgctxt "MSG_HELP_CO_CH_IDENTITY_UPLOADDRAFTMAIL (2603//)"
+msgid ""
+"If enabled, YAM saves drafts on the selected IMAP server. The local draft\n"
+"is kept when the server upload fails or its result is uncertain."
+msgstr ""
+"If enabled, YAM saves drafts on the selected IMAP server. The local draft\n"
+"is kept when the server upload fails or its result is uncertain."
+
 #. FOLDER
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_WARNING (2598//)"
 msgid "The message was sent, but its copy in the IMAP 'Sent' folder could not be confirmed. Check the server before retrying."
