@@ -24,17 +24,20 @@ typedef int BOOL;
 #define FALSE 0
 #define IMAP_SYNC_BUSY 2
 enum IMAPAppendStatus { IMAP_APPEND_NOT_ATTEMPTED, IMAP_APPEND_UNKNOWN, IMAP_APPEND_CONFIRMED };
+enum IMAPUploadPhase { IMAP_UPLOAD_PENDING };
 enum IMAPUploadExecutionStatus {
   IMAP_UPLOAD_EXECUTION_ERROR, IMAP_UPLOAD_ALREADY_RECORDED, IMAP_UPLOAD_CONNECTION_ERROR,
   IMAP_UPLOAD_EXECUTION_FINISHED, IMAP_UPLOAD_FINAL_STATE_ERROR, IMAP_UPLOAD_FOLDER_BUSY,
   IMAP_UPLOAD_PREPARATION_ERROR
 };
-enum IMAPSyncOperation { IMAP_SYNC_BEGIN, IMAP_SYNC_PREPARE_SENT, IMAP_SYNC_END };
+enum IMAPSyncOperation { IMAP_SYNC_BEGIN, IMAP_SYNC_PREPARE_SENT, IMAP_SYNC_PREPARE_DRAFT, IMAP_SYNC_END };
 struct IMAPAppendResult { enum IMAPAppendStatus status; unsigned long uidValidity, uid; };
 struct MailServerNode { int unused; };
 struct Mail { int unused; };
 struct Folder { int unused; };
 struct TempFile { FILE *FP; };
+struct IMAPUploadRecord { struct IMAPUploadRecord *next; char filenameKey[18]; int phase; };
+struct IMAPUploadQueue { struct IMAPUploadRecord *records; };
 struct IMAPUIDMapping { char filenameKey[18]; };
 struct IMAPSyncState {
   BOOL uidMapAvailable; unsigned long uidValidity; struct IMAPUIDMapping *uidMappings;
@@ -43,9 +46,15 @@ struct IMAPSyncRequest {
   struct MailServerNode *server; const char *mailbox; int folderID;
   const struct Mail *sentMail; struct Folder *lockedFolder; struct TempFile *sentFile;
   char filenameKey[18]; BOOL allowRecordedRetry; struct IMAPSyncState state;
+  char draftSnapshotKey[18];
 };
 static struct Folder folder;
 static struct TempFile temp;
+static size_t strlcpy(char *dst, const char *src, size_t size) {
+  size_t len = strlen(src), n = len < size - 1 ? len : size - 1;
+  if(size) memcpy(dst, src, n), dst[n] = 0;
+  return len;
+}
 static struct IMAPUIDMapping mapping;
 static int begin_result, prepare_ok, end_ok, locked, prepares, executions, ends, mapped, expectedRetry;
 static enum IMAPUploadExecutionStatus execution_result;
@@ -71,6 +80,9 @@ static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *r, enum IMAPSyncOperatio
     r->sentFile = &temp; strcpy(r->filenameKey, "abcdefghijkl.001,");
     return TRUE;
   }
+  if (op == IMAP_SYNC_PREPARE_DRAFT) {
+    r->sentFile = &temp; strcpy(r->filenameKey, r->draftSnapshotKey); return TRUE;
+  }
   assert(op == IMAP_SYNC_END);
   ends++; locked = 0;
   return end_ok;
@@ -84,6 +96,18 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPSentUpload(
   executions++; result->status = append_status;
   return execution_result;
 }
+static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
+    struct IMAPSyncRequest *request, struct MailServerNode *server, const char *mailbox,
+    struct IMAPAppendResult *result) {
+  (void)request; (void)server; (void)mailbox;
+  result->status = append_status;
+  return execution_result;
+}
+static BOOL LoadIMAPDraftUploadQueue(struct Folder *folder, struct MailServerNode *server,
+                                     const char *mailbox, struct IMAPUploadQueue *queue) {
+  (void)folder; (void)server; (void)mailbox; queue->records = NULL; return TRUE;
+}
+static void FreeIMAPUploadQueue(struct IMAPUploadQueue *queue) { queue->records = NULL; }
 '''
         main = r'''
 int main(void) {
@@ -550,7 +574,8 @@ int main(void) {
         handler = ui[start:ui.index("    default:", start)]
         source = (ROOT / "src/tcp/imap.c").read_text()
         start = source.index("  if(request->operation == IMAP_SYNC_UPLOAD_CONFIRM_RETRY)")
-        confirm = source[start:source.index("  if(request->operation == IMAP_SYNC_UPLOAD_MAP)", start)]
+        end = source.index("  if(request->operation == IMAP_SYNC_DRAFT_UPLOAD_MAP)", start)
+        confirm = source[start:end]
         harness = r'''
 #include <assert.h>
 #include <stddef.h>

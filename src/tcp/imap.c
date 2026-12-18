@@ -128,10 +128,12 @@ enum IMAPSyncOperation
   IMAP_SYNC_REMOVE_LOCAL,
   IMAP_SYNC_SAVE_UID_MAP,
   IMAP_SYNC_PREPARE_SENT,
+  IMAP_SYNC_PREPARE_DRAFT,
   IMAP_SYNC_DELETE_COMPLETE,
   IMAP_SYNC_MOVE_END,
   IMAP_SYNC_UPLOAD_SELECTED,
   IMAP_SYNC_UPLOAD_MAP,
+  IMAP_SYNC_DRAFT_UPLOAD_MAP,
   IMAP_SYNC_UPLOAD_CONFIRM_RETRY,
   IMAP_SYNC_END
 };
@@ -172,6 +174,7 @@ struct IMAPSyncRequest
   const char *tempPath;
   const struct Mail *sentMail;
   struct TempFile *sentFile;
+  char draftSnapshotKey[18];
   unsigned int statusFlags;
   BOOL markAsNew;
   BOOL restoreMissing;
@@ -1453,6 +1456,162 @@ static BOOL ReadSelectionInfo(const char *line, void *data);
 static IPTR
 SendIMAPSyncRequest(struct IMAPSyncRequest *request, enum IMAPSyncOperation operation);
 
+static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
+    struct IMAPSyncRequest *request, struct MailServerNode *server,
+    const char *mailbox, struct IMAPAppendResult *result)
+{
+  struct IMAPUploadQueue queue;
+  struct IMAPUploadRecord *record;
+  struct Connection *conn = NULL;
+  struct IMAPSelection selection = { 0, 0 };
+  char command[SIZE_PATHFILE + 64];
+  char *cursor;
+  size_t remaining;
+  int length;
+  int commandNumber = 1;
+  unsigned long previousUID = 0;
+  char snapshotPath[SIZE_PATHFILE];
+  enum IMAPUploadExecutionStatus execution = IMAP_UPLOAD_EXECUTION_ERROR;
+
+  if(result == NULL)
+    return execution;
+  result->status = IMAP_APPEND_NOT_ATTEMPTED;
+  result->uidValidity = 0;
+  result->uid = 0;
+  if(request == NULL || request->lockedFolder == NULL || request->sentFile == NULL ||
+     request->draftSnapshotKey[0] == '\0' ||
+     LoadIMAPDraftUploadQueue(request->lockedFolder, server, mailbox, &queue) == FALSE)
+    return execution;
+
+  record = queue.records;
+  while(record != NULL && strcmp(record->filenameKey, request->draftSnapshotKey) != 0)
+    record = record->next;
+  if(record == NULL)
+  {
+    execution = IMAP_UPLOAD_ALREADY_RECORDED;
+    goto out;
+  }
+
+  if(record->phase == IMAP_UPLOAD_CONFIRMED)
+  {
+    execution = IMAP_UPLOAD_ALREADY_RECORDED;
+    goto out;
+  }
+  if(record->phase == IMAP_UPLOAD_UNCERTAIN)
+  {
+    execution = IMAP_UPLOAD_EXECUTION_FINISHED;
+    goto out;
+  }
+
+  if(SetIMAPDraftUploadRecord(&queue, request->draftSnapshotKey, record->draftKey,
+                              record->revision, record->previousRevision,
+                              record->previousUidValidity, record->previousUid,
+                              IMAP_UPLOAD_PENDING, 0, 0) == FALSE ||
+     SaveIMAPUploadQueue(request->lockedFolder, server, &queue) == FALSE)
+    goto out;
+
+  if((conn = ConnectToIMAPServer(server, &commandNumber)) == NULL)
+  {
+    execution = IMAP_UPLOAD_CONNECTION_ERROR;
+    goto out;
+  }
+
+  length = snprintf(command, sizeof(command), "SELECT ");
+  if(length < 0 || (size_t)length >= sizeof(command))
+    goto out;
+  cursor = command + length;
+  remaining = sizeof(command) - (size_t)length;
+  if(AppendQuotedString(&cursor, &remaining, mailbox, FALSE) == FALSE ||
+     SendIMAPCommand(conn, &commandNumber, command, FALSE, ReadSelectionInfo, &selection) == FALSE ||
+     selection.uidValidity == 0)
+    goto out;
+
+  request->selectedUidValidity = selection.uidValidity;
+  if(SendIMAPSyncRequest(request, IMAP_SYNC_UPLOAD_SELECTED) != TRUE)
+    goto out;
+
+  if(GetIMAPDraftUploadReadiness(&queue, request->draftSnapshotKey,
+                                 selection.uidValidity, &previousUID) != IMAP_DRAFT_UPLOAD_READY)
+  {
+    if(SetIMAPDraftUploadRecord(&queue, request->draftSnapshotKey, record->draftKey,
+                                record->revision, record->previousRevision,
+                                record->previousUidValidity, record->previousUid,
+                                IMAP_UPLOAD_UNCERTAIN, 0, 0) == TRUE)
+      SaveIMAPUploadQueue(request->lockedFolder, server, &queue);
+    execution = IMAP_UPLOAD_EXECUTION_FINISHED;
+    goto out;
+  }
+
+  if(SetIMAPDraftUploadRecord(&queue, request->draftSnapshotKey, record->draftKey,
+                              record->revision, record->previousRevision,
+                              record->previousUidValidity, record->previousUid,
+                              IMAP_UPLOAD_UNCERTAIN, 0, 0) == FALSE ||
+     SaveIMAPUploadQueue(request->lockedFolder, server, &queue) == FALSE)
+    goto out;
+
+  *result = AppendIMAPDraftLiteral(conn, &commandNumber, mailbox, request->sentFile->FP);
+  if(result->status == IMAP_APPEND_CONFIRMED)
+  {
+    snapshotPath[0] = '\0';
+    GetIMAPDraftSnapshotPath(request->lockedFolder, server, &queue,
+                             request->draftSnapshotKey, snapshotPath,
+                             sizeof(snapshotPath));
+    if(SetIMAPDraftUploadRecord(&queue, request->draftSnapshotKey, record->draftKey,
+                                record->revision, record->previousRevision,
+                                record->previousUidValidity, record->previousUid,
+                                IMAP_UPLOAD_CONFIRMED, result->uidValidity, result->uid) == FALSE ||
+       SaveIMAPUploadQueue(request->lockedFolder, server, &queue) == FALSE)
+    {
+      execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
+      goto out;
+    }
+    strlcpy(request->filenameKey, record->draftKey, sizeof(request->filenameKey));
+    request->uid = result->uid;
+    request->uidValidity = result->uidValidity;
+    if(request->uid != 0 &&
+       SendIMAPSyncRequest(request, IMAP_SYNC_DRAFT_UPLOAD_MAP) != TRUE)
+    {
+      execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
+      goto out;
+    }
+
+    if(RemoveIMAPUploadRecord(&queue, request->draftSnapshotKey) == TRUE &&
+       SaveIMAPUploadQueue(request->lockedFolder, server, &queue) == TRUE)
+    {
+      if(snapshotPath[0] != '\0')
+        DeleteFile(snapshotPath);
+      if(queue.records == NULL)
+      {
+        char marker[SIZE_PATHFILE];
+        if(AddPath(marker, request->lockedFolder->Fullpath,
+                   IMAP_DRAFT_SNAPSHOT_MARKER, sizeof(marker)) != NULL)
+          DeleteFile(marker);
+      }
+    }
+  }
+  else if(result->status == IMAP_APPEND_UNKNOWN)
+  {
+    execution = IMAP_UPLOAD_EXECUTION_FINISHED;
+  }
+  else if(result->status == IMAP_APPEND_NOT_ATTEMPTED ||
+          result->status == IMAP_APPEND_REJECTED)
+  {
+    if(SetIMAPDraftUploadRecord(&queue, request->draftSnapshotKey, record->draftKey,
+                                record->revision, record->previousRevision,
+                                record->previousUidValidity, record->previousUid,
+                                IMAP_UPLOAD_PENDING, 0, 0) == TRUE)
+      SaveIMAPUploadQueue(request->lockedFolder, server, &queue);
+  }
+  if(execution == IMAP_UPLOAD_EXECUTION_ERROR)
+    execution = IMAP_UPLOAD_EXECUTION_FINISHED;
+
+out:
+  if(conn != NULL)
+    DeleteConnection(conn);
+  FreeIMAPUploadQueue(&queue);
+  return execution;
+}
+
 static enum IMAPUploadExecutionStatus ExecuteIMAPSentUpload(
     struct IMAPSyncRequest *request, struct MailServerNode *server,
     const char *mailbox, struct IMAPAppendResult *result)
@@ -2645,6 +2804,38 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     return request->sentFile != NULL;
   }
 
+  if(request->operation == IMAP_SYNC_PREPARE_DRAFT)
+  {
+    struct IMAPUploadQueue queue;
+    char snapshotPath[SIZE_PATHFILE];
+
+    if(request->draftSnapshotKey[0] == '\0' || request->sentFile != NULL)
+      return FALSE;
+    if(LoadIMAPDraftUploadQueue(folder, request->server, request->mailbox, &queue) == FALSE)
+      return FALSE;
+    if(GetIMAPDraftSnapshotPath(folder, request->server, &queue,
+                                request->draftSnapshotKey, snapshotPath,
+                                sizeof(snapshotPath)) == FALSE)
+    {
+      FreeIMAPUploadQueue(&queue);
+      return FALSE;
+    }
+    strlcpy(request->filenameKey, request->draftSnapshotKey, sizeof(request->filenameKey));
+    strlcpy(request->lock->uploadKey, request->filenameKey, sizeof(request->lock->uploadKey));
+    if((request->sentFile = OpenTempFile("w+b")) != NULL)
+    {
+      BOOL copied = CopyFile(NULL, request->sentFile->FP, snapshotPath, NULL);
+      if(copied == FALSE || fseek(request->sentFile->FP, 0, SEEK_SET) != 0)
+      {
+        CloseTempFile(request->sentFile);
+        request->sentFile = NULL;
+        request->lock->uploadKey[0] = '\0';
+      }
+    }
+    FreeIMAPUploadQueue(&queue);
+    return request->sentFile != NULL;
+  }
+
   if(request->operation == IMAP_SYNC_UPLOAD_SELECTED)
   {
     if(request->selectedUidValidity == 0)
@@ -2681,6 +2872,35 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     return MUI_Request(G->App, G->MA->GUI.WI, MUIF_NONE,
                        tr(MSG_MA_ConfirmReq), tr(MSG_YesNoReq2),
                        tr(MSG_CO_IMAP_SENT_UPLOAD_RETRY_CONFIRM)) != 0;
+  }
+
+  if(request->operation == IMAP_SYNC_DRAFT_UPLOAD_MAP)
+  {
+    struct MailNode *node;
+    struct Mail *mail = NULL;
+    struct IMAPUIDMapping *mapping;
+
+    if(request->uid == 0 || request->uidValidity == 0 ||
+       request->uidValidity != request->selectedUidValidity ||
+       request->state.uidValidity != request->selectedUidValidity ||
+       request->filenameKey[0] == '\0')
+      return FALSE;
+    if(MA_GetIndex(folder) == FALSE)
+      return FALSE;
+    LockMailListShared(folder->messages);
+    node = FindMailByFilename(folder->messages, request->filenameKey);
+    if(node != NULL)
+      mail = node->mail;
+    UnlockMailList(folder->messages);
+    if(mail == NULL)
+      return FALSE;
+
+    mapping = FindIMAPUIDMapping(&request->state, request->uid);
+    if(mapping != NULL && strcmp(mapping->filenameKey, request->filenameKey) != 0)
+      return FALSE;
+    return SetIMAPUIDMapping(&request->state, request->uid, request->filenameKey,
+                             GetIMAPStatusFlags(mail->sflags)) &&
+           SaveIMAPUIDMap(folder, &request->state);
   }
 
   if(request->operation == IMAP_SYNC_UPLOAD_MAP)
@@ -3050,6 +3270,101 @@ enum IMAPUploadExecutionStatus RetryIMAPSentMail(
 {
   return UploadIMAPSentMailInternal(server, mailbox, folderID, mail, result,
                                     cleanupSucceeded, TRUE);
+}
+
+enum IMAPUploadExecutionStatus UploadIMAPDraftMail(
+    struct MailServerNode *server, const char *mailbox, int folderID,
+    const char *snapshotKey, struct IMAPAppendResult *result, BOOL *cleanupSucceeded)
+{
+  struct IMAPSyncRequest request;
+  enum IMAPUploadExecutionStatus execution = IMAP_UPLOAD_EXECUTION_ERROR;
+  IPTR beginResult;
+
+  if(result == NULL || cleanupSucceeded == NULL)
+    return execution;
+  *cleanupSucceeded = TRUE;
+  result->status = IMAP_APPEND_NOT_ATTEMPTED;
+  result->uidValidity = 0;
+  result->uid = 0;
+  if(server == NULL || mailbox == NULL || mailbox[0] == '\0' ||
+     folderID == 0 || snapshotKey == NULL || snapshotKey[0] == '\0')
+    return execution;
+
+  memset(&request, 0, sizeof(request));
+  request.server = server;
+  request.mailbox = mailbox;
+  request.folderID = folderID;
+  strlcpy(request.draftSnapshotKey, snapshotKey, sizeof(request.draftSnapshotKey));
+
+  beginResult = SendIMAPSyncRequest(&request, IMAP_SYNC_BEGIN);
+  if(beginResult == IMAP_SYNC_BUSY)
+    return IMAP_UPLOAD_FOLDER_BUSY;
+  if(beginResult != TRUE)
+    return execution;
+
+  execution = IMAP_UPLOAD_PREPARATION_ERROR;
+  if(SendIMAPSyncRequest(&request, IMAP_SYNC_PREPARE_DRAFT) == TRUE &&
+     request.lockedFolder != NULL && request.sentFile != NULL)
+    execution = ExecuteIMAPDraftUpload(&request, server, mailbox, result);
+
+  *cleanupSucceeded = SendIMAPSyncRequest(&request, IMAP_SYNC_END) == TRUE;
+  return execution;
+}
+
+enum IMAPUploadExecutionStatus ProcessPendingIMAPDraftUploads(
+    struct MailServerNode *server, const char *mailbox, int folderID)
+{
+  struct IMAPSyncRequest request;
+  struct IMAPUploadQueue queue;
+  struct IMAPUploadRecord *record;
+  char pendingKeys[100][18];
+  size_t count = 0;
+  IPTR beginResult;
+  enum IMAPUploadExecutionStatus execution = IMAP_UPLOAD_EXECUTION_FINISHED;
+
+  if(server == NULL || mailbox == NULL || mailbox[0] == '\0' || folderID == 0)
+    return IMAP_UPLOAD_EXECUTION_ERROR;
+
+  memset(&request, 0, sizeof(request));
+  request.server = server;
+  request.mailbox = mailbox;
+  request.folderID = folderID;
+  beginResult = SendIMAPSyncRequest(&request, IMAP_SYNC_BEGIN);
+  if(beginResult == IMAP_SYNC_BUSY)
+    return IMAP_UPLOAD_FOLDER_BUSY;
+  if(beginResult != TRUE)
+    return IMAP_UPLOAD_EXECUTION_ERROR;
+
+  if(LoadIMAPDraftUploadQueue(request.lockedFolder, server, mailbox, &queue) == TRUE)
+  {
+    for(record = queue.records; record != NULL && count < 100; record = record->next)
+    {
+      if(record->phase == IMAP_UPLOAD_PENDING)
+      {
+        strlcpy(pendingKeys[count], record->filenameKey, sizeof(pendingKeys[count]));
+        count++;
+      }
+    }
+    FreeIMAPUploadQueue(&queue);
+  }
+  if(SendIMAPSyncRequest(&request, IMAP_SYNC_END) != TRUE)
+  {
+    execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
+  }
+  else
+  {
+    size_t i;
+    for(i = 0; i < count; i++)
+    {
+      struct IMAPAppendResult result;
+      BOOL cleaned = TRUE;
+      enum IMAPUploadExecutionStatus current =
+          UploadIMAPDraftMail(server, mailbox, folderID, pendingKeys[i], &result, &cleaned);
+      if(current != IMAP_UPLOAD_EXECUTION_FINISHED || cleaned == FALSE)
+        execution = current;
+    }
+  }
+  return execution;
 }
 
 static BOOL

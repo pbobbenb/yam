@@ -339,7 +339,7 @@ struct IMAPUIDMapping { struct IMAPUIDMapping *next; unsigned long uid; unsigned
 struct IMAPUploadRecord { struct IMAPUploadRecord *next; char filenameKey[18]; int phase; };
 struct IMAPUploadQueue { struct IMAPUploadRecord *records; };
 struct Mail { unsigned int sflags; int transDate; struct Folder *Folder; char MailFile[64]; };
-struct TempFile { int unused; };
+struct TempFile { FILE *FP; int unused; };
 enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED };
 struct MailNode { struct Mail *mail; };
 struct IMAPDeleteItem { unsigned long uid; char mailFile[30]; };
@@ -427,6 +427,23 @@ static BOOL LoadIMAPUploadQueue(const struct Folder *f, const struct MailServerN
   return TRUE;
 }
 static void FreeIMAPUploadQueue(struct IMAPUploadQueue *queue) { (void)queue; }
+static BOOL LoadIMAPDraftUploadQueue(const struct Folder *f, const struct MailServerNode *s,
+                                     const char *mailbox, struct IMAPUploadQueue *queue) {
+  return LoadIMAPUploadQueue(f, s, mailbox, queue);
+}
+static BOOL GetIMAPDraftSnapshotPath(const struct Folder *f, const struct MailServerNode *s,
+                                     const struct IMAPUploadQueue *q, const char *key,
+                                     char *path, size_t size) {
+  (void)s; (void)q;
+  if(!f || !key || !path) return FALSE;
+  snprintf(path, size, "%s/.imd-%s", f->Fullpath, key);
+  return TRUE;
+}
+static struct TempFile *OpenTempFile(const char *mode) {
+  static struct TempFile file;
+  (void)mode; memset(&file, 0, sizeof(file)); file.FP = tmpfile();
+  return file.FP ? &file : NULL;
+}
 static BOOL ValidIMAPUploadRecord(const char *key, enum IMAPUploadPhase phase,
                                   unsigned long validity, unsigned long uid) {
   (void)phase; (void)validity; (void)uid;

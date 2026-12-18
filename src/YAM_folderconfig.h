@@ -63,7 +63,7 @@ extern const char* const FolderName[FT_NUM];
 #define isCustomSentFolder(folder)  ((folder) != NULL && (folder)->Type == FT_CUSTOMSENT)
 #define isCustomMixedFolder(folder) ((folder) != NULL && (folder)->Type == FT_CUSTOMMIXED)
 #define isSpamFolder(folder)        (C->SpamFilterEnabled == TRUE && (folder) != NULL && (folder)->Type == FT_SPAM)
-#define isDraftsFolder(folder)      ((folder) != NULL && (folder)->Type == FT_DRAFTS)
+#define isDraftsFolder(folder)      ((folder) != NULL && ((folder)->Type == FT_DRAFTS || (folder)->imapIconType == FT_DRAFTS))
 #define isArchiveFolder(folder)     ((folder) != NULL && (folder)->Type == FT_ARCHIVE)
 
 #define isDefaultFolder(folder)     (isIncomingFolder(folder) || \

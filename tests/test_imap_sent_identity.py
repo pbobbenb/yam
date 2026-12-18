@@ -15,6 +15,9 @@ class IMAPSentIdentityTest(unittest.TestCase):
         config = (ROOT / "src/Config.c").read_text()
         ui = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
         write = (ROOT / "src/mui/WriteWindow.c").read_text()
+        threads = (ROOT / "src/Threads.c").read_text()
+        thread_header = (ROOT / "src/Threads.h").read_text()
+        folder = (ROOT / "src/YAM_folderconfig.h").read_text()
 
         self.assertIn("BOOL uploadDraftMail;", identity)
         self.assertIn('stricmp(q, "UploadDraftMail")', config)
@@ -22,7 +25,12 @@ class IMAPSentIdentityTest(unittest.TestCase):
         self.assertIn("CH_IDENTITY_UPLOADDRAFTMAIL", ui)
         self.assertIn("uin->uploadDraftMail = GetMUICheck", ui)
         self.assertIn("uin == NULL || uin->incomingType != MST_IMAP", ui)
-        self.assertIn("QueueLocalDraftSnapshot(wmData->identity, newMailFile)", write)
+        self.assertIn("QueueLocalDraftSnapshot(obj, wmData->identity, newMailFile)", write)
+        self.assertIn("TT_UploadIMAPDraft_SnapshotKey", write)
+        self.assertIn("case TA_UploadIMAPDraft:", threads)
+        self.assertIn("UploadIMAPDraftMail(msn,", threads)
+        self.assertIn("TT_UploadIMAPDraft_SnapshotKey", thread_header)
+        self.assertIn('Type == FT_DRAFTS || (folder)->imapIconType == FT_DRAFTS', folder)
 
     def test_imap_defaults_to_keep_sent_mail(self):
         source = (ROOT / "src/mui/WriteWindow.c").read_text()

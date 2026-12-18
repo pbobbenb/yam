@@ -3864,7 +3864,7 @@ DECLARE(GetAttachment) // int num, struct Attach *att
 }
 
 ///
-static BOOL QueueLocalDraftSnapshot(const struct UserIdentityNode *identity, const char *draftFile)
+static BOOL QueueLocalDraftSnapshot(Object *obj, const struct UserIdentityNode *identity, const char *draftFile)
 {
   struct MailServerNode *server;
   struct FolderNode *node;
@@ -3905,6 +3905,15 @@ static BOOL QueueLocalDraftSnapshot(const struct UserIdentityNode *identity, con
   queued = QueueIMAPDraftSnapshot(draftFolder, server, draftFolder->imapMailbox,
                                   draftKey, 0, 0, source, snapshotKey);
   fclose(source);
+  if(queued == TRUE)
+  {
+    DoAction(obj, TA_UploadIMAPDraft,
+             TT_UploadIMAPDraft_FolderID, draftFolder->ID,
+             TT_UploadIMAPDraft_Mailbox, draftFolder->imapMailbox,
+             TT_UploadIMAPDraft_SnapshotKey, snapshotKey,
+             TT_UploadIMAPDraft_AccountKey, draftFolder->imapAccountKey,
+             TAG_DONE);
+  }
   return queued;
 }
 
@@ -4296,7 +4305,7 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
           comp.FH = NULL;
 
           if(mode == WRITE_DRAFT)
-            QueueLocalDraftSnapshot(wmData->identity, newMailFile);
+            QueueLocalDraftSnapshot(obj, wmData->identity, newMailFile);
 
           // if the WriteOut operation didn't work
           // as expected stop here

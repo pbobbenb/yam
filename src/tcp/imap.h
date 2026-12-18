@@ -301,6 +301,11 @@ enum IMAPUploadExecutionStatus UploadIMAPSentMail(
 enum IMAPUploadExecutionStatus RetryIMAPSentMail(
     struct MailServerNode *server, const char *mailbox, int folderID,
     const struct Mail *mail, struct IMAPAppendResult *result, BOOL *cleanupSucceeded);
+enum IMAPUploadExecutionStatus UploadIMAPDraftMail(
+    struct MailServerNode *server, const char *mailbox, int folderID,
+    const char *snapshotKey, struct IMAPAppendResult *result, BOOL *cleanupSucceeded);
+enum IMAPUploadExecutionStatus ProcessPendingIMAPDraftUploads(
+    struct MailServerNode *server, const char *mailbox, int folderID);
 BOOL DiscoverIMAPMailboxes(struct MailServerNode *msn);
 BOOL SyncIMAPMailboxes(struct MailServerNode *msn);
 int SyncIMAPFolder(struct MailServerNode *msn, const char *mailbox, char delimiter, int folderID);

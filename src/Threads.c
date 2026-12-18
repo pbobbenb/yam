@@ -397,6 +397,8 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
           {
             matched = TRUE;
             result = SyncIMAPFolder(msn, mailbox, delimiter, folderID);
+            if(result == TRUE)
+              ProcessPendingIMAPDraftUploads(msn, mailbox, folderID);
             if(result != TRUE && result != IMAP_SYNC_BUSY && pollToken == 0)
               ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), msn->hostname);
             else if(result != TRUE && result != IMAP_SYNC_BUSY)
@@ -450,6 +452,46 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
           ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), batch->accountKey);
         }
         free(batch);
+      }
+    }
+    break;
+
+    case TA_UploadIMAPDraft:
+    {
+      int folderID = GetTagData(TT_UploadIMAPDraft_FolderID, 0, msg->actionTags);
+      const char *mailbox = (const char *)GetTagData(TT_UploadIMAPDraft_Mailbox, (IPTR)NULL, msg->actionTags);
+      const char *snapshotKey = (const char *)GetTagData(TT_UploadIMAPDraft_SnapshotKey, (IPTR)NULL, msg->actionTags);
+      const char *accountKey = (const char *)GetTagData(TT_UploadIMAPDraft_AccountKey, (IPTR)NULL, msg->actionTags);
+      struct MailServerNode *msn;
+      struct IMAPAppendResult appendResult;
+      enum IMAPUploadExecutionStatus execution = IMAP_UPLOAD_EXECUTION_ERROR;
+      BOOL cleanupSucceeded = TRUE;
+      BOOL matched = FALSE;
+
+      result = FALSE;
+      if(mailbox != NULL && snapshotKey != NULL && accountKey != NULL && folderID != 0)
+      {
+        ObtainSemaphoreShared(G->configSemaphore);
+        IterateList(&C->imapServerList, struct MailServerNode *, msn)
+        {
+          if(isServerActive(msn))
+          {
+            char key[SIZE_PATHFILE], name[SIZE_NAME];
+            BuildIMAPFolderNames(msn, "", key, sizeof(key), name, sizeof(name));
+            if(strcmp(key, accountKey) == 0)
+            {
+              matched = TRUE;
+              execution = UploadIMAPDraftMail(msn, mailbox, folderID, snapshotKey,
+                                              &appendResult, &cleanupSucceeded);
+              result = execution == IMAP_UPLOAD_EXECUTION_FINISHED &&
+                       appendResult.status == IMAP_APPEND_CONFIRMED && cleanupSucceeded;
+              break;
+            }
+          }
+        }
+        ReleaseSemaphore(G->configSemaphore);
+        if(matched == FALSE)
+          W(DBF_THREAD, "skipped IMAP draft upload because the account changed or was disabled");
       }
     }
     break;
