@@ -733,6 +733,9 @@ static BOOL IMAPUploadDestinationMatches(const struct Folder *folder,
          strcmp(folder->imapMailbox, mailbox) == 0;
 }
 
+static BOOL
+IMAPLocalFileExists(const char *path, BOOL *exists);
+
 // The caller must pass an empty queue and serialize access to the folder.
 static BOOL LoadIMAPUploadQueueKind(const struct Folder *folder, const struct MailServerNode *server,
                                     const char *mailbox, struct IMAPUploadQueue *queue,
@@ -763,7 +766,25 @@ static BOOL LoadIMAPUploadQueueKind(const struct Folder *folder, const struct Ma
   if(AddPath(filename, folder->Fullpath, journal->filename, sizeof(filename)) == NULL)
     return FALSE;
   if((fh = fopen(filename, "r")) == NULL)
-    return errno == ENOENT;
+  {
+    char marker[SIZE_PATHFILE];
+    BOOL markerExists;
+
+    if(errno != ENOENT)
+      return FALSE;
+    if(kind == IMAP_UPLOAD_QUEUE_DRAFT)
+    {
+      if(AddPath(marker, folder->Fullpath, IMAP_DRAFT_SNAPSHOT_MARKER, sizeof(marker)) == NULL ||
+         IMAPLocalFileExists(marker, &markerExists) == FALSE)
+        return FALSE;
+      if(markerExists)
+      {
+        W(DBF_NET, "IMAP draft snapshot marker exists without a recoverable journal in '%s'", folder->Fullpath);
+        return FALSE;
+      }
+    }
+    return TRUE;
+  }
 
   if(ReadIMAPUploadLine(fh, line, sizeof(line)) == FALSE || strcmp(line, journal->header) != 0 ||
      ReadIMAPUploadLine(fh, line, sizeof(line)) == FALSE || strncmp(line, "ServerID=", 9) != 0)

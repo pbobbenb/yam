@@ -75,12 +75,13 @@ struct IMAPSyncState {
 struct IMAPSyncRequest {
   struct Folder *lockedFolder; const struct MailServerNode *server; struct IMAPSyncState state;
 };
-static int fail_install, fail_snapshot_rename, folder_syncing, not_main_thread;
+static int fail_install, fail_snapshot_rename, folder_syncing, not_main_thread, fail_marker_check;
 static BOOL IsMainThread(void) { return !not_main_thread; }
 static BOOL IsIMAPFolderSyncing(const struct Folder *folder) {
   assert(folder); return folder_syncing;
 }
-static unsigned long GetUniqueID(void) { static unsigned long id = 100; return ++id; }
+static unsigned long unique_id = 100;
+static unsigned long GetUniqueID(void) { return ++unique_id; }
 static size_t strlcpy(char *dst, const char *src, size_t size) {
   size_t len = strlen(src), n = len < size - 1 ? len : size - 1;
   memcpy(dst, src, n); dst[n] = 0; return len;
@@ -91,6 +92,13 @@ static char *AddPath(char *out, const char *dir, const char *name, size_t size) 
 }
 static BOOL FileExists(const char *path) {
   FILE *fh = fopen(path, "rb"); if (fh) { fclose(fh); return TRUE; } return FALSE;
+}
+static BOOL IMAPLocalFileExists(const char *path, BOOL *exists) {
+  struct stat st;
+  if (fail_marker_check) return FALSE;
+  if (stat(path, &st) == 0) { *exists = TRUE; return TRUE; }
+  if (errno == ENOENT) { *exists = FALSE; return TRUE; }
+  return FALSE;
 }
 static int Rename(const char *old, const char *new) {
   if (fail_snapshot_rename && strstr(old, ".imd.tmp")) return FALSE;
@@ -183,6 +191,10 @@ int main(void) {
     assert(!QueueIMAPDraftSnapshot(&draftsFolder, &server, "Drafts", two, 0, 0,
                                    source, failedKey) && !failedKey[0]);
     folder_syncing = 0;
+    assert(Rename("draftstore/.imap-draft-upload", "draftstore/.imap-draft-upload.bak"));
+    assert(LoadIMAPDraftUploadQueue(&draftsFolder, &server, "Drafts", &snapshots));
+    assert(snapshots.records && snapshots.records->next && !snapshots.records->next->next);
+    FreeIMAPUploadQueue(&snapshots);
     fail_install = 1;
     assert(!QueueIMAPDraftSnapshot(&draftsFolder, &server, "Drafts", two, 0, 0,
                                    source, failedKey));
@@ -193,6 +205,39 @@ int main(void) {
     FreeIMAPUploadQueue(&snapshots);
     assert(!IsIMAPDraftSnapshotName(".imd-12345678abcd.001,x"));
     assert(!IsIMAPDraftSnapshotName(".imd-12345678abcg.001,"));
+    fclose(source);
+  }
+  {
+    struct Folder interrupted = {"interrupted", "17:imap.example:alice", "Drafts", FALSE};
+    struct IMAPUploadQueue snapshots;
+    char key[18], path[256], contents[32];
+    FILE *source = tmpfile(), *snapshot;
+
+    assert(source && !mkdir("interrupted", 0700));
+    assert(fputs("original draft", source) >= 0 && fflush(source) == 0);
+    fail_marker_check = 1;
+    assert(!LoadIMAPDraftUploadQueue(&interrupted, &server, "Drafts", &snapshots));
+    assert(!QueueIMAPDraftSnapshot(&interrupted, &server, "Drafts", two, 0, 0, source, key));
+    fail_marker_check = 0;
+    fail_install = 1;
+    assert(!QueueIMAPDraftSnapshot(&interrupted, &server, "Drafts", two, 0, 0, source, key));
+    fail_install = 0;
+    assert(!key[0] && FileExists("interrupted/.imd-present"));
+    assert(!FileExists("interrupted/.imap-draft-upload"));
+    snprintf(path, sizeof(path), "interrupted/.imd-%08lx%04x.001,",
+             unique_id, (unsigned int)(unique_id & 0xffffUL));
+    snapshot = fopen(path, "rb"); assert(snapshot);
+    assert(fread(contents, 1, 14, snapshot) == 14 && !memcmp(contents, "original draft", 14));
+    fclose(snapshot);
+    assert(!LoadIMAPDraftUploadQueue(&interrupted, &server, "Drafts", &snapshots));
+    assert(!QueueIMAPDraftSnapshot(&interrupted, &server, "Drafts", two, 0, 0, source, key));
+    assert(!key[0] && FileExists("interrupted/.imd-present"));
+    snapshot = fopen(path, "rb"); assert(snapshot);
+    assert(fread(contents, 1, 14, snapshot) == 14 && !memcmp(contents, "original draft", 14));
+    fclose(snapshot);
+    assert(!FileExists("interrupted/.imap-draft-upload"));
+    assert(LoadIMAPUploadQueue(&interrupted, &server, "Drafts", &snapshots));
+    FreeIMAPUploadQueue(&snapshots);
     fclose(source);
   }
   {
