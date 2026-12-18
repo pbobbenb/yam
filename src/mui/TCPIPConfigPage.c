@@ -654,6 +654,7 @@ OVERLOAD(OM_NEW)
                   End,
                   Child, HSpace(1),
                   Child, MakeCheckGroup(&CH_IMAPIDLE, tr(MSG_CO_IMAP_IDLE)),
+                  Child, HSpace(1),
                   Child, GR_IMAP_SSLCERTWARNINGS = VGroup,
                     Child, HSpace(0),
                   End,

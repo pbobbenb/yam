@@ -594,6 +594,7 @@ OVERLOAD(OM_NEW)
     DoMethod(BT_IADD,         MUIM_Notify, MUIA_Pressed, FALSE, obj, 1, METHOD(AddIdentityEntry));
     DoMethod(BT_IDEL,         MUIM_Notify, MUIA_Pressed, FALSE, obj, 1, METHOD(DeleteIdentityEntry));
     DoMethod(PG_SERVERS, MUIM_Notify, MUIA_ConfigPage_ConfigUpdate, MUIV_EveryTime, obj, 2, MUIM_ConfigPage_ConfigUpdate, MUIV_TriggerValue);
+    DoMethod(RG_SECTIONS, MUIM_Notify, MUIA_Group_ActivePage, 0, obj, 2, MUIM_ConfigPage_ConfigUpdate, cp_Identities);
   }
 
   RETURN((IPTR)obj);

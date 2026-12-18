@@ -35,6 +35,14 @@ class ConfigUITest(unittest.TestCase):
         for name in ("BT_POPUP", "BT_POPDOWN", "BT_SMTPUP", "BT_SMTPDOWN"):
             self.assertNotIn(name, source)
 
+    def test_server_certificate_warnings_align_with_settings(self):
+        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        for protocol in ("POP3", "IMAP", "SMTP"):
+            self.assertRegex(
+                source,
+                r"Child, HSpace\(1\),\s*Child, GR_%s_SSLCERTWARNINGS = VGroup," % protocol,
+            )
+
     def test_pop3_and_smtp_empty_and_selected_forms(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
         pop = source[source.index("\nDECLARE(POP3ToGUI)\n") + 1:source.index("/// DECLARE(GUIToPOP3)")]
@@ -373,6 +381,11 @@ int main(void) {
   assert(data.createIndex == 3 && widget.active == 2);
   assert(!strcmp(widget.entries[1], "First") && !strcmp(widget.entries[2], "Second"));
   assert(!strcmp(widget.entries[3], "Create new server...") && !widget.entries[4]);
+  second.next = &blank;
+  strcpy(first.description, "Renamed");
+  UpdateMailServers();
+  assert(data.curServer == &second && data.createIndex == 4 && widget.active == 2);
+  assert(!strcmp(widget.entries[1], "Renamed") && !strcmp(widget.entries[3], "New entry"));
   first.next = NULL; UpdateMailServers();
   assert(data.curServer == NULL && data.createIndex == 2 && widget.active == 0);
   servers.first = &blank; UpdateMailServers();
@@ -391,6 +404,22 @@ int main(void) {
                 check=True,
             )
             subprocess.run([str(executable)], check=True)
+
+    def test_returning_from_shared_servers_refreshes_both_choosers(self):
+        source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        self.assertIn(
+            "DoMethod(RG_SECTIONS, MUIM_Notify, MUIA_Group_ActivePage, 0, "
+            "obj, 2, MUIM_ConfigPage_ConfigUpdate, cp_Identities);", source
+        )
+        update = source[source.index("OVERLOAD(MUIM_ConfigPage_ConfigUpdate)\n{"):
+                        source.index("static struct MailServerNode *FindIncomingServer")]
+        self.assertIn("DoMethod(data->CY_IDENTITY_MAILSERVER, MUIM_MailServerChooser_UpdateMailServers)", update)
+        self.assertIn("DoMethod(obj, METHOD(IdentityToGUI))", update)
+        identity = source[source.index("\nDECLARE(IdentityToGUI)\n"):
+                          source.index("/// DECLARE(IncomingTypeChanged)")]
+        self.assertIn("set(data->CY_INCOMING_SERVER, MUIA_MailServerChooser_MailServerList, incomingList)", identity)
+        self.assertIn("nnset(data->CY_INCOMING_SERVER, MUIA_MailServerChooser_MailServer, incoming)", identity)
+        self.assertIn("nnset(data->CY_IDENTITY_MAILSERVER, MUIA_MailServerChooser_MailServer, uin->smtpServer)", identity)
 
     def test_signature_chooser_create_entry_is_opt_in(self):
         source = (ROOT / "src/mui/SignatureChooser.c").read_text()
