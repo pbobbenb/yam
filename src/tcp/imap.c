@@ -996,6 +996,168 @@ BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
   return FALSE;
 }
 
+BOOL IsIMAPDraftSnapshotName(const char *filename)
+{
+  size_t i;
+  const size_t prefixLength = sizeof(IMAP_DRAFT_SNAPSHOT_PREFIX) - 1;
+
+  if(filename == NULL || strlen(filename) != prefixLength + 17 ||
+     strncmp(filename, IMAP_DRAFT_SNAPSHOT_PREFIX, prefixLength) != 0)
+    return FALSE;
+  filename += prefixLength;
+  for(i = 0; i < 12; i++)
+    if(!isdigit((unsigned char)filename[i]) &&
+       (filename[i] < 'a' || filename[i] > 'f'))
+      return FALSE;
+  return filename[12] == '.' && isdigit((unsigned char)filename[13]) &&
+         isdigit((unsigned char)filename[14]) && isdigit((unsigned char)filename[15]) &&
+         filename[16] == ',';
+}
+
+BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServerNode *server,
+                            const char *mailbox, const char *draftKey,
+                            unsigned long previousUidValidity, unsigned long previousUid,
+                            FILE *source, char snapshotKey[18])
+{
+  struct IMAPUploadQueue queue;
+  struct IMAPUploadRecord *record;
+  char temporary[SIZE_PATHFILE], marker[SIZE_PATHFILE], path[SIZE_PATHFILE];
+  char name[sizeof(IMAP_DRAFT_SNAPSHOT_PREFIX) + 17];
+  char key[18];
+  char buffer[4096];
+  unsigned long revision = 0;
+  unsigned long id;
+  unsigned int attempt;
+  size_t count;
+  FILE *destination = NULL;
+  BOOL copied = FALSE;
+  BOOL writeError = FALSE;
+  BOOL markerCreated = FALSE;
+  BOOL snapshotInstalled = FALSE;
+  BOOL existingRecords;
+  BOOL success = FALSE;
+
+  if(snapshotKey == NULL)
+    return FALSE;
+  snapshotKey[0] = '\0';
+  if(source == NULL ||
+     ValidIMAPDraftUploadDetails(draftKey, 1, 0, previousUidValidity, previousUid) == FALSE ||
+     LoadIMAPDraftUploadQueue(folder, server, mailbox, &queue) == FALSE)
+    return FALSE;
+
+  existingRecords = queue.records != NULL;
+  for(record = queue.records; record != NULL; record = record->next)
+    if(strcmp(record->draftKey, draftKey) == 0 && record->revision > revision)
+      revision = record->revision;
+  if(revision == 0xffffffffUL ||
+     (revision != 0 && (previousUidValidity != 0 || previousUid != 0)) ||
+     AddPath(temporary, folder->Fullpath, IMAP_DRAFT_SNAPSHOT_TEMP, sizeof(temporary)) == NULL ||
+     AddPath(marker, folder->Fullpath, IMAP_DRAFT_SNAPSHOT_MARKER, sizeof(marker)) == NULL)
+    goto out;
+
+  id = (unsigned long)GetUniqueID() & 0xffffffffUL;
+  for(attempt = 1; attempt <= 999; attempt++)
+  {
+    snprintf(key, sizeof(key), "%08lx%04x.%03u,", id, (unsigned int)(id & 0xffffUL), attempt);
+    snprintf(name, sizeof(name), "%s%s", IMAP_DRAFT_SNAPSHOT_PREFIX, key);
+    if(AddPath(path, folder->Fullpath, name, sizeof(path)) == NULL)
+      goto out;
+    for(record = queue.records; record != NULL; record = record->next)
+      if(strcmp(record->filenameKey, key) == 0)
+        break;
+    if(record == NULL && FileExists(path) == FALSE)
+      break;
+  }
+  if(attempt > 999 ||
+     SetIMAPDraftUploadRecord(&queue, key, draftKey, revision + 1, revision,
+                              previousUidValidity, previousUid, IMAP_UPLOAD_PENDING, 0, 0) == FALSE ||
+     ferror(source) != 0 || fseek(source, 0, SEEK_SET) != 0)
+    goto out;
+
+  markerCreated = FileExists(marker) == FALSE;
+  if((destination = fopen(marker, "ab")) == NULL)
+  {
+    markerCreated = FALSE;
+    goto out;
+  }
+  if(fclose(destination) != 0)
+  {
+    destination = NULL;
+    goto out;
+  }
+  destination = NULL;
+
+  if((destination = fopen(temporary, "wb")) == NULL)
+    goto out;
+  while((count = fread(buffer, 1, sizeof(buffer), source)) > 0)
+    if(fwrite(buffer, 1, count, destination) != count)
+    {
+      writeError = TRUE;
+      break;
+    }
+  copied = writeError == FALSE && feof(source) != 0 &&
+           ferror(source) == 0 && ferror(destination) == 0;
+  if(fclose(destination) != 0)
+    copied = FALSE;
+  destination = NULL;
+  if(copied == FALSE || Rename(temporary, path) == DOSFALSE)
+  {
+    if(DeleteFile(temporary) == DOSFALSE && FileExists(temporary))
+      W(DBF_NET, "could not remove incomplete IMAP draft snapshot '%s'", temporary);
+    goto out;
+  }
+  snapshotInstalled = TRUE;
+  if(SaveIMAPUploadQueue(folder, server, &queue) == FALSE)
+  {
+    W(DBF_NET, "could not journal IMAP draft snapshot '%s'", path);
+    goto out;
+  }
+  strlcpy(snapshotKey, key, 18);
+  success = TRUE;
+
+out:
+  if(destination != NULL)
+    fclose(destination);
+  if(markerCreated && existingRecords == FALSE && snapshotInstalled == FALSE &&
+     FileExists(temporary) == FALSE &&
+     DeleteFile(marker) == DOSFALSE)
+    W(DBF_NET, "could not remove IMAP draft snapshot marker '%s'", marker);
+  FreeIMAPUploadQueue(&queue);
+  return success;
+}
+
+BOOL GetIMAPDraftSnapshotPath(const struct Folder *folder, const struct MailServerNode *server,
+                              const struct IMAPUploadQueue *queue, const char *snapshotKey,
+                              char *path, size_t pathSize)
+{
+  const struct IMAPUploadRecord *record;
+  char name[sizeof(IMAP_DRAFT_SNAPSHOT_PREFIX) + 17];
+  int length;
+
+  if(path == NULL || pathSize == 0)
+    return FALSE;
+  path[0] = '\0';
+  if(queue == NULL || queue->kind != IMAP_UPLOAD_QUEUE_DRAFT || snapshotKey == NULL ||
+     IMAPUploadDestinationMatches(folder, server, queue->mailbox) == FALSE ||
+     queue->serverID != (unsigned int)server->id ||
+     strcmp(queue->hostname, server->hostname) != 0 ||
+     strcmp(queue->username, server->username) != 0)
+    return FALSE;
+  length = snprintf(name, sizeof(name), "%s%s", IMAP_DRAFT_SNAPSHOT_PREFIX, snapshotKey);
+  if(length < 0 || (size_t)length >= sizeof(name) || IsIMAPDraftSnapshotName(name) == FALSE)
+    return FALSE;
+  for(record = queue->records; record != NULL; record = record->next)
+    if(strcmp(record->filenameKey, snapshotKey) == 0)
+      break;
+  if(record == NULL || AddPath(path, folder->Fullpath, name, pathSize) == NULL ||
+     FileExists(path) == FALSE)
+  {
+    path[0] = '\0';
+    return FALSE;
+  }
+  return TRUE;
+}
+
 static BOOL PruneMappedIMAPUploads(struct IMAPSyncRequest *request,
                                    struct IMAPUploadQueue *queue)
 {

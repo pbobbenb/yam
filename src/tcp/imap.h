@@ -246,6 +246,9 @@ enum IMAPIdleWorkerResult
 #define IMAP_DRAFT_UPLOAD_FILE ".imap-draft-upload"
 #define IMAP_DRAFT_UPLOAD_BACKUP ".imap-draft-upload.bak"
 #define IMAP_DRAFT_UPLOAD_TEMP ".imap-draft-upload.tmp"
+#define IMAP_DRAFT_SNAPSHOT_PREFIX ".imd-"
+#define IMAP_DRAFT_SNAPSHOT_TEMP ".imd.tmp"
+#define IMAP_DRAFT_SNAPSHOT_MARKER ".imd-present"
 #define IMAP_SYNC_BUSY 2
 
 void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
@@ -266,6 +269,16 @@ BOOL LoadIMAPDraftUploadQueue(const struct Folder *folder, const struct MailServ
                               const char *mailbox, struct IMAPUploadQueue *queue);
 BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
                          const struct IMAPUploadQueue *queue);
+BOOL IsIMAPDraftSnapshotName(const char *filename);
+// Serialize access to the destination folder and keep the source stable for this call.
+// The source is copied verbatim, including any XPK compression or encryption.
+BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServerNode *server,
+                            const char *mailbox, const char *draftKey,
+                            unsigned long previousUidValidity, unsigned long previousUid,
+                            FILE *source, char snapshotKey[18]);
+BOOL GetIMAPDraftSnapshotPath(const struct Folder *folder, const struct MailServerNode *server,
+                              const struct IMAPUploadQueue *queue, const char *snapshotKey,
+                              char *path, size_t pathSize);
 void FreeIMAPUploadQueue(struct IMAPUploadQueue *queue);
 BOOL SetIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey,
                          enum IMAPUploadPhase phase, unsigned long uidValidity, unsigned long uid);

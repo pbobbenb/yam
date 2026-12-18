@@ -78,12 +78,14 @@ typedef int BOOL;
 #define IMAP_DRAFT_UPLOAD_FILE ".imap-draft-upload"
 #define IMAP_DRAFT_UPLOAD_BACKUP ".imap-draft-upload.bak"
 #define IMAP_DRAFT_UPLOAD_TEMP ".imap-draft-upload.tmp"
+#define IMAP_DRAFT_SNAPSHOT_MARKER ".imd-present"
 #define DOSFALSE 0
 #define W(...) ((void)0)
 struct Folder { const char *Fullpath; };
 static int fail_rename;
-static void AddPath(char *out, const char *dir, const char *name, size_t size) {
-  snprintf(out, size, "%s/%s", dir, name);
+static char *AddPath(char *out, const char *dir, const char *name, size_t size) {
+  int n = snprintf(out, size, "%s/%s", dir, name);
+  return n < 0 || (size_t)n >= size ? NULL : out;
 }
 static BOOL FileExists(const char *path) {
   FILE *fh = fopen(path, "rb"); if (fh) { fclose(fh); return TRUE; } return FALSE;
@@ -105,6 +107,10 @@ static void put(const char *name) { FILE *f = fopen(name, "wb"); assert(f); fput
 int main(void) {
   struct Folder old = { "old" }, new = { "new" };
   assert(!mkdir("old", 0700) && !mkdir("new", 0700));
+  put("old/.imd-present");
+  assert(!CanMoveIMAPSyncFiles(&new, &old));
+  assert(!MoveIMAPSyncFiles(&new, &old));
+  assert(DeleteFile("old/.imd-present"));
   put("old/.imap-sync"); put("old/.imap-sync.bak");
   put("old/.imap-uid-map"); put("old/.imap-uid-map.bak");
   put("old/.imap-upload"); put("old/.imap-upload.bak");
@@ -360,7 +366,14 @@ int main(int argc, char **argv) {
             if line.startswith(("#define IMAP_STATE_", "#define IMAP_UID_MAP_",
                                 "#define IMAP_UPLOAD_", "#define IMAP_DRAFT_UPLOAD_"))
         )
+        constants += "\n" + "\n".join(
+            line for line in header.splitlines() if line.startswith("#define IMAP_DRAFT_SNAPSHOT_")
+        )
+        imap = (ROOT / "src/tcp/imap.c").read_text()
+        start_name = imap.index("BOOL IsIMAPDraftSnapshotName(")
+        name_check = imap[start_name:imap.index("BOOL QueueIMAPDraftSnapshot(", start_name)]
         harness = r'''
+#include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <string.h>
@@ -422,7 +435,7 @@ int main(int argc, char **argv) {
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             cfile, executable = root / "check.c", root / "check"
-            cfile.write_text(harness + constants + "\n" + source[start:end] + main)
+            cfile.write_text(harness + constants + "\n" + name_check + source[start:end] + main)
             subprocess.run(
                 ["cc", "-D_DEFAULT_SOURCE", "-std=c99", "-Wall", "-Wextra", "-Werror",
                  str(cfile), "-o", str(executable)], check=True,
@@ -433,6 +446,7 @@ int main(int argc, char **argv) {
                          ".imap-uid-map", ".imap-uid-map.bak", ".imap-uid-map.tmp",
                          ".imap-upload", ".imap-upload.bak", ".imap-upload.tmp",
                          ".imap-draft-upload", ".imap-draft-upload.bak", ".imap-draft-upload.tmp",
+                         ".imd-12345678abcd.001,", ".imd.tmp", ".imd-present",
                          ".fconfig", ".index", "message"):
                 (mailbox / name).write_text("data")
             subprocess.run([str(executable), str(mailbox)], check=True)

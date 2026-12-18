@@ -21,6 +21,7 @@ class IMAPUploadQueueTest(unittest.TestCase):
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 typedef int BOOL;
 #define TRUE 1
 #define FALSE 0
@@ -35,6 +36,10 @@ typedef int BOOL;
 #define IMAP_DRAFT_UPLOAD_FILE ".imap-draft-upload"
 #define IMAP_DRAFT_UPLOAD_BACKUP ".imap-draft-upload.bak"
 #define IMAP_DRAFT_UPLOAD_TEMP ".imap-draft-upload.tmp"
+#define IMAP_DRAFT_SNAPSHOT_PREFIX ".imd-"
+#define IMAP_DRAFT_SNAPSHOT_TEMP ".imd.tmp"
+#define IMAP_DRAFT_SNAPSHOT_MARKER ".imd-present"
+#define W(...) ((void)0)
 enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED };
 enum IMAPUploadQueueKind { IMAP_UPLOAD_QUEUE_SENT, IMAP_UPLOAD_QUEUE_DRAFT };
 enum IMAPDraftUploadReadiness {
@@ -66,7 +71,8 @@ struct IMAPSyncState {
 struct IMAPSyncRequest {
   struct Folder *lockedFolder; const struct MailServerNode *server; struct IMAPSyncState state;
 };
-static int fail_install;
+static int fail_install, fail_snapshot_rename;
+static unsigned long GetUniqueID(void) { static unsigned long id = 100; return ++id; }
 static size_t strlcpy(char *dst, const char *src, size_t size) {
   size_t len = strlen(src), n = len < size - 1 ? len : size - 1;
   memcpy(dst, src, n); dst[n] = 0; return len;
@@ -79,6 +85,7 @@ static BOOL FileExists(const char *path) {
   FILE *fh = fopen(path, "rb"); if (fh) { fclose(fh); return TRUE; } return FALSE;
 }
 static int Rename(const char *old, const char *new) {
+  if (fail_snapshot_rename && strstr(old, ".imd.tmp")) return FALSE;
   if (fail_install && (strstr(old, ".imap-upload.tmp") ||
                        strstr(old, ".imap-draft-upload.tmp"))) return FALSE;
   return rename(old, new) == 0;
@@ -103,6 +110,86 @@ int main(void) {
   int count, saw_one, saw_two, saw_three, saw_four;
   unsigned long previousUid;
   FILE *fh;
+
+  {
+    struct Folder draftsFolder = {"draftstore", "17:imap.example:alice", "Drafts"};
+    struct IMAPUploadQueue snapshots;
+    char firstKey[18], secondKey[18], failedKey[18], path[256];
+    const unsigned char original[] = {'X', 'P', 'K', 0, 'a', 'b', 'c', 'd'};
+    const unsigned char updated[] = {'X', 'P', 'K', 0, 'e', 'f', 'g', 'h'};
+    unsigned char actual[sizeof(original)];
+    FILE *source = tmpfile(), *snapshot;
+
+    assert(source && !mkdir("draftstore", 0700));
+    assert(fwrite(original, 1, sizeof(original), source) == sizeof(original));
+    assert(fflush(source) == 0);
+    assert(QueueIMAPDraftSnapshot(&draftsFolder, &server, "Drafts", two, 7, 42,
+                                  source, firstKey));
+    snprintf(path, sizeof(path), "draftstore/.imd-%s", firstKey);
+    assert(IsIMAPDraftSnapshotName(path + strlen("draftstore/")));
+    assert(path[strlen("draftstore/") + 12] != '.');
+    assert(FileExists("draftstore/.imd-present"));
+    snapshot = fopen(path, "rb"); assert(snapshot);
+    assert(fread(actual, 1, sizeof(actual), snapshot) == sizeof(actual));
+    assert(!memcmp(actual, original, sizeof(original)) && fgetc(snapshot) == EOF);
+    fclose(snapshot);
+    rewind(source);
+    assert(fwrite(updated, 1, sizeof(updated), source) == sizeof(updated));
+    assert(fflush(source) == 0);
+    assert(QueueIMAPDraftSnapshot(&draftsFolder, &server, "Drafts", two, 0, 0,
+                                  source, secondKey));
+    assert(strcmp(firstKey, secondKey));
+    snapshot = fopen(path, "rb"); assert(snapshot);
+    assert(fread(actual, 1, sizeof(actual), snapshot) == sizeof(actual));
+    assert(!memcmp(actual, original, sizeof(original)));
+    fclose(snapshot);
+    assert(LoadIMAPDraftUploadQueue(&draftsFolder, &server, "Drafts", &snapshots));
+    assert(snapshots.records && snapshots.records->next && !snapshots.records->next->next);
+    assert(GetIMAPDraftUploadReadiness(&snapshots, secondKey, 7, &previousUid) ==
+           IMAP_DRAFT_UPLOAD_WAIT_PREDECESSOR);
+    assert(GetIMAPDraftSnapshotPath(&draftsFolder, &server, &snapshots, firstKey, path, sizeof(path)));
+    snapshot = fopen(path, "rb"); assert(snapshot);
+    assert(fread(actual, 1, sizeof(actual), snapshot) == sizeof(actual));
+    assert(!memcmp(actual, original, sizeof(original)));
+    fclose(snapshot);
+    assert(!GetIMAPDraftSnapshotPath(&draftsFolder, &server, &snapshots, "missing",
+                                     path, sizeof(path)) && !path[0]);
+    strcpy(server.username, "bob");
+    assert(!GetIMAPDraftSnapshotPath(&draftsFolder, &server, &snapshots, firstKey,
+                                     path, sizeof(path)) && !path[0]);
+    strcpy(server.username, "alice");
+    FreeIMAPUploadQueue(&snapshots);
+    assert(!QueueIMAPDraftSnapshot(&draftsFolder, &server, "Drafts", two, 7, 42,
+                                   source, failedKey) && !failedKey[0]);
+    fail_install = 1;
+    assert(!QueueIMAPDraftSnapshot(&draftsFolder, &server, "Drafts", two, 0, 0,
+                                   source, failedKey));
+    fail_install = 0;
+    assert(!failedKey[0] && FileExists("draftstore/.imd-present"));
+    assert(FileExists("draftstore/.imd-000000670067.001,"));
+    assert(LoadIMAPDraftUploadQueue(&draftsFolder, &server, "Drafts", &snapshots));
+    assert(snapshots.records && snapshots.records->next && !snapshots.records->next->next);
+    FreeIMAPUploadQueue(&snapshots);
+    assert(!IsIMAPDraftSnapshotName(".imd-12345678abcd.001,x"));
+    assert(!IsIMAPDraftSnapshotName(".imd-12345678abcg.001,"));
+    fclose(source);
+  }
+  {
+    struct Folder badFolder = {"badstore", "17:imap.example:alice", "Drafts"};
+    char key[18];
+    FILE *source = fopen("/dev/null", "wb");
+    assert(source && !mkdir("badstore", 0700));
+    assert(!QueueIMAPDraftSnapshot(&badFolder, &server, "Drafts", two, 0, 0, source, key));
+    assert(!key[0] && !FileExists("badstore/.imd-present") && !FileExists("badstore/.imd.tmp"));
+    fclose(source);
+    source = tmpfile(); assert(source);
+    assert(fputs("draft", source) >= 0 && fflush(source) == 0);
+    fail_snapshot_rename = 1;
+    assert(!QueueIMAPDraftSnapshot(&badFolder, &server, "Drafts", two, 0, 0, source, key));
+    fail_snapshot_rename = 0;
+    assert(!key[0] && !FileExists("badstore/.imd-present") && !FileExists("badstore/.imd.tmp"));
+    fclose(source);
+  }
 
   server.username[0] = '\0';
   strcpy(folder.imapAccountKey, "17:imap.example:");

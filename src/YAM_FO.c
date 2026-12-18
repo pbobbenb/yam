@@ -1526,7 +1526,16 @@ static const char *const imapSyncFileNames[] = {
 
 static BOOL CanMoveIMAPSyncFiles(const struct Folder *fo, const struct Folder *oldfo)
 {
+  char marker[SIZE_PATHFILE];
   size_t i;
+
+  // Do not move the journal without its snapshots during a cross-volume move.
+  if(AddPath(marker, oldfo->Fullpath, IMAP_DRAFT_SNAPSHOT_MARKER, sizeof(marker)) == NULL ||
+     FileExists(marker) == TRUE)
+  {
+    W(DBF_FOLDER, "cannot move folder with IMAP draft snapshots");
+    return FALSE;
+  }
 
   for(i = 0; i < sizeof(imapSyncFileNames) / sizeof(imapSyncFileNames[0]); i++)
   {
