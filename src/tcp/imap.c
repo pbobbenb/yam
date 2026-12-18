@@ -1031,6 +1031,10 @@ BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServer
   unsigned long revision = 0;
   unsigned long id;
   unsigned int attempt;
+  struct IMAPSyncState state;
+  struct IMAPUIDMapping *mapping;
+  unsigned long previousValidity = previousUidValidity;
+  unsigned long previousUID = previousUid;
   size_t count;
   FILE *destination = NULL;
   BOOL copied = FALSE;
@@ -1052,8 +1056,22 @@ BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServer
   for(record = queue.records; record != NULL; record = record->next)
     if(strcmp(record->draftKey, draftKey) == 0 && record->revision > revision)
       revision = record->revision;
+
+  memset(&state, 0, sizeof(state));
+  if(previousUID == 0 &&
+     LoadIMAPSyncState(server, mailbox, folder, &state) == TRUE &&
+     LoadIMAPUIDMap(folder, &state) == TRUE)
+  {
+    for(mapping = state.uidMappings; mapping != NULL; mapping = mapping->next)
+      if(strcmp(mapping->filenameKey, draftKey) == 0)
+      {
+        previousValidity = state.uidValidity;
+        previousUID = mapping->uid;
+        break;
+      }
+  }
+  FreeIMAPUIDMappings(&state);
   if(revision == 0xffffffffUL ||
-     (revision != 0 && (previousUidValidity != 0 || previousUid != 0)) ||
      AddPath(temporary, folder->Fullpath, IMAP_DRAFT_SNAPSHOT_TEMP, sizeof(temporary)) == NULL ||
      AddPath(marker, folder->Fullpath, IMAP_DRAFT_SNAPSHOT_MARKER, sizeof(marker)) == NULL)
     goto out;
@@ -1073,7 +1091,7 @@ BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServer
   }
   if(attempt > 999 ||
      SetIMAPDraftUploadRecord(&queue, key, draftKey, revision + 1, revision,
-                              previousUidValidity, previousUid, IMAP_UPLOAD_PENDING, 0, 0) == FALSE ||
+                              previousValidity, previousUID, IMAP_UPLOAD_PENDING, 0, 0) == FALSE ||
      ferror(source) != 0 || fseek(source, 0, SEEK_SET) != 0)
     goto out;
 
@@ -1542,6 +1560,27 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
     goto out;
   }
 
+  if(previousUID != 0)
+  {
+    struct IMAPUIDMapping previousMapping;
+    struct IMAPStatusFetchBatch previousBatch;
+    struct IMAPUIDMapping *previousMappings[] = { &previousMapping };
+    memset(&previousMapping, 0, sizeof(previousMapping));
+    previousMapping.uid = previousUID;
+    strlcpy(previousMapping.filenameKey, record->draftKey, sizeof(previousMapping.filenameKey));
+    if(FetchIMAPStatusBatch(conn, &commandNumber, previousMappings, 1, &previousBatch) == FALSE ||
+       FindIMAPStatusFetchResult(&previousBatch, previousUID) == NULL)
+    {
+      if(SetIMAPDraftUploadRecord(&queue, request->draftSnapshotKey, record->draftKey,
+                                  record->revision, record->previousRevision,
+                                  record->previousUidValidity, record->previousUid,
+                                  IMAP_UPLOAD_UNCERTAIN, 0, 0) == TRUE)
+        SaveIMAPUploadQueue(request->lockedFolder, server, &queue);
+      execution = IMAP_UPLOAD_EXECUTION_FINISHED;
+      goto out;
+    }
+  }
+
   if(SetIMAPDraftUploadRecord(&queue, request->draftSnapshotKey, record->draftKey,
                               record->revision, record->previousRevision,
                               record->previousUidValidity, record->previousUid,
@@ -1574,6 +1613,7 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
       execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
       goto out;
     }
+
 
     if(RemoveIMAPUploadRecord(&queue, request->draftSnapshotKey) == TRUE &&
        SaveIMAPUploadQueue(request->lockedFolder, server, &queue) == TRUE)

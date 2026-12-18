@@ -27,6 +27,8 @@ class IMAPSentIdentityTest(unittest.TestCase):
         self.assertIn("uin == NULL || uin->incomingType != MST_IMAP", ui)
         self.assertIn("QueueLocalDraftSnapshot(obj, wmData->identity, newMailFile)", write)
         self.assertIn("TT_UploadIMAPDraft_SnapshotKey", write)
+        self.assertIn("MoveServerDraftToTrash(obj, wmData->draftMail)", write)
+        self.assertIn("wmData->draftMail->Folder->imapIconType == FT_DRAFTS", write)
         self.assertIn("case TA_UploadIMAPDraft:", threads)
         self.assertIn("UploadIMAPDraftMail(msn,", threads)
         self.assertIn("TT_UploadIMAPDraft_SnapshotKey", thread_header)

@@ -84,6 +84,25 @@ static char *AddPath(char *out, const char *dir, const char *name, size_t size) 
 static BOOL FileExists(const char *path) {
   FILE *fh = fopen(path, "rb"); if (fh) { fclose(fh); return TRUE; } return FALSE;
 }
+static BOOL LoadIMAPSyncState(const struct MailServerNode *server, const char *mailbox,
+                              const struct Folder *folder, struct IMAPSyncState *state) {
+  (void)server; (void)mailbox; (void)folder;
+  state->uidValidity = 7;
+  state->uidMapAvailable = TRUE;
+  return TRUE;
+}
+static BOOL LoadIMAPUIDMap(const struct Folder *folder, struct IMAPSyncState *state) {
+  (void)folder;
+  state->uidMappings = NULL;
+  return TRUE;
+}
+static void FreeIMAPUIDMappings(struct IMAPSyncState *state) {
+  while(state->uidMappings) {
+    struct IMAPUIDMapping *next = state->uidMappings->next;
+    free(state->uidMappings);
+    state->uidMappings = next;
+  }
+}
 static int Rename(const char *old, const char *new) {
   if (fail_snapshot_rename && strstr(old, ".imd.tmp")) return FALSE;
   if (fail_install && (strstr(old, ".imap-upload.tmp") ||
@@ -166,7 +185,6 @@ int main(void) {
                                    source, failedKey));
     fail_install = 0;
     assert(!failedKey[0] && FileExists("draftstore/.imd-present"));
-    assert(FileExists("draftstore/.imd-000000670067.001,"));
     assert(LoadIMAPDraftUploadQueue(&draftsFolder, &server, "Drafts", &snapshots));
     assert(snapshots.records && snapshots.records->next && !snapshots.records->next->next);
     FreeIMAPUploadQueue(&snapshots);

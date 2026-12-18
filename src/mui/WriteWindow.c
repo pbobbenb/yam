@@ -3864,6 +3864,67 @@ DECLARE(GetAttachment) // int num, struct Attach *att
 }
 
 ///
+static BOOL MoveServerDraftToTrash(Object *obj, struct Mail *mail)
+{
+  struct FolderNode *node;
+  struct Folder *trashFolder = NULL;
+  struct IMAPDeleteBatch *batch;
+  struct MailServerNode *server;
+  char accountKey[SIZE_PATHFILE], name[SIZE_NAME];
+
+  if(obj == NULL || mail == NULL || mail->Folder == NULL ||
+     mail->Folder->imapIconType != FT_DRAFTS)
+    return FALSE;
+
+  LockFolderListShared(G->folders);
+  ForEachFolderNode(G->folders, node)
+  {
+    struct Folder *folder = node->folder;
+    if(folder != NULL && !isGroupFolder(folder) &&
+       folder->imapIconType == FT_TRASH &&
+       strcmp(folder->imapAccountKey, mail->Folder->imapAccountKey) == 0)
+    {
+      trashFolder = folder;
+      break;
+    }
+  }
+  UnlockFolderList(G->folders);
+  if(trashFolder == NULL)
+    return FALSE;
+
+  server = NULL;
+  IterateList(&C->imapServerList, struct MailServerNode *, server)
+  {
+    if(isServerActive(server))
+    {
+      BuildIMAPFolderNames(server, "", accountKey, sizeof(accountKey), name, sizeof(name));
+      if(strcmp(accountKey, mail->Folder->imapAccountKey) == 0)
+        break;
+    }
+  }
+  if(server == NULL)
+    return FALSE;
+
+  batch = calloc(1, sizeof(*batch));
+  if(batch == NULL)
+    return FALSE;
+  batch->serverID = server->id;
+  batch->sourceFolderID = mail->Folder->ID;
+  batch->trashFolderID = trashFolder->ID;
+  batch->manualMove = TRUE;
+  batch->sourceDelimiter = mail->Folder->imapDelimiter;
+  batch->destinationDelimiter = trashFolder->imapDelimiter;
+  strlcpy(batch->accountKey, mail->Folder->imapAccountKey, sizeof(batch->accountKey));
+  strlcpy(batch->sourceMailbox, mail->Folder->imapMailbox, sizeof(batch->sourceMailbox));
+  strlcpy(batch->trashMailbox, trashFolder->imapMailbox, sizeof(batch->trashMailbox));
+  strlcpy(batch->items[0].mailFile, mail->MailFile, sizeof(batch->items[0].mailFile));
+  batch->count = 1;
+  DoAction(obj, TA_MoveIMAPMessagesToTrash,
+           TT_MoveIMAPMessagesToTrash_Batch, batch,
+           TAG_DONE);
+  return TRUE;
+}
+
 static BOOL QueueLocalDraftSnapshot(Object *obj, const struct UserIdentityNode *identity, const char *draftFile)
 {
   struct MailServerNode *server;
@@ -4203,6 +4264,10 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
   comp.Identity = wmData->identity;
 
   outfolder = FO_GetFolderByType(mode == WRITE_DRAFT ? FT_DRAFTS : FT_OUTGOING, NULL);
+  if(mode == WRITE_DRAFT && wmData->draftMail != NULL &&
+     wmData->draftMail->Folder != NULL &&
+     wmData->draftMail->Folder->imapIconType == FT_DRAFTS)
+    outfolder = wmData->draftMail->Folder;
   D(DBF_MAIL, "outfolder '%s'", outfolder->Name);
 
   ////////////////////////////////
@@ -4435,6 +4500,7 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
                 if(mode == WRITE_SEND || mode == WRITE_QUEUE)
                 {
                   // delete the mail from the drafts folder
+                  MoveServerDraftToTrash(obj, wmData->draftMail);
                   MA_DeleteSingle(wmData->draftMail, DELF_AT_ONCE);
                 }
 
