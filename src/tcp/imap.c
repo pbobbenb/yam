@@ -935,10 +935,50 @@ BOOL LoadIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
   return LoadIMAPUploadQueueKind(folder, server, mailbox, queue, IMAP_UPLOAD_QUEUE_SENT);
 }
 
+static BOOL RecoverIMAPDraftSnapshotIntent(const struct Folder *folder,
+                                           const struct MailServerNode *server,
+                                           const struct IMAPUploadQueue *queue)
+{
+  char intentPath[SIZE_PATHFILE], snapshotPath[SIZE_PATHFILE];
+  char key[19];
+  FILE *fh;
+  BOOL valid;
+
+  if(AddPath(intentPath, folder->Fullpath, IMAP_DRAFT_SNAPSHOT_INTENT, sizeof(intentPath)) == NULL)
+    return FALSE;
+  if((fh = fopen(intentPath, "rb")) == NULL)
+    return errno == ENOENT;
+
+  valid = fread(key, 1, 18, fh) == 18 && key[17] == '\n' &&
+          fgetc(fh) == EOF && ferror(fh) == 0;
+  if(fclose(fh) != 0)
+    valid = FALSE;
+  key[17] = '\0';
+  if(valid == FALSE ||
+     GetIMAPDraftSnapshotPath(folder, server, queue, key, snapshotPath, sizeof(snapshotPath)) == FALSE)
+  {
+    W(DBF_NET, "unresolved IMAP draft snapshot transaction in '%s'", folder->Fullpath);
+    return FALSE;
+  }
+  if(DeleteFile(intentPath) == DOSFALSE)
+  {
+    W(DBF_NET, "could not clear IMAP draft snapshot transaction '%s'", intentPath);
+    return FALSE;
+  }
+  return TRUE;
+}
+
 BOOL LoadIMAPDraftUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
                               const char *mailbox, struct IMAPUploadQueue *queue)
 {
-  return LoadIMAPUploadQueueKind(folder, server, mailbox, queue, IMAP_UPLOAD_QUEUE_DRAFT);
+  if(LoadIMAPUploadQueueKind(folder, server, mailbox, queue, IMAP_UPLOAD_QUEUE_DRAFT) == FALSE)
+    return FALSE;
+  if(RecoverIMAPDraftSnapshotIntent(folder, server, queue) == FALSE)
+  {
+    FreeIMAPUploadQueue(queue);
+    return FALSE;
+  }
+  return TRUE;
 }
 
 // Save the UNCERTAIN state before starting APPEND; never retry it blindly.
@@ -1046,7 +1086,7 @@ BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServer
 {
   struct IMAPUploadQueue queue;
   struct IMAPUploadRecord *record;
-  char temporary[SIZE_PATHFILE], marker[SIZE_PATHFILE], path[SIZE_PATHFILE];
+  char temporary[SIZE_PATHFILE], marker[SIZE_PATHFILE], intent[SIZE_PATHFILE], path[SIZE_PATHFILE];
   char name[sizeof(IMAP_DRAFT_SNAPSHOT_PREFIX) + 17];
   char key[18];
   char buffer[4096];
@@ -1058,7 +1098,9 @@ BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServer
   BOOL copied = FALSE;
   BOOL writeError = FALSE;
   BOOL markerCreated = FALSE;
+  BOOL intentCreated = FALSE;
   BOOL snapshotInstalled = FALSE;
+  BOOL exists;
   BOOL existingRecords;
   BOOL success = FALSE;
 
@@ -1089,8 +1131,14 @@ BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServer
 
   if(revision == 0xffffffffUL || (revision != 0 && previousUid != 0) ||
      AddPath(temporary, folder->Fullpath, IMAP_DRAFT_SNAPSHOT_TEMP, sizeof(temporary)) == NULL ||
-     AddPath(marker, folder->Fullpath, IMAP_DRAFT_SNAPSHOT_MARKER, sizeof(marker)) == NULL)
+     AddPath(marker, folder->Fullpath, IMAP_DRAFT_SNAPSHOT_MARKER, sizeof(marker)) == NULL ||
+     AddPath(intent, folder->Fullpath, IMAP_DRAFT_SNAPSHOT_INTENT, sizeof(intent)) == NULL)
     goto out;
+  if(IMAPLocalFileExists(temporary, &exists) == FALSE || exists == TRUE)
+  {
+    W(DBF_NET, "cannot overwrite an existing IMAP draft snapshot temporary file");
+    goto out;
+  }
 
   id = (unsigned long)GetUniqueID() & 0xffffffffUL;
   for(attempt = 1; attempt <= 999; attempt++)
@@ -1102,7 +1150,9 @@ BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServer
     for(record = queue.records; record != NULL; record = record->next)
       if(strcmp(record->filenameKey, key) == 0)
         break;
-    if(record == NULL && FileExists(path) == FALSE)
+    if(IMAPLocalFileExists(path, &exists) == FALSE)
+      goto out;
+    if(record == NULL && exists == FALSE)
       break;
   }
   if(attempt > 999 ||
@@ -1111,7 +1161,9 @@ BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServer
      ferror(source) != 0 || fseek(source, 0, SEEK_SET) != 0)
     goto out;
 
-  markerCreated = FileExists(marker) == FALSE;
+  if(IMAPLocalFileExists(marker, &exists) == FALSE)
+    goto out;
+  markerCreated = exists == FALSE;
   if((destination = fopen(marker, "ab")) == NULL)
   {
     markerCreated = FALSE;
@@ -1123,6 +1175,16 @@ BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServer
     goto out;
   }
   destination = NULL;
+
+  if((destination = fopen(intent, "wb")) == NULL)
+    goto out;
+  intentCreated = TRUE;
+  writeError = fwrite(key, 1, 17, destination) != 17 || fputc('\n', destination) == EOF;
+  if(fclose(destination) != 0)
+    writeError = TRUE;
+  destination = NULL;
+  if(writeError)
+    goto out;
 
   if((destination = fopen(temporary, "wb")) == NULL)
     goto out;
@@ -1151,12 +1213,24 @@ BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServer
   }
   strlcpy(snapshotKey, key, 18);
   success = TRUE;
+  if(DeleteFile(intent) == DOSFALSE)
+    W(DBF_NET, "could not clear IMAP draft snapshot transaction '%s'", intent);
+  else
+    intentCreated = FALSE;
 
 out:
   if(destination != NULL)
     fclose(destination);
-  if(markerCreated && existingRecords == FALSE && snapshotInstalled == FALSE &&
-     FileExists(temporary) == FALSE &&
+  if(intentCreated && snapshotInstalled == FALSE &&
+     IMAPLocalFileExists(temporary, &exists) == TRUE && exists == FALSE)
+  {
+    if(DeleteFile(intent) == DOSFALSE)
+      W(DBF_NET, "could not clear incomplete IMAP draft transaction '%s'", intent);
+    else
+      intentCreated = FALSE;
+  }
+  if(markerCreated && existingRecords == FALSE && snapshotInstalled == FALSE && intentCreated == FALSE &&
+     IMAPLocalFileExists(temporary, &exists) == TRUE && exists == FALSE &&
      DeleteFile(marker) == DOSFALSE)
     W(DBF_NET, "could not remove IMAP draft snapshot marker '%s'", marker);
   FreeIMAPUploadQueue(&queue);

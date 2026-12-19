@@ -1744,6 +1744,7 @@ BOOL DeleteMailDir(const char *dir, BOOL isroot)
            stricmp(filename, IMAP_DRAFT_UPLOAD_TEMP) == 0 ||
            stricmp(filename, IMAP_DRAFT_SNAPSHOT_TEMP) == 0 ||
            stricmp(filename, IMAP_DRAFT_SNAPSHOT_MARKER) == 0 ||
+           stricmp(filename, IMAP_DRAFT_SNAPSHOT_INTENT) == 0 ||
            IsIMAPDraftSnapshotName(filename) == TRUE)
         {
           if(DeleteFile(fname) == 0)

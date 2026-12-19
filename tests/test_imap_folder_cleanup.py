@@ -79,6 +79,7 @@ typedef int BOOL;
 #define IMAP_DRAFT_UPLOAD_BACKUP ".imap-draft-upload.bak"
 #define IMAP_DRAFT_UPLOAD_TEMP ".imap-draft-upload.tmp"
 #define IMAP_DRAFT_SNAPSHOT_MARKER ".imd-present"
+#define IMAP_DRAFT_SNAPSHOT_INTENT ".imd-pending"
 #define DOSFALSE 0
 #define W(...) ((void)0)
 struct Folder { const char *Fullpath; };
@@ -111,6 +112,9 @@ int main(void) {
   assert(!CanMoveIMAPSyncFiles(&new, &old));
   assert(!MoveIMAPSyncFiles(&new, &old));
   assert(DeleteFile("old/.imd-present"));
+  put("old/.imd-pending");
+  assert(!CanMoveIMAPSyncFiles(&new, &old));
+  assert(DeleteFile("old/.imd-pending"));
   put("old/.imap-sync"); put("old/.imap-sync.bak");
   put("old/.imap-uid-map"); put("old/.imap-uid-map.bak");
   put("old/.imap-upload"); put("old/.imap-upload.bak");
@@ -446,7 +450,7 @@ int main(int argc, char **argv) {
                          ".imap-uid-map", ".imap-uid-map.bak", ".imap-uid-map.tmp",
                          ".imap-upload", ".imap-upload.bak", ".imap-upload.tmp",
                          ".imap-draft-upload", ".imap-draft-upload.bak", ".imap-draft-upload.tmp",
-                         ".imd-12345678abcd.001,", ".imd.tmp", ".imd-present",
+                         ".imd-12345678abcd.001,", ".imd.tmp", ".imd-present", ".imd-pending",
                          ".fconfig", ".index", "message"):
                 (mailbox / name).write_text("data")
             subprocess.run([str(executable), str(mailbox)], check=True)

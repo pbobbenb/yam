@@ -39,6 +39,7 @@ typedef int BOOL;
 #define IMAP_DRAFT_SNAPSHOT_PREFIX ".imd-"
 #define IMAP_DRAFT_SNAPSHOT_TEMP ".imd.tmp"
 #define IMAP_DRAFT_SNAPSHOT_MARKER ".imd-present"
+#define IMAP_DRAFT_SNAPSHOT_INTENT ".imd-pending"
 #define W(...) ((void)0)
 enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED };
 enum IMAPUploadQueueKind { IMAP_UPLOAD_QUEUE_SENT, IMAP_UPLOAD_QUEUE_DRAFT };
@@ -75,7 +76,10 @@ struct IMAPSyncState {
 struct IMAPSyncRequest {
   struct Folder *lockedFolder; const struct MailServerNode *server; struct IMAPSyncState state;
 };
-static int fail_install, fail_snapshot_rename, folder_syncing, not_main_thread, fail_marker_check;
+static int fail_install, fail_snapshot_rename, folder_syncing, not_main_thread, fail_marker_check, fail_intent_delete;
+BOOL GetIMAPDraftSnapshotPath(const struct Folder *folder, const struct MailServerNode *server,
+                              const struct IMAPUploadQueue *queue, const char *snapshotKey,
+                              char *path, size_t pathSize);
 static BOOL IsMainThread(void) { return !not_main_thread; }
 static BOOL IsIMAPFolderSyncing(const struct Folder *folder) {
   assert(folder); return folder_syncing;
@@ -106,7 +110,10 @@ static int Rename(const char *old, const char *new) {
                        strstr(old, ".imap-draft-upload.tmp"))) return FALSE;
   return rename(old, new) == 0;
 }
-static int DeleteFile(const char *path) { return remove(path) == 0; }
+static int DeleteFile(const char *path) {
+  if (fail_intent_delete && strstr(path, ".imd-pending")) return FALSE;
+  return remove(path) == 0;
+}
 static void BuildIMAPFolderNames(const struct MailServerNode *server, const char *mailbox,
                                  char *key, size_t keySize, char *name, size_t nameSize) {
   (void)mailbox; (void)name; (void)nameSize;
@@ -195,14 +202,30 @@ int main(void) {
     assert(LoadIMAPDraftUploadQueue(&draftsFolder, &server, "Drafts", &snapshots));
     assert(snapshots.records && snapshots.records->next && !snapshots.records->next->next);
     FreeIMAPUploadQueue(&snapshots);
+    fh = fopen("draftstore/.imd-pending", "wb"); assert(fh);
+    assert(fprintf(fh, "%s\n", firstKey) > 0 && fclose(fh) == 0);
+    snprintf(path, sizeof(path), "draftstore/.imd-%s", firstKey);
+    assert(Rename(path, "draftstore/snapshot-held"));
+    assert(!LoadIMAPDraftUploadQueue(&draftsFolder, &server, "Drafts", &snapshots));
+    assert(FileExists("draftstore/.imd-pending"));
+    assert(Rename("draftstore/snapshot-held", path));
+    assert(LoadIMAPDraftUploadQueue(&draftsFolder, &server, "Drafts", &snapshots));
+    assert(!FileExists("draftstore/.imd-pending"));
+    FreeIMAPUploadQueue(&snapshots);
+    fh = fopen("draftstore/.imd-pending", "wb"); assert(fh);
+    assert(fputs("partial", fh) >= 0 && fclose(fh) == 0);
+    assert(!LoadIMAPDraftUploadQueue(&draftsFolder, &server, "Drafts", &snapshots));
+    assert(FileExists("draftstore/.imd-pending") && DeleteFile("draftstore/.imd-pending"));
     fail_install = 1;
     assert(!QueueIMAPDraftSnapshot(&draftsFolder, &server, "Drafts", two, 0, 0,
                                    source, failedKey));
     fail_install = 0;
     assert(!failedKey[0] && FileExists("draftstore/.imd-present"));
-    assert(LoadIMAPDraftUploadQueue(&draftsFolder, &server, "Drafts", &snapshots));
-    assert(snapshots.records && snapshots.records->next && !snapshots.records->next->next);
-    FreeIMAPUploadQueue(&snapshots);
+    assert(!LoadIMAPDraftUploadQueue(&draftsFolder, &server, "Drafts", &snapshots));
+    assert(FileExists("draftstore/.imd-pending"));
+    assert(!QueueIMAPDraftSnapshot(&draftsFolder, &server, "Drafts", two, 0, 0,
+                                   source, failedKey));
+    assert(FileExists("draftstore/.imd-pending"));
     assert(!IsIMAPDraftSnapshotName(".imd-12345678abcd.001,x"));
     assert(!IsIMAPDraftSnapshotName(".imd-12345678abcg.001,"));
     fclose(source);
@@ -223,6 +246,7 @@ int main(void) {
     assert(!QueueIMAPDraftSnapshot(&interrupted, &server, "Drafts", two, 0, 0, source, key));
     fail_install = 0;
     assert(!key[0] && FileExists("interrupted/.imd-present"));
+    assert(FileExists("interrupted/.imd-pending"));
     assert(!FileExists("interrupted/.imap-draft-upload"));
     snprintf(path, sizeof(path), "interrupted/.imd-%08lx%04x.001,",
              unique_id, (unsigned int)(unique_id & 0xffffUL));
@@ -241,6 +265,25 @@ int main(void) {
     fclose(source);
   }
   {
+    struct Folder committed = {"committed", "17:imap.example:alice", "Drafts", FALSE};
+    struct IMAPUploadQueue snapshots;
+    char key[18];
+    FILE *source = tmpfile();
+
+    assert(source && !mkdir("committed", 0700));
+    assert(fputs("draft", source) >= 0 && fflush(source) == 0);
+    fail_intent_delete = 1;
+    assert(QueueIMAPDraftSnapshot(&committed, &server, "Drafts", two, 0, 0, source, key));
+    assert(key[0] && FileExists("committed/.imd-pending"));
+    assert(!LoadIMAPDraftUploadQueue(&committed, &server, "Drafts", &snapshots));
+    fail_intent_delete = 0;
+    assert(LoadIMAPDraftUploadQueue(&committed, &server, "Drafts", &snapshots));
+    assert(snapshots.records && !strcmp(snapshots.records->filenameKey, key));
+    assert(!FileExists("committed/.imd-pending"));
+    FreeIMAPUploadQueue(&snapshots);
+    fclose(source);
+  }
+  {
     struct Folder badFolder = {"badstore", "17:imap.example:alice", "Drafts", FALSE};
     char key[18];
     FILE *source = fopen("/dev/null", "wb");
@@ -253,7 +296,13 @@ int main(void) {
     fail_snapshot_rename = 1;
     assert(!QueueIMAPDraftSnapshot(&badFolder, &server, "Drafts", two, 0, 0, source, key));
     fail_snapshot_rename = 0;
-    assert(!key[0] && !FileExists("badstore/.imd-present") && !FileExists("badstore/.imd.tmp"));
+    assert(!key[0] && !FileExists("badstore/.imd-present") && !FileExists("badstore/.imd.tmp") &&
+           !FileExists("badstore/.imd-pending"));
+    fh = fopen("badstore/.imd.tmp", "wb"); assert(fh);
+    assert(fputs("old data", fh) >= 0 && fclose(fh) == 0);
+    assert(!QueueIMAPDraftSnapshot(&badFolder, &server, "Drafts", two, 0, 0, source, key));
+    fh = fopen("badstore/.imd.tmp", "rb"); assert(fh);
+    assert(fgetc(fh) == 'o'); fclose(fh);
     fclose(source);
   }
 
