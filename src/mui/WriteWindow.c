@@ -4385,8 +4385,11 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
               {
                 if(mode == WRITE_SEND || mode == WRITE_QUEUE)
                 {
-                  // delete the mail from the drafts folder
-                  MA_DeleteSingle(wmData->draftMail, DELF_AT_ONCE);
+                  // Never remove the local draft while its IMAP upload or move is still active.
+                  if(wmData->draftMail == NULL ||
+                     (!IsIMAPMailUploadInProgress(wmData->draftMail) &&
+                      !IsIMAPMailMoveInProgress(wmData->draftMail)))
+                    MA_DeleteSingle(wmData->draftMail, DELF_AT_ONCE);
                 }
 
                 // remember the new mail as draft mail
@@ -4771,7 +4774,9 @@ DECLARE(CancelAction)
           // remove a previously saved draft mail from the drafts folder, but only if the
           // draft mail was not the one being edited a second time
           D(DBF_MAIL, "about to discard mail %08lx in mode %08lx", data->wmData->draftMail, data->wmData->mode);
-          if(data->wmData->mode != NMM_EDIT && data->wmData->draftMail != NULL)
+          if(data->wmData->mode != NMM_EDIT && data->wmData->draftMail != NULL &&
+             !IsIMAPMailUploadInProgress(data->wmData->draftMail) &&
+             !IsIMAPMailMoveInProgress(data->wmData->draftMail))
             MA_DeleteSingle(data->wmData->draftMail, DELF_AT_ONCE);
         }
         break;
