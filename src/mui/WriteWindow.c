@@ -3878,14 +3878,21 @@ static BOOL QueueLocalDraftSnapshot(Object *obj, const struct UserIdentityNode *
   BOOL queued;
 
   if(IMAP_DRAFT_UPLOADS_ENABLED == FALSE || identity == NULL ||
-     identity->incomingType != MST_IMAP || identity->uploadDraftMail == FALSE ||
-     identity->incomingServerID == 0 || sourceFolder == NULL ||
-     draftFile == NULL || draftFile[0] == '\0')
+     identity->incomingType != MST_IMAP || identity->uploadDraftMail == FALSE)
     return FALSE;
+  if(identity->incomingServerID == 0 || sourceFolder == NULL ||
+     draftFile == NULL || draftFile[0] == '\0')
+  {
+    W(DBF_NET, "cannot queue IMAP draft: missing incoming server or local draft");
+    return FALSE;
+  }
 
   server = FindMailServer(&C->imapServerList, identity->incomingServerID);
   if(server == NULL || isServerActive(server) == FALSE)
+  {
+    W(DBF_NET, "cannot queue IMAP draft: incoming server is missing or inactive");
     return FALSE;
+  }
   BuildIMAPFolderNames(server, "", accountKey, sizeof(accountKey), name, sizeof(name));
 
   LockFolderListShared(G->folders);
@@ -3902,13 +3909,26 @@ static BOOL QueueLocalDraftSnapshot(Object *obj, const struct UserIdentityNode *
   UnlockFolderList(G->folders);
 
   strlcpy(draftKey, FilePart((char *)draftFile), sizeof(draftKey));
-  if(draftFolder == NULL || strlen(FilePart((char *)draftFile)) != 17 ||
-     (unpackedPath = StartUnpack(draftFile, unpacked, sourceFolder)) == NULL)
+  if(draftFolder == NULL)
+  {
+    W(DBF_NET, "cannot queue IMAP draft: no drafts mailbox found for the account");
     return FALSE;
+  }
+  if(strlen(FilePart((char *)draftFile)) != 17)
+  {
+    W(DBF_NET, "cannot queue IMAP draft: invalid local draft filename");
+    return FALSE;
+  }
+  if((unpackedPath = StartUnpack(draftFile, unpacked, sourceFolder)) == NULL)
+  {
+    W(DBF_NET, "cannot queue IMAP draft: could not unpack the local draft");
+    return FALSE;
+  }
 
   unpackedFile = strcmp(draftFile, unpackedPath) != 0;
   if((source = fopen(unpackedPath, "rb")) == NULL)
   {
+    W(DBF_NET, "cannot queue IMAP draft: could not open the local draft");
     if(unpackedFile)
       FinishUnpack(unpackedPath);
     return FALSE;
@@ -3920,7 +3940,10 @@ static BOOL QueueLocalDraftSnapshot(Object *obj, const struct UserIdentityNode *
   if(unpackedFile)
     FinishUnpack(unpackedPath);
   if(queued == FALSE)
+  {
+    W(DBF_NET, "cannot queue IMAP draft: snapshot creation or source close failed");
     return FALSE;
+  }
 
   DoAction(obj, TA_UploadIMAPDraft,
            TT_UploadIMAPDraft_FolderID, draftFolder->ID,
@@ -4338,6 +4361,8 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
           }
 
           if(mode == WRITE_DRAFT && IMAP_DRAFT_UPLOADS_ENABLED == TRUE &&
+             wmData->identity != NULL && wmData->identity->incomingType == MST_IMAP &&
+             wmData->identity->uploadDraftMail == TRUE &&
              QueueLocalDraftSnapshot(obj, wmData->identity, outfolder, newMailFile) == FALSE)
             ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), wmData->identity != NULL ?
                         wmData->identity->description : outfolder->Name);

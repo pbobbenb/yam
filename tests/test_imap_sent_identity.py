@@ -10,6 +10,59 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPSentIdentityTest(unittest.TestCase):
+    def test_draft_upload_is_attempted_only_for_opted_in_imap_identity(self):
+        source = (ROOT / "src/mui/WriteWindow.c").read_text()
+        start = source.index("          if(mode == WRITE_DRAFT && IMAP_DRAFT_UPLOADS_ENABLED == TRUE &&")
+        guard = source[start:source.index("\n            ER_NewError", start)]
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+#define FALSE 0
+#define TRUE 1
+#define WRITE_DRAFT 1
+#define MST_IMAP 2
+struct Identity { int incomingType, uploadDraftMail; };
+struct WriteData { struct Identity *identity; };
+static int calls;
+static int QueueLocalDraftSnapshot(void *obj, struct Identity *identity,
+                                   void *folder, const char *file) {
+  (void)obj; (void)identity; (void)folder; (void)file;
+  calls++; return FALSE;
+}
+static int should_report(int mode, int enabled, struct WriteData *wmData) {
+  void *obj = 0, *outfolder = 0;
+  const char *newMailFile = "draft";
+  int reported = 0;
+#define IMAP_DRAFT_UPLOADS_ENABLED enabled
+'''
+        main = r'''
+    reported++;
+  return reported;
+}
+int main(void) {
+  struct Identity identity = { MST_IMAP, FALSE };
+  struct WriteData data = { &identity };
+  assert(!should_report(WRITE_DRAFT, TRUE, &data) && calls == 0);
+  identity.uploadDraftMail = TRUE;
+  identity.incomingType = 1;
+  assert(!should_report(WRITE_DRAFT, TRUE, &data) && calls == 0);
+  data.identity = 0;
+  assert(!should_report(WRITE_DRAFT, TRUE, &data) && calls == 0);
+  data.identity = &identity;
+  identity.incomingType = MST_IMAP;
+  assert(!should_report(WRITE_DRAFT, FALSE, &data) && calls == 0);
+  assert(should_report(WRITE_DRAFT, TRUE, &data) && calls == 1);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "draft-guard.c"
+            executable = pathlib.Path(tmp) / "draft-guard"
+            path.write_text(harness + guard + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_draft_server_upload_is_persisted_and_default_off(self):
         identity = (ROOT / "src/UserIdentity.h").read_text()
         config = (ROOT / "src/Config.c").read_text()

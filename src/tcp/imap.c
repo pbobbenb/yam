@@ -1227,23 +1227,6 @@ BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServer
 out:
   if(destination != NULL)
     fclose(destination);
-  if(snapshotInstalled == TRUE && success == FALSE)
-  {
-    if(DeleteFile(path) == DOSFALSE && FileExists(path) == TRUE)
-      W(DBF_NET, "could not remove unjournaled IMAP draft snapshot '%s'", path);
-    if(intentCreated == TRUE)
-    {
-      if(DeleteFile(intent) == DOSFALSE)
-        W(DBF_NET, "could not clear incomplete IMAP draft transaction '%s'", intent);
-      else
-        intentCreated = FALSE;
-    }
-    if(existingRecords == FALSE)
-    {
-      if(DeleteFile(marker) == DOSFALSE)
-        W(DBF_NET, "could not remove marker for unjournaled IMAP draft snapshot '%s'", marker);
-    }
-  }
   if(intentCreated && snapshotInstalled == FALSE &&
      IMAPLocalFileExists(temporary, &exists) == TRUE && exists == FALSE)
   {
