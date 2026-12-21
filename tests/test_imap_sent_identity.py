@@ -10,6 +10,54 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPSentIdentityTest(unittest.TestCase):
+    def test_draft_key_excludes_mail_status_suffix(self):
+        source = (ROOT / "src/mui/WriteWindow.c").read_text()
+        start = source.index("  strlcpy(draftKey, FilePart((char *)draftFile), sizeof(draftKey));")
+        end = source.index("  if((unpackedPath = StartUnpack", start)
+        code = source[start:end]
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+#include <string.h>
+#define FALSE 0
+#define W(...) ((void)0)
+static size_t strlcpy(char *dst, const char *src, size_t size) {
+  size_t len = strlen(src), n = len < size - 1 ? len : size - 1;
+  memcpy(dst, src, n); dst[n] = 0; return len;
+}
+static char *FilePart(char *path) {
+  char *slash = strrchr(path, '/');
+  return slash ? slash + 1 : path;
+}
+static int extract(const char *draftFile, const void *draftFolder, char *result) {
+  char draftKey[18];
+'''
+        main = r'''
+  memcpy(result, draftKey, sizeof(draftKey));
+  return 1;
+}
+int main(void) {
+  char result[18];
+  int folder = 1;
+  assert(extract("Drafts/abcdefghijkl.001,N", &folder, result));
+  assert(!strcmp(result, "abcdefghijkl.001,"));
+  assert(extract("Drafts/abcdefghijkl.001,RS", &folder, result));
+  assert(!strcmp(result, "abcdefghijkl.001,"));
+  assert(extract("Drafts/abcdefghijkl.001,", &folder, result));
+  assert(!strcmp(result, "abcdefghijkl.001,"));
+  assert(!extract("Drafts/short.001,N", &folder, result));
+  assert(!extract("Drafts/abcdefghijkl.001,N", 0, result));
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "draft-key.c"
+            executable = pathlib.Path(tmp) / "draft-key"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_draft_upload_is_attempted_only_for_opted_in_imap_identity(self):
         source = (ROOT / "src/mui/WriteWindow.c").read_text()
         start = source.index("          if(mode == WRITE_DRAFT && IMAP_DRAFT_UPLOADS_ENABLED == TRUE &&")

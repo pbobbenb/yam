@@ -3914,7 +3914,7 @@ static BOOL QueueLocalDraftSnapshot(Object *obj, const struct UserIdentityNode *
     W(DBF_NET, "cannot queue IMAP draft: no drafts mailbox found for the account");
     return FALSE;
   }
-  if(strlen(FilePart((char *)draftFile)) != 17)
+  if(strlen(FilePart((char *)draftFile)) < 17)
   {
     W(DBF_NET, "cannot queue IMAP draft: invalid local draft filename");
     return FALSE;
