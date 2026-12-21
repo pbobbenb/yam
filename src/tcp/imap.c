@@ -119,6 +119,8 @@ static BOOL FetchIMAPStatusBatch(struct Connection *conn, int *commandNumber,
                                  const size_t count, struct IMAPStatusFetchBatch *batch);
 static const struct IMAPStatusFetchResult *FindIMAPStatusFetchResult(
     const struct IMAPStatusFetchBatch *batch, const unsigned long uid);
+static BOOL VerifyIMAPDraftServerCopy(struct Connection *conn, int *commandNumber,
+                                      unsigned long uid, const char *snapshotPath);
 
 enum IMAPSyncOperation
 {
@@ -1668,6 +1670,25 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
     {
       W(DBF_NET, "previous IMAP draft is no longer marked as a draft");
       goto out;
+    }
+    if(record->previousRevision != 0)
+    {
+      struct IMAPUploadRecord *predecessor;
+      char snapshotPath[SIZE_PATHFILE];
+
+      for(predecessor = queue.records; predecessor != NULL; predecessor = predecessor->next)
+        if(strcmp(predecessor->draftKey, record->draftKey) == 0 &&
+           predecessor->revision == record->previousRevision)
+          break;
+      if(predecessor == NULL ||
+         GetIMAPDraftSnapshotPath(request->lockedFolder, server, &queue,
+                                  predecessor->filenameKey, snapshotPath,
+                                  sizeof(snapshotPath)) == FALSE ||
+         VerifyIMAPDraftServerCopy(conn, &commandNumber, previousUID, snapshotPath) == FALSE)
+      {
+        W(DBF_NET, "previous IMAP draft differs from its saved revision or could not be verified");
+        goto out;
+      }
     }
   }
 
@@ -4271,6 +4292,78 @@ static BOOL ReconcileIMAPStatus(struct Connection *conn, int *commandNumber,
       return FALSE;
   }
   return TRUE;
+}
+
+static BOOL VerifyIMAPDraftServerCopy(struct Connection *conn, int *commandNumber,
+                                      const unsigned long uid, const char *snapshotPath)
+{
+  struct IMAPFetchData fetch;
+  struct TempFile *expected;
+  FILE *expectedFile = NULL;
+  FILE *serverFile = NULL;
+  char tag[16];
+  char command[128];
+  int length;
+  BOOL responseSuccess;
+  BOOL matches = FALSE;
+
+  if(conn == NULL || commandNumber == NULL || uid == 0 || snapshotPath == NULL ||
+     (expected = PrepareIMAPDraftSnapshot(snapshotPath)) == NULL)
+    return FALSE;
+
+  memset(&fetch, 0, sizeof(fetch));
+  fetch.connection = conn;
+  fetch.writeSuccess = TRUE;
+  snprintf(tag, sizeof(tag), "A%03d", *commandNumber);
+  (*commandNumber)++;
+  length = snprintf(command, sizeof(command), "%s UID FETCH %lu (BODY.PEEK[])\r\n", tag, uid);
+  if(length < 0 || (size_t)length >= sizeof(command) || SendLineToHost(conn, command) <= 0)
+    goto out;
+
+  responseSuccess = ReadIMAPResponse(conn, tag, StoreIMAPFetchLiteral, &fetch);
+  if(fetch.temp != NULL)
+  {
+    if(fclose(fetch.temp->FP) != 0)
+      fetch.writeSuccess = FALSE;
+    fetch.temp->FP = NULL;
+    if(fetch.writeSuccess == TRUE &&
+       (serverFile = fopen(fetch.temp->Filename, "rb")) == NULL)
+      fetch.writeSuccess = FALSE;
+  }
+  if(responseSuccess == TRUE && fetch.foundLiteral == TRUE && fetch.writeSuccess == TRUE &&
+     fetch.temp != NULL && fseek(expected->FP, 0, SEEK_SET) == 0 &&
+     (expectedFile = fopen(expected->Filename, "rb")) != NULL)
+  {
+    unsigned char expectedBytes[4096];
+    unsigned char serverBytes[4096];
+    size_t expectedCount;
+    size_t serverCount;
+
+    do
+    {
+      expectedCount = fread(expectedBytes, 1, sizeof(expectedBytes), expectedFile);
+      serverCount = fread(serverBytes, 1, sizeof(serverBytes), serverFile);
+      if(expectedCount != serverCount ||
+         memcmp(expectedBytes, serverBytes, expectedCount) != 0)
+        goto out;
+    }
+    while(expectedCount == sizeof(expectedBytes));
+
+    matches = ferror(expectedFile) == 0 && ferror(serverFile) == 0 &&
+              feof(expectedFile) == TRUE && feof(serverFile) == TRUE;
+  }
+  else
+    W(DBF_NET, "could not fetch the previous IMAP draft message");
+
+out:
+  if(expectedFile != NULL && fclose(expectedFile) != 0)
+    matches = FALSE;
+  if(serverFile != NULL && fclose(serverFile) != 0)
+    matches = FALSE;
+  if(fetch.temp != NULL)
+    CloseTempFile(fetch.temp);
+  CloseTempFile(expected);
+  return matches;
 }
 
 static BOOL RemoveVanishedIMAPMessages(struct IMAPSyncRequest *request)

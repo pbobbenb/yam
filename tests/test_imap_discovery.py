@@ -58,8 +58,11 @@ int main(void) {
         source = (ROOT / "src/tcp/imap.c").read_text()
         code = section(source, "static int SynchronizeIMAPMailbox(",
                        "///\n// discover or synchronize all selectable")
-        reconcile = section(source, "static BOOL ReconcileIMAPStatus(",
-                            "///\n// select one remote mailbox and synchronize")
+        reconcile_start = source.index("static BOOL ReconcileIMAPStatus(")
+        reconcile_end = source.index("static BOOL VerifyIMAPDraftServerCopy(", reconcile_start)
+        reconcile = source[reconcile_start:reconcile_end]
+        remove_vanished = section(source, "static BOOL RemoveVanishedIMAPMessages(",
+                                  "static int SynchronizeIMAPMailbox(")
         harness = r'''
 #include <assert.h>
 #include <stdio.h>
@@ -365,7 +368,7 @@ int main(void) {
   return 0;
 }
 '''
-        run_c(harness + reconcile + code + main)
+        run_c(harness + reconcile + remove_vanished + code + main)
 
     def test_selecting_a_mailbox_schedules_only_its_account(self):
         source = (ROOT / "src/mui/MainFolderListtree.c").read_text()

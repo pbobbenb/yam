@@ -78,6 +78,20 @@ static int disk_count, saves, fail_save, appends, fetch_ok = 1, fetch_present = 
 static struct Connection connection;
 static struct IMAPAppendResult response;
 static struct IMAPStatusFetchResult fetched;
+static BOOL snapshot_matches = TRUE;
+static BOOL GetIMAPDraftSnapshotPath(const struct Folder *folder, const struct MailServerNode *server,
+                                     const struct IMAPUploadQueue *queue, const char *snapshotKey,
+                                     char *path, size_t pathSize) {
+  (void)folder; (void)server; (void)queue;
+  assert(!strcmp(snapshotKey, "abcdefghijkl.001,"));
+  return strlcpy(path, "snapshot", pathSize) < pathSize;
+}
+static BOOL VerifyIMAPDraftServerCopy(struct Connection *conn, int *number,
+                                      unsigned long uid, const char *snapshotPath) {
+  (void)conn; (void)number;
+  assert(uid == 42 && !strcmp(snapshotPath, "snapshot"));
+  return snapshot_matches;
+}
 static BOOL LoadIMAPDraftUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
                                      const char *mailbox, struct IMAPUploadQueue *queue) {
   int i;
@@ -148,6 +162,7 @@ static struct IMAPAppendResult AppendIMAPDraftLiteral(struct Connection *conn, i
 static void initialize(struct Folder *folder, struct MailServerNode *server, BOOL successor) {
   struct IMAPUploadQueue queue = { IMAP_UPLOAD_QUEUE_DRAFT, NULL };
   fetched.isDraft = TRUE;
+  snapshot_matches = TRUE;
   assert(SetIMAPDraftUploadRecord(&queue, "abcdefghijkl.001,", "mnopqrstuvwx.002,",
                                  1, 0, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
   if (successor)
@@ -192,6 +207,19 @@ int main(void) {
   FreeIMAPUploadQueue(&queue);
   strcpy(request.draftSnapshotKey, "ABCDEFGHIJKL.003,");
   fetched.isDraft = FALSE;
+  assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_EXECUTION_ERROR);
+  assert(appends == 0 && on_disk(request.draftSnapshotKey)->phase == IMAP_UPLOAD_PENDING);
+
+  initialize(&folder, &server, FALSE);
+  assert(LoadIMAPDraftUploadQueue(&folder, &server, "Drafts", &queue));
+  assert(SetIMAPDraftUploadRecord(&queue, "abcdefghijkl.001,", "mnopqrstuvwx.002,",
+                                 1, 0, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 42));
+  assert(SetIMAPDraftUploadRecord(&queue, "ABCDEFGHIJKL.003,", "mnopqrstuvwx.002,",
+                                 2, 1, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(SaveIMAPUploadQueue(&folder, &server, &queue));
+  FreeIMAPUploadQueue(&queue);
+  strcpy(request.draftSnapshotKey, "ABCDEFGHIJKL.003,");
+  snapshot_matches = FALSE;
   assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_EXECUTION_ERROR);
   assert(appends == 0 && on_disk(request.draftSnapshotKey)->phase == IMAP_UPLOAD_PENDING);
 
