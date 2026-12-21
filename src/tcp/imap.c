@@ -3795,6 +3795,21 @@ enum IMAPUploadExecutionStatus ProcessPendingIMAPDraftUploads(
   if(LoadIMAPDraftUploadQueue(request.lockedFolder, server, mailbox, &queue) == TRUE)
   {
     for(record = queue.records; record != NULL; record = record->next)
+      if(record->phase == IMAP_UPLOAD_CONFIRMED)
+      {
+        struct IMAPUploadRecord *newer;
+
+        for(newer = queue.records; newer != NULL; newer = newer->next)
+          if(strcmp(newer->draftKey, record->draftKey) == 0 &&
+             newer->phase == IMAP_UPLOAD_CONFIRMED &&
+             newer->revision > record->revision)
+            break;
+        if(newer == NULL &&
+           PruneConfirmedIMAPDraftHistory(&request, &queue, record) == FALSE)
+          W(DBF_NET, "could not retry IMAP draft snapshot cleanup");
+      }
+
+    for(record = queue.records; record != NULL; record = record->next)
       if(record->phase == IMAP_UPLOAD_PENDING)
       {
         if(count == (size_t)-1 / sizeof(*pending))

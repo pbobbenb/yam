@@ -30,7 +30,7 @@ typedef int BOOL;
 #define IMAP_DRAFT_UPLOADS_ENABLED FALSE
 #define W(...) ((void)0)
 enum IMAPAppendStatus { IMAP_APPEND_NOT_ATTEMPTED, IMAP_APPEND_UNKNOWN, IMAP_APPEND_CONFIRMED };
-enum IMAPUploadPhase { IMAP_UPLOAD_PENDING };
+enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED };
 enum IMAPUploadExecutionStatus {
   IMAP_UPLOAD_EXECUTION_ERROR, IMAP_UPLOAD_ALREADY_RECORDED, IMAP_UPLOAD_CONNECTION_ERROR,
   IMAP_UPLOAD_EXECUTION_FINISHED, IMAP_UPLOAD_FINAL_STATE_ERROR, IMAP_UPLOAD_FOLDER_BUSY,
@@ -44,6 +44,7 @@ struct Folder { int unused; };
 struct TempFile { FILE *FP; };
 struct IMAPUploadRecord {
   struct IMAPUploadRecord *next; char filenameKey[18]; int phase; unsigned long revision;
+  char draftKey[18];
 };
 struct IMAPUploadQueue { struct IMAPUploadRecord *records; };
 struct IMAPUIDMapping { char filenameKey[18]; };
@@ -56,6 +57,10 @@ struct IMAPSyncRequest {
   char filenameKey[18]; BOOL allowRecordedRetry; struct IMAPSyncState state;
   char draftSnapshotKey[18];
 };
+static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
+    struct IMAPUploadQueue *queue, struct IMAPUploadRecord *current) {
+  (void)request; (void)queue; (void)current; return TRUE;
+}
 static struct Folder folder;
 static struct TempFile temp;
 static size_t strlcpy(char *dst, const char *src, size_t size) {

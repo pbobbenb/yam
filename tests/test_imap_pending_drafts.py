@@ -35,7 +35,7 @@ enum IMAPUploadExecutionStatus {
 enum IMAPSyncOperation { IMAP_SYNC_BEGIN, IMAP_SYNC_END };
 struct IMAPUploadRecord {
   struct IMAPUploadRecord *next; char filenameKey[18];
-  enum IMAPUploadPhase phase; unsigned long revision;
+  enum IMAPUploadPhase phase; unsigned long revision; char draftKey[18];
 };
 struct IMAPUploadQueue { struct IMAPUploadRecord *records; };
 struct Folder { int unused; };
@@ -47,7 +47,7 @@ struct IMAPAppendResult { int unused; };
 static struct Folder folder;
 static struct IMAPUploadRecord records[125];
 static int fail_load, fail_end, fail_alloc, begin_result = TRUE, locked, ends, uploads;
-static int upload_error, cleanup_error;
+static int upload_error, cleanup_error, prune_calls, prune_error;
 static unsigned long last_revision;
 static void *test_malloc(size_t size) { return fail_alloc ? NULL : malloc(size); }
 #define malloc test_malloc
@@ -71,6 +71,13 @@ static BOOL LoadIMAPDraftUploadQueue(struct Folder *folderArg, struct MailServer
   queue->records = records; return TRUE;
 }
 static void FreeIMAPUploadQueue(struct IMAPUploadQueue *queue) { queue->records = NULL; }
+static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
+    struct IMAPUploadQueue *queue, struct IMAPUploadRecord *current) {
+  assert(locked && request->lockedFolder == &folder && queue->records &&
+         current->phase == IMAP_UPLOAD_CONFIRMED);
+  prune_calls++;
+  return !prune_error;
+}
 static enum IMAPUploadExecutionStatus UploadIMAPDraftMail(
     struct MailServerNode *server, const char *mailbox, int folderID, const char *key,
     struct IMAPAppendResult *result, BOOL *cleaned) {
@@ -119,6 +126,15 @@ int main(void) {
   fail_end = 0; begin_result = IMAP_SYNC_BUSY;
   assert(ProcessPendingIMAPDraftUploads(&server, "Drafts", 12) == IMAP_UPLOAD_FOLDER_BUSY);
   assert(!locked);
+
+  begin_result = TRUE; prune_calls = uploads = 0; prune_error = 1;
+  for (i = 0; i < 125; i++) {
+    records[i].phase = IMAP_UPLOAD_CONFIRMED;
+    records[i].revision = 125 - i;
+    strcpy(records[i].draftKey, "same-draft");
+  }
+  assert(ProcessPendingIMAPDraftUploads(&server, "Drafts", 12) == IMAP_UPLOAD_EXECUTION_FINISHED);
+  assert(!uploads && prune_calls == 1 && !locked);
   return 0;
 }
 '''
