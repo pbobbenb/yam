@@ -56,7 +56,7 @@ struct IMAPAppendResult { enum IMAPAppendStatus status; unsigned long uidValidit
 struct IMAPSelection { unsigned long uidValidity, uidNext; };
 struct IMAPUIDMapping { unsigned long uid; char filenameKey[18]; };
 struct IMAPStatusFetchBatch { int present; };
-struct IMAPStatusFetchResult { int unused; };
+struct IMAPStatusFetchResult { int unused; BOOL isDraft; };
 struct Folder { int unused; };
 struct MailServerNode { int unused; };
 struct Connection { int unused; };
@@ -147,6 +147,7 @@ static struct IMAPAppendResult AppendIMAPDraftLiteral(struct Connection *conn, i
         main = r'''
 static void initialize(struct Folder *folder, struct MailServerNode *server, BOOL successor) {
   struct IMAPUploadQueue queue = { IMAP_UPLOAD_QUEUE_DRAFT, NULL };
+  fetched.isDraft = TRUE;
   assert(SetIMAPDraftUploadRecord(&queue, "abcdefghijkl.001,", "mnopqrstuvwx.002,",
                                  1, 0, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
   if (successor)
@@ -181,6 +182,20 @@ int main(void) {
   assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_ALREADY_RECORDED);
   assert(appends == 2);
 
+  initialize(&folder, &server, FALSE);
+  assert(LoadIMAPDraftUploadQueue(&folder, &server, "Drafts", &queue));
+  assert(SetIMAPDraftUploadRecord(&queue, "abcdefghijkl.001,", "mnopqrstuvwx.002,",
+                                 1, 0, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 42));
+  assert(SetIMAPDraftUploadRecord(&queue, "ABCDEFGHIJKL.003,", "mnopqrstuvwx.002,",
+                                 2, 1, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
+  assert(SaveIMAPUploadQueue(&folder, &server, &queue));
+  FreeIMAPUploadQueue(&queue);
+  strcpy(request.draftSnapshotKey, "ABCDEFGHIJKL.003,");
+  fetched.isDraft = FALSE;
+  assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_EXECUTION_ERROR);
+  assert(appends == 0 && on_disk(request.draftSnapshotKey)->phase == IMAP_UPLOAD_PENDING);
+
+  strcpy(request.draftSnapshotKey, "abcdefghijkl.001,");
   initialize(&folder, &server, FALSE);
   response.status = IMAP_APPEND_NOT_ATTEMPTED; response.uidValidity = response.uid = 0;
   assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_EXECUTION_FINISHED);

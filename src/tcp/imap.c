@@ -103,6 +103,7 @@ struct IMAPStatusFetchResult
 {
   unsigned long uid;
   unsigned int statusFlags;
+  BOOL isDraft;
 };
 
 struct IMAPStatusFetchBatch
@@ -1652,14 +1653,20 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
   {
     struct IMAPUIDMapping previousMapping;
     struct IMAPStatusFetchBatch previousBatch;
+    const struct IMAPStatusFetchResult *previousStatus;
     struct IMAPUIDMapping *previousMappings[] = { &previousMapping };
     memset(&previousMapping, 0, sizeof(previousMapping));
     previousMapping.uid = previousUID;
     strlcpy(previousMapping.filenameKey, record->draftKey, sizeof(previousMapping.filenameKey));
     if(FetchIMAPStatusBatch(conn, &commandNumber, previousMappings, 1, &previousBatch) == FALSE ||
-       FindIMAPStatusFetchResult(&previousBatch, previousUID) == NULL)
+       (previousStatus = FindIMAPStatusFetchResult(&previousBatch, previousUID)) == NULL)
     {
       W(DBF_NET, "could not verify the previous IMAP draft UID");
+      goto out;
+    }
+    if(previousStatus->isDraft == FALSE)
+    {
+      W(DBF_NET, "previous IMAP draft is no longer marked as a draft");
       goto out;
     }
   }
@@ -3931,6 +3938,7 @@ struct IMAPFetchData
   struct Connection *connection;
   struct TempFile *temp;
   unsigned int statusFlags;
+  BOOL isDraft;
   BOOL foundLiteral;
   BOOL writeSuccess;
 };
@@ -3965,6 +3973,8 @@ static void ReadIMAPMessageFlags(const char *line, struct IMAPFetchData *fetch)
       setFlag(fetch->statusFlags, SFLAG_REPLIED);
     else if(flagLength == 8 && strnicmp(flag, "\\Flagged", flagLength) == 0)
       setFlag(fetch->statusFlags, SFLAG_MARKED);
+    else if(flagLength == 6 && strnicmp(flag, "\\Draft", flagLength) == 0)
+      fetch->isDraft = TRUE;
   }
 }
 
@@ -4118,6 +4128,7 @@ static BOOL CollectIMAPStatusFlags(const char *line, void *data)
   ReadIMAPMessageFlags(line, &fetch);
   batch->results[batch->count].uid = uid;
   batch->results[batch->count].statusFlags = fetch.statusFlags;
+  batch->results[batch->count].isDraft = fetch.isDraft;
   batch->count++;
   return TRUE;
 }

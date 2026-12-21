@@ -40,7 +40,7 @@ typedef int BOOL;
 struct Connection { int unused; };
 struct TempFile { FILE *FP; char Filename[64]; };
 struct IMAPUIDMapping { unsigned long uid; };
-struct IMAPStatusFetchResult { unsigned long uid; unsigned int statusFlags; };
+struct IMAPStatusFetchResult { unsigned long uid; unsigned int statusFlags; BOOL isDraft; };
 struct IMAPStatusFetchBatch {
   struct IMAPStatusFetchResult results[IMAP_UID_BATCH_SIZE];
   struct IMAPUIDMapping *const *requested;
@@ -69,7 +69,7 @@ static BOOL ReadIMAPResponse(struct Connection *conn, const char *tag,
       snprintf(line, sizeof(line), "* 9 FETCH (UID 99 FLAGS (\\Flagged))");
       assert(handler(line, data));
     }
-    snprintf(line, sizeof(line), "* 1 FETCH (UID 42 FLAGS (\\Seen \\Answered))");
+    snprintf(line, sizeof(line), "* 1 FETCH (UID 42 FLAGS (\\Seen \\Answered \\Draft))");
     return handler(line, data);
   }
   assert(tag[0] == 'A');
@@ -89,7 +89,7 @@ int main(void) {
   assert(FetchIMAPStatusBatch(&conn, &command, mappings, 2, &batch));
   assert(batch.count == 1 && !strcmp(commands[0], "A001 UID FETCH 7,42 (UID FLAGS)\r\n"));
   result = FindIMAPStatusFetchResult(&batch, 42);
-  assert(result && result->statusFlags == (SFLAG_READ | SFLAG_REPLIED));
+  assert(result && result->statusFlags == (SFLAG_READ | SFLAG_REPLIED) && result->isDraft);
   assert(StoreIMAPStatusFlags(&conn, &command, 42, 5, 2));
   assert(commandCount == 3);
   assert(!strcmp(commands[1], "A002 UID STORE 42 +FLAGS.SILENT (\\Seen \\Flagged)\r\n"));
