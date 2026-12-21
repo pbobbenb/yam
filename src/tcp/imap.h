@@ -250,6 +250,7 @@ enum IMAPIdleWorkerResult
 #define IMAP_DRAFT_SNAPSHOT_TEMP ".imd.tmp"
 #define IMAP_DRAFT_SNAPSHOT_MARKER ".imd-present"
 #define IMAP_DRAFT_SNAPSHOT_INTENT ".imd-pending"
+#define IMAP_DRAFT_UPLOADS_ENABLED FALSE
 #define IMAP_SYNC_BUSY 2
 
 void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,

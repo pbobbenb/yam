@@ -14,7 +14,8 @@ class IMAPUploadExecutionTest(unittest.TestCase):
         source = (ROOT / "src/tcp/imap.c").read_text()
         code = source[source.index("static enum IMAPUploadExecutionStatus UploadIMAPSentMailInternal("):
                       source.index("static BOOL\nReconcileIMAPStatus(")]
-        draft_switch = next(line for line in source.splitlines()
+        header = (ROOT / "src/tcp/imap.h").read_text()
+        draft_switch = next(line for line in header.splitlines()
                             if line.startswith("#define IMAP_DRAFT_UPLOADS_ENABLED "))
         harness = r'''
 #include <assert.h>

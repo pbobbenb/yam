@@ -3863,6 +3863,74 @@ DECLARE(GetAttachment) // int num, struct Attach *att
   return result;
 }
 
+static BOOL QueueLocalDraftSnapshot(Object *obj, const struct UserIdentityNode *identity,
+                                    const struct Folder *sourceFolder, const char *draftFile)
+{
+  struct MailServerNode *server;
+  struct FolderNode *node;
+  struct Folder *draftFolder = NULL;
+  char accountKey[SIZE_PATHFILE], name[SIZE_NAME];
+  char draftKey[18], snapshotKey[18];
+  char unpacked[SIZE_PATHFILE];
+  char *unpackedPath;
+  FILE *source;
+  BOOL unpackedFile;
+  BOOL queued;
+
+  if(IMAP_DRAFT_UPLOADS_ENABLED == FALSE || identity == NULL ||
+     identity->incomingType != MST_IMAP || identity->uploadDraftMail == FALSE ||
+     identity->incomingServerID == 0 || sourceFolder == NULL ||
+     draftFile == NULL || draftFile[0] == '\0')
+    return FALSE;
+
+  server = FindMailServer(&C->imapServerList, identity->incomingServerID);
+  if(server == NULL || isServerActive(server) == FALSE)
+    return FALSE;
+  BuildIMAPFolderNames(server, "", accountKey, sizeof(accountKey), name, sizeof(name));
+
+  LockFolderListShared(G->folders);
+  ForEachFolderNode(G->folders, node)
+  {
+    struct Folder *folder = node->folder;
+    if(folder != NULL && !isGroupFolder(folder) && folder->imapIconType == FT_DRAFTS &&
+       folder->imapMailbox[0] != '\0' && strcmp(folder->imapAccountKey, accountKey) == 0)
+    {
+      draftFolder = folder;
+      break;
+    }
+  }
+  UnlockFolderList(G->folders);
+
+  strlcpy(draftKey, FilePart((char *)draftFile), sizeof(draftKey));
+  if(draftFolder == NULL || strlen(FilePart((char *)draftFile)) != 17 ||
+     (unpackedPath = StartUnpack(draftFile, unpacked, sourceFolder)) == NULL)
+    return FALSE;
+
+  unpackedFile = strcmp(draftFile, unpackedPath) != 0;
+  if((source = fopen(unpackedPath, "rb")) == NULL)
+  {
+    if(unpackedFile)
+      FinishUnpack(unpackedPath);
+    return FALSE;
+  }
+  queued = QueueIMAPDraftSnapshot(draftFolder, server, draftFolder->imapMailbox,
+                                  draftKey, 0, 0, source, snapshotKey);
+  if(fclose(source) != 0)
+    queued = FALSE;
+  if(unpackedFile)
+    FinishUnpack(unpackedPath);
+  if(queued == FALSE)
+    return FALSE;
+
+  DoAction(obj, TA_UploadIMAPDraft,
+           TT_UploadIMAPDraft_FolderID, draftFolder->ID,
+           TT_UploadIMAPDraft_Mailbox, draftFolder->imapMailbox,
+           TT_UploadIMAPDraft_SnapshotKey, snapshotKey,
+           TT_UploadIMAPDraft_AccountKey, draftFolder->imapAccountKey,
+           TAG_DONE);
+  return TRUE;
+}
+
 ///
 /// DECLARE(ComposeMail)
 //  Validates write window options and generates a new message
@@ -4263,6 +4331,11 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
             goto out;
           }
 
+          if(mode == WRITE_DRAFT && IMAP_DRAFT_UPLOADS_ENABLED == TRUE &&
+             QueueLocalDraftSnapshot(obj, wmData->identity, outfolder, newMailFile) == FALSE)
+            ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), wmData->identity != NULL ?
+                        wmData->identity->description : outfolder->Name);
+
           // stop any pending file notification.
           if(wmData->fileNotifyActive == TRUE)
           {
@@ -4280,7 +4353,8 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
               {
                 replacedMail = ReplaceMailInFolder(FilePart(newMailFile), newMail, outfolder);
                 D(DBF_MAIL, "replaced mail file %08lx '%s' by %08lx '%s'", replacedMail, replacedMail != NULL ? replacedMail->MailFile : "NULL", newMail, newMail->MailFile);
-                if(wmData->identity != NULL && wmData->identity->incomingType == MST_IMAP &&
+                if(IMAP_DRAFT_UPLOADS_ENABLED == FALSE && wmData->identity != NULL &&
+                   wmData->identity->incomingType == MST_IMAP &&
                    wmData->identity->uploadDraftMail == TRUE)
                   ER_NewError(tr(MSG_CO_IMAP_DRAFT_UPLOAD_PAUSED));
               }
