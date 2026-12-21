@@ -344,7 +344,12 @@ struct Folder { int ID, Flags, Total, Unread, New;
   char Fullpath[SIZE_PATHFILE], imapAccountKey[40], imapMailbox[SIZE_PATHFILE]; };
 struct MailServerNode { int unused; };
 struct IMAPUIDMapping { struct IMAPUIDMapping *next; unsigned long uid; unsigned int flags; char filenameKey[18]; BOOL serverPresent; };
-struct IMAPUploadRecord { struct IMAPUploadRecord *next; char filenameKey[18], draftKey[18]; int phase; };
+struct IMAPUploadRecord {
+  struct IMAPUploadRecord *next;
+  char filenameKey[18], draftKey[18];
+  int phase;
+  unsigned long uidValidity, uid;
+};
 struct IMAPUploadQueue { struct IMAPUploadRecord *records; };
 struct Mail { unsigned int sflags; int transDate; struct Folder *Folder; char MailFile[64]; };
 struct TempFile { FILE *FP; int unused; };
@@ -387,6 +392,10 @@ static struct Mail *messageIDMatch;
 static struct IMAPUploadRecord uploadRecord;
 static struct IMAPUIDMapping uploadMapping;
 static struct TempFile sentFile;
+static struct TempFile localDraftFile;
+static struct TempFile draftTempFiles[8];
+static int draftTempCount;
+static BOOL draftFilesMatch = TRUE;
 static struct Mail *renamed_sent;
 static int has_upload_record, fail_upload_load, fail_prepare_sent, closed_sent;
 static int uid_map_saves;
@@ -453,8 +462,14 @@ static BOOL GetIMAPDraftSnapshotPath(const struct Folder *f, const struct MailSe
   return TRUE;
 }
 static struct TempFile *OpenTempFile(const char *mode) {
-  (void)mode; memset(&sentFile, 0, sizeof(sentFile)); sentFile.FP = tmpfile();
-  return sentFile.FP ? &sentFile : NULL;
+  struct TempFile *file;
+  (void)mode;
+  if(draftTempCount >= (int)(sizeof(draftTempFiles) / sizeof(draftTempFiles[0])))
+    return NULL;
+  file = &draftTempFiles[draftTempCount++];
+  memset(file, 0, sizeof(*file));
+  file->FP = tmpfile();
+  return file->FP ? file : NULL;
 }
 static BOOL ValidIMAPUploadRecord(const char *key, enum IMAPUploadPhase phase,
                                   unsigned long validity, unsigned long uid) {
@@ -465,6 +480,10 @@ static struct TempFile *PrepareIMAPSentMailFile(const struct Mail *mail) {
   assert(mail && mail->Folder == &folder);
   assert(IsIMAPMailUploadInProgress(mail));
   if (renamed_sent) strcpy(renamed_sent->MailFile, "mnopqrstuvwx.002,SU");
+  if(strcmp(mail->MailFile, "draft-file-key-12") == 0) {
+    localDraftFile.FP = tmpfile();
+    return localDraftFile.FP ? &localDraftFile : NULL;
+  }
   return fail_prepare_sent ? NULL : &sentFile;
 }
 static BOOL PrepareIMAPSentMessage(FILE *source, FILE *destination) {
@@ -472,10 +491,13 @@ static BOOL PrepareIMAPSentMessage(FILE *source, FILE *destination) {
 }
 static void CloseTempFile(struct TempFile *file) {
   if (file) {
-    assert(file == &sentFile);
     if(file->FP != NULL) { fclose(file->FP); file->FP = NULL; }
-    closed_sent++;
+    if(file == &sentFile)
+      closed_sent++;
   }
+}
+static BOOL IMAPFilesMatch(FILE *first, FILE *second) {
+  (void)first; (void)second; return draftFilesMatch;
 }
 static BOOL SaveIMAPSyncState(const struct IMAPSyncState *s, const struct Folder *f) {
   (void)s; (void)f; saves++; return TRUE;
@@ -631,7 +653,7 @@ int main(void) {
   concurrent.operation = IMAP_SYNC_BEGIN;
   assert(ProcessIMAPSyncRequest(&concurrent) == IMAP_SYNC_BUSY);
   {
-    struct Mail draft = { .Folder = &folder };
+    struct Mail draft = { .sflags = SFLAG_READ | SFLAG_MARKED, .Folder = &folder };
     strcpy(draft.MailFile, "draft-file-key-12");
     strcpy(uploadRecord.filenameKey, "snapshot-key-1234");
     strcpy(uploadRecord.draftKey, draft.MailFile);
@@ -639,13 +661,27 @@ int main(void) {
     has_upload_record = 1;
     req.operation = IMAP_SYNC_PREPARE_DRAFT;
     strcpy(req.draftSnapshotKey, uploadRecord.filenameKey);
-    assert(ProcessIMAPSyncRequest(&req) && req.sentFile == &sentFile);
+    assert(ProcessIMAPSyncRequest(&req) && req.sentFile == &draftTempFiles[0]);
     assert(!strcmp(req.filenameKey, uploadRecord.filenameKey));
     assert(IsIMAPMailUploadInProgress(&draft));
+    uploadRecord.phase = IMAP_UPLOAD_CONFIRMED;
+    uploadRecord.uidValidity = 7; uploadRecord.uid = 42;
+    req.selectedUidValidity = 7; req.uidValidity = 7; req.uid = 42;
+    req.state.uidValidity = 7; req.state.uidMapAvailable = TRUE;
+    currentMail = &draft;
+    req.operation = IMAP_SYNC_UPLOAD_DRAFT_MAP;
+    draftFilesMatch = FALSE;
+    assert(ProcessIMAPSyncRequest(&req) && uid_map_saves == 0);
+    draftFilesMatch = TRUE;
+    assert(ProcessIMAPSyncRequest(&req));
+    assert(uploadMapping.uid == 42 && uploadMapping.flags == 5 &&
+           !strcmp(uploadMapping.filenameKey, draft.MailFile) && uid_map_saves == 1);
+    currentMail = NULL;
     req.operation = IMAP_SYNC_END;
     assert(ProcessIMAPSyncRequest(&req));
     assert(!IsIMAPMailUploadInProgress(&draft));
     has_upload_record = 0;
+    saves = uid_map_saves = 0;
     req.operation = IMAP_SYNC_BEGIN;
     assert(ProcessIMAPSyncRequest(&req));
   }
@@ -660,7 +696,7 @@ int main(void) {
     sent.Folder = &folder; fail_prepare_sent = 1;
     assert(!ProcessIMAPSyncRequest(&req) && !req.sentFile && !IsIMAPMailUploadInProgress(&sent));
     fail_prepare_sent = 0; renamed_sent = &sent;
-    assert(!ProcessIMAPSyncRequest(&req) && !req.sentFile && closed_sent == 2);
+    assert(!ProcessIMAPSyncRequest(&req) && !req.sentFile && closed_sent == 1);
     renamed_sent = NULL; strcpy(sent.MailFile, "abcdefghijkl.001,SU");
     assert(ProcessIMAPSyncRequest(&req) && req.sentFile == &sentFile);
     assert(!strcmp(req.filenameKey, "abcdefghijkl.001,"));
@@ -861,7 +897,7 @@ int main(void) {
   current = &folder; folder.imapSyncGeneration++;
   assert(!ProcessIMAPSyncRequest(&req));
   req.operation = IMAP_SYNC_END; assert(ProcessIMAPSyncRequest(&req));
-  assert(closed_sent == 3 && !req.sentFile);
+  assert(closed_sent == 2 && !req.sentFile);
   {
     struct Mail sent = { .Folder = &folder };
     strcpy(sent.MailFile, "abcdefghijkl.001,SU");

@@ -42,7 +42,7 @@ enum IMAPUploadExecutionStatus {
   IMAP_UPLOAD_EXECUTION_ERROR, IMAP_UPLOAD_ALREADY_RECORDED, IMAP_UPLOAD_CONNECTION_ERROR,
   IMAP_UPLOAD_EXECUTION_FINISHED, IMAP_UPLOAD_FINAL_STATE_ERROR
 };
-enum IMAPSyncOperation { IMAP_SYNC_UPLOAD_SELECTED };
+enum IMAPSyncOperation { IMAP_SYNC_UPLOAD_SELECTED, IMAP_SYNC_UPLOAD_DRAFT_MAP };
 struct IMAPUploadRecord {
   struct IMAPUploadRecord *next;
   char filenameKey[18];
@@ -65,7 +65,7 @@ struct IMAPSyncRequest {
   struct Folder *lockedFolder;
   struct TempFile *sentFile;
   char draftSnapshotKey[18];
-  unsigned long selectedUidValidity;
+  unsigned long selectedUidValidity, uidValidity, uid;
 };
 static size_t strlcpy(char *dst, const char *src, size_t size) {
   size_t len = strlen(src), n = len < size - 1 ? len : size - 1;
@@ -139,6 +139,7 @@ static BOOL SendIMAPCommand(struct Connection *conn, int *number, const char *co
   (void)conn; (void)number; (void)command; (void)literal; return handler("", data);
 }
 static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *request, enum IMAPSyncOperation op) {
+  if (op == IMAP_SYNC_UPLOAD_DRAFT_MAP) return TRUE;
   assert(op == IMAP_SYNC_UPLOAD_SELECTED && request->selectedUidValidity == 7); return TRUE;
 }
 static BOOL FetchIMAPStatusBatch(struct Connection *conn, int *number,

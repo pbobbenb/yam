@@ -36,6 +36,7 @@ struct IMAPFetchData {
   BOOL isDraft, foundLiteral, writeSuccess;
 };
 typedef BOOL (*IMAPResponseHandler)(const char *, void *);
+static BOOL IMAPFilesMatch(FILE *first, FILE *second);
 static unsigned char remoteBytes[10000];
 static size_t remoteSize;
 static int nextTemp, commandCount;

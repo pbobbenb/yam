@@ -121,6 +121,7 @@ static const struct IMAPStatusFetchResult *FindIMAPStatusFetchResult(
     const struct IMAPStatusFetchBatch *batch, const unsigned long uid);
 static BOOL VerifyIMAPDraftServerCopy(struct Connection *conn, int *commandNumber,
                                       unsigned long uid, const char *snapshotPath);
+static BOOL IMAPFilesMatch(FILE *first, FILE *second);
 
 enum IMAPSyncOperation
 {
@@ -137,6 +138,7 @@ enum IMAPSyncOperation
   IMAP_SYNC_MOVE_END,
   IMAP_SYNC_UPLOAD_SELECTED,
   IMAP_SYNC_UPLOAD_MAP,
+  IMAP_SYNC_UPLOAD_DRAFT_MAP,
   IMAP_SYNC_UPLOAD_CONFIRM_RETRY,
   IMAP_SYNC_END
 };
@@ -1711,6 +1713,16 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
       execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
       goto out;
     }
+    if(result->uid != 0 && result->uidValidity == request->selectedUidValidity)
+    {
+      request->uid = result->uid;
+      request->uidValidity = result->uidValidity;
+      if(SendIMAPSyncRequest(request, IMAP_SYNC_UPLOAD_DRAFT_MAP) != TRUE)
+      {
+        execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
+        goto out;
+      }
+    }
   }
   else if(result->status == IMAP_APPEND_UNKNOWN)
   {
@@ -3031,6 +3043,101 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
                        tr(MSG_CO_IMAP_SENT_UPLOAD_RETRY_CONFIRM)) != 0;
   }
 
+  if(request->operation == IMAP_SYNC_UPLOAD_DRAFT_MAP)
+  {
+    struct IMAPUploadQueue queue;
+    struct IMAPUploadRecord *record;
+    struct IMAPUIDMapping *mapping;
+    struct MailNode *node;
+    struct Mail *mail = NULL;
+    struct TempFile *localFile = NULL;
+    struct TempFile *snapshotFile = NULL;
+    char snapshotPath[SIZE_PATHFILE];
+    BOOL result = FALSE;
+
+    if(request->uid == 0 || request->uidValidity == 0 ||
+       request->uidValidity != request->selectedUidValidity ||
+       request->state.uidValidity != request->selectedUidValidity ||
+       request->lock == NULL ||
+       request->lock->uploadKey[0] == '\0' ||
+       LoadIMAPDraftUploadQueue(folder, request->server, request->mailbox, &queue) == FALSE)
+      return FALSE;
+    for(record = queue.records; record != NULL; record = record->next)
+      if(strcmp(record->filenameKey, request->draftSnapshotKey) == 0)
+        break;
+    if(record == NULL || record->phase != IMAP_UPLOAD_CONFIRMED ||
+       record->uidValidity != request->uidValidity || record->uid != request->uid ||
+       strcmp(request->lock->uploadKey, record->draftKey) != 0 ||
+       GetIMAPDraftSnapshotPath(folder, request->server, &queue,
+                                request->draftSnapshotKey, snapshotPath,
+                                sizeof(snapshotPath)) == FALSE)
+    {
+      FreeIMAPUploadQueue(&queue);
+      return FALSE;
+    }
+
+    if(request->state.uidMapAvailable == FALSE || request->state.uidMapRebuilding == TRUE)
+    {
+      W(DBF_NET, "skipping IMAP draft UID mapping while the UID map is rebuilding");
+      FreeIMAPUploadQueue(&queue);
+      return TRUE;
+    }
+    if(MA_GetIndex(folder) == FALSE)
+    {
+      FreeIMAPUploadQueue(&queue);
+      return FALSE;
+    }
+
+    LockMailListShared(folder->messages);
+    node = FindMailByFilename(folder->messages, record->draftKey);
+    if(node != NULL)
+      mail = node->mail;
+    UnlockMailList(folder->messages);
+    if(mail == NULL)
+    {
+      W(DBF_NET, "skipping IMAP draft UID mapping because its local draft is missing");
+      FreeIMAPUploadQueue(&queue);
+      return TRUE;
+    }
+    if(mail->Folder != folder || IsIMAPMailUploadInProgress(mail) == FALSE)
+    {
+      FreeIMAPUploadQueue(&queue);
+      return FALSE;
+    }
+    request->statusFlags = mail->sflags;
+
+    localFile = PrepareIMAPSentMailFile(mail);
+    snapshotFile = PrepareIMAPDraftSnapshot(snapshotPath);
+    if(localFile == NULL || snapshotFile == NULL)
+    {
+      W(DBF_NET, "could not prepare local IMAP draft for UID mapping");
+      goto draftMapCleanup;
+    }
+    if(IMAPFilesMatch(localFile->FP, snapshotFile->FP) == FALSE)
+    {
+      W(DBF_NET, "local IMAP draft changed since its uploaded snapshot; leaving the server copy unmapped");
+      result = TRUE;
+      goto draftMapCleanup;
+    }
+
+    mapping = FindIMAPUIDMapping(&request->state, request->uid);
+    if(mapping != NULL && strcmp(mapping->filenameKey, record->draftKey) != 0)
+    {
+      W(DBF_NET, "skipping IMAP draft UID mapping because the UID is already mapped");
+      result = TRUE;
+      goto draftMapCleanup;
+    }
+    result = SetIMAPUIDMapping(&request->state, request->uid, record->draftKey,
+                               GetIMAPStatusFlags(request->statusFlags)) &&
+             SaveIMAPUIDMap(folder, &request->state);
+
+draftMapCleanup:
+    CloseTempFile(localFile);
+    CloseTempFile(snapshotFile);
+    FreeIMAPUploadQueue(&queue);
+    return result;
+  }
+
   if(request->operation == IMAP_SYNC_UPLOAD_MAP)
   {
     struct IMAPUIDMapping *mapping;
@@ -4337,26 +4444,10 @@ static BOOL VerifyIMAPDraftServerCopy(struct Connection *conn, int *commandNumbe
       fetch.writeSuccess = FALSE;
   }
   if(responseSuccess == TRUE && fetch.foundLiteral == TRUE && fetch.writeSuccess == TRUE &&
-     fetch.temp != NULL && fseek(expected->FP, 0, SEEK_SET) == 0 &&
+     fetch.temp != NULL &&
      (expectedFile = fopen(expected->Filename, "rb")) != NULL)
   {
-    unsigned char expectedBytes[4096];
-    unsigned char serverBytes[4096];
-    size_t expectedCount;
-    size_t serverCount;
-
-    do
-    {
-      expectedCount = fread(expectedBytes, 1, sizeof(expectedBytes), expectedFile);
-      serverCount = fread(serverBytes, 1, sizeof(serverBytes), serverFile);
-      if(expectedCount != serverCount ||
-         memcmp(expectedBytes, serverBytes, expectedCount) != 0)
-        goto out;
-    }
-    while(expectedCount == sizeof(expectedBytes));
-
-    matches = ferror(expectedFile) == 0 && ferror(serverFile) == 0 &&
-              feof(expectedFile) == TRUE && feof(serverFile) == TRUE;
+    matches = IMAPFilesMatch(expectedFile, serverFile);
   }
   else
     W(DBF_NET, "could not fetch the previous IMAP draft message");
@@ -4370,6 +4461,30 @@ out:
     CloseTempFile(fetch.temp);
   CloseTempFile(expected);
   return matches;
+}
+
+static BOOL IMAPFilesMatch(FILE *first, FILE *second)
+{
+  unsigned char firstBytes[4096];
+  unsigned char secondBytes[4096];
+  size_t firstCount;
+  size_t secondCount;
+
+  if(first == NULL || second == NULL ||
+     fseek(first, 0, SEEK_SET) != 0 || fseek(second, 0, SEEK_SET) != 0)
+    return FALSE;
+
+  do
+  {
+    firstCount = fread(firstBytes, 1, sizeof(firstBytes), first);
+    secondCount = fread(secondBytes, 1, sizeof(secondBytes), second);
+    if(firstCount != secondCount || memcmp(firstBytes, secondBytes, firstCount) != 0)
+      return FALSE;
+  }
+  while(firstCount == sizeof(firstBytes));
+
+  return ferror(first) == 0 && ferror(second) == 0 &&
+         feof(first) == TRUE && feof(second) == TRUE;
 }
 
 static BOOL RemoveVanishedIMAPMessages(struct IMAPSyncRequest *request)
