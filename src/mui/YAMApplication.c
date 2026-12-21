@@ -1202,15 +1202,50 @@ static BOOL EnsureIMAPAccountDir(const struct MailServerNode *msn, struct Folder
     strlcpy(dir, base, sizeof(dir));
     for(n = 2; IMAPDirInUse(dir) == TRUE; n++)
     {
-      char suffix[16];
-
-      snprintf(suffix, sizeof(suffix), "-%d", n);
-      snprintf(dir, sizeof(dir), "%.*s%s", (int)(sizeof(dir) - 1 - strlen(suffix)), base, suffix);
+      if(n > 9999)
+      {
+        W(DBF_GUI, "could not find a unique IMAP account directory");
+        return FALSE;
+      }
+      strlcpy(dir, base, sizeof(dir));
+      snprintf(dir + strlen(dir), sizeof(dir) - strlen(dir), "-%d", n);
     }
     strlcpy(account->imapAccountDir, dir, sizeof(account->imapAccountDir));
   }
 
   return TRUE;
+}
+
+static BOOL FindNewIMAPMailboxPath(const struct Folder *account, const char *mailbox,
+                                   char delimiter, char *path, size_t pathSize)
+{
+  char decodedMailbox[SIZE_PATHFILE * 2];
+  char basePath[SIZE_PATHFILE];
+  char fullPath[SIZE_PATHFILE];
+  enum FType type;
+  unsigned int suffix;
+  int length;
+
+  DecodeIMAPDisplayName(mailbox, decodedMailbox, sizeof(decodedMailbox));
+  BuildIMAPNewMailboxPath(account->imapAccountDir, decodedMailbox, delimiter, basePath, sizeof(basePath));
+  for(suffix = 1; suffix <= 9999; suffix++)
+  {
+    if(suffix == 1)
+      length = snprintf(path, pathSize, "%s", basePath);
+    else
+      length = snprintf(path, pathSize, "%s-%u", basePath, suffix);
+    if(length < 0 || (size_t)length >= pathSize)
+      return FALSE;
+    if(FO_GetFolderByPath(path, NULL) != NULL)
+      continue;
+    BuildFolderPath(fullPath, path, sizeof(fullPath));
+    if(ObtainFileInfo(fullPath, FI_TYPE, &type) == FALSE)
+      return FALSE;
+    if(type == FIT_NONEXIST)
+      return TRUE;
+  }
+  W(DBF_GUI, "could not find a unique IMAP mailbox directory");
+  return FALSE;
 }
 
 // find the folder of a mailbox, moving a legacy IMAP<id>-<hash> folder to its new place
@@ -1240,7 +1275,13 @@ static struct Folder *FindIMAPMailboxFolder(const struct MailServerNode *msn, st
 
   BuildIMAPMailboxPath(account->imapAccountDir, mailbox, delimiter, newPath, sizeof(newPath));
   if((folder = FO_GetFolderByPath(newPath, NULL)) != NULL)
-    return folder;
+  {
+    if(folder->imapMailbox[0] == '\0' ||
+       (strcmp(folder->imapAccountKey, account->imapAccountKey) == 0 &&
+        strcmp(folder->imapMailbox, mailbox) == 0))
+      return folder;
+    folder = NULL;
+  }
 
   BuildIMAPFolderNames(msn, mailbox, oldPath, sizeof(oldPath), name, sizeof(name));
   if((folder = FO_GetFolderByPath(oldPath, NULL)) != NULL)
@@ -1248,17 +1289,15 @@ static struct Folder *FindIMAPMailboxFolder(const struct MailServerNode *msn, st
     char oldFullpath[SIZE_PATHFILE];
     char accountFullpath[SIZE_PATHFILE];
     char newFullpath[SIZE_PATHFILE];
-    enum FType type;
-
     if(folder->imapEditing)
       return NULL;
     strlcpy(oldFullpath, folder->Fullpath, sizeof(oldFullpath));
     BuildFolderPath(accountFullpath, account->imapAccountDir, sizeof(accountFullpath));
-    BuildFolderPath(newFullpath, newPath, sizeof(newFullpath));
-
     if(CreateDirectory(accountFullpath) == FALSE ||
-       ObtainFileInfo(newFullpath, FI_TYPE, &type) == FALSE || type != FIT_NONEXIST ||
-       Rename(oldFullpath, newFullpath) == DOSFALSE)
+       FindNewIMAPMailboxPath(account, mailbox, delimiter, newPath, sizeof(newPath)) == FALSE)
+      return NULL;
+    BuildFolderPath(newFullpath, newPath, sizeof(newFullpath));
+    if(Rename(oldFullpath, newFullpath) == DOSFALSE)
       return NULL;
 
     strlcpy(folder->Path, newPath, sizeof(folder->Path));
@@ -1370,8 +1409,10 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
       goto out;
 
     BuildFolderPath(accountFullpath, account->imapAccountDir, sizeof(accountFullpath));
-    BuildIMAPMailboxPath(account->imapAccountDir, msg->mailbox, delimiter, diskPath, sizeof(diskPath));
-    if(CreateDirectory(accountFullpath) == TRUE && FO_CreateFolder(FT_CUSTOM, diskPath, displayName) == TRUE)
+    if(CreateDirectory(accountFullpath) == FALSE ||
+       FindNewIMAPMailboxPath(account, msg->mailbox, delimiter, diskPath, sizeof(diskPath)) == FALSE)
+      goto out;
+    if(FO_CreateFolder(FT_CUSTOM, diskPath, displayName) == TRUE)
       folder = FO_GetFolderByPath(diskPath, NULL);
   }
 

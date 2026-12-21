@@ -258,6 +258,8 @@ void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
 void BuildIMAPAccountDirName(const struct MailServerNode *msn, char *dir, size_t dirSize);
 void BuildIMAPMailboxPath(const char *accountDir, const char *mailbox, char delimiter,
                           char *path, size_t pathSize);
+void BuildIMAPNewMailboxPath(const char *accountDir, const char *mailbox, char delimiter,
+                             char *path, size_t pathSize);
 BOOL TestIMAPConnection(struct MailServerNode *msn);
 BOOL PrepareIMAPSentMessage(FILE *source, FILE *destination);
 struct IMAPAppendResult AppendIMAPMessageLiteral(struct Connection *conn, int *commandNumber,

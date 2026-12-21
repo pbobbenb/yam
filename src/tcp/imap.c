@@ -2342,6 +2342,9 @@ void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
 
 ///
 // make a string safe for use as one directory name
+// Fit a 30-byte component, reserving nine bytes for a hash and five for a collision suffix.
+#define IMAP_NEW_COMPONENT_PREFIX 16
+
 static void SanitizeIMAPPathComponent(const char *src, const char delimiter, size_t maxLength,
                                       char *dst, const size_t dstSize)
 {
@@ -2400,7 +2403,7 @@ static void SanitizeIMAPPathComponent(const char *src, const char delimiter, siz
 void BuildIMAPAccountDirName(const struct MailServerNode *msn, char *dir, size_t dirSize)
 {
   SanitizeIMAPPathComponent(IsStrEmpty(msn->description) ? msn->hostname : msn->description,
-                            '\0', 40, dir, dirSize);
+                            '\0', IMAP_NEW_COMPONENT_PREFIX, dir, dirSize);
 }
 
 ///
@@ -2411,6 +2414,15 @@ void BuildIMAPMailboxPath(const char *accountDir, const char *mailbox, const cha
   char leaf[SIZE_FILE];
 
   SanitizeIMAPPathComponent(mailbox, delimiter, 60, leaf, sizeof(leaf));
+  snprintf(path, pathSize, "%s/%s", accountDir, leaf);
+}
+
+void BuildIMAPNewMailboxPath(const char *accountDir, const char *mailbox, const char delimiter,
+                             char *path, size_t pathSize)
+{
+  char leaf[SIZE_FILE];
+
+  SanitizeIMAPPathComponent(mailbox, delimiter, IMAP_NEW_COMPONENT_PREFIX, leaf, sizeof(leaf));
   snprintf(path, pathSize, "%s/%s", accountDir, leaf);
 }
 

@@ -139,6 +139,14 @@ int main(void) {
   memset(other, 'x', 200); other[200] = 0;
   BuildIMAPMailboxPath(dir, other, '.', path, sizeof(path));
   assert(strlen(strchr(path, '/') + 1) < SIZE_FILE);
+  BuildIMAPNewMailboxPath(dir, other, '.', path, sizeof(path));
+  assert(strlen(strchr(path, '/') + 1) == 25);
+  other[199] = 'y';
+  BuildIMAPNewMailboxPath(dir, other, '.', other, sizeof(other));
+  assert(strcmp(path, other));
+  strcpy(msn.description, "abcdefghijklmnopqrstuvwxyz123");
+  BuildIMAPAccountDirName(&msn, dir, sizeof(dir));
+  assert(strlen(dir) == 25);
   return 0;
 }
 '''
@@ -148,6 +156,9 @@ int main(void) {
         source = (ROOT / "src/mui/YAMApplication.c").read_text()
         code = section(source, "static struct Folder *FindIMAPGroup(",
                        "///\n/// DECLARE(ProcessIMAPSyncRequest)")
+        imap = (ROOT / "src/tcp/imap.c").read_text()
+        path_code = section(imap, "// make a string safe for use as one directory name",
+                            "///\n// restore the previous checkpoint")
         harness = r'''
 #include <assert.h>
 #include <stdarg.h>
@@ -281,16 +292,21 @@ static void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *m
   snprintf(path, ps, "key:%s", mailbox);
   snprintf(name, ns, "%s - %s", msn->description, mailbox);
 }
-static void BuildIMAPAccountDirName(const struct MailServerNode *msn, char *dir, size_t n) { snprintf(dir, n, "%s", msn->description); }
-static void BuildIMAPMailboxPath(const char *a, const char *m, char d, char *p, size_t n) { (void)d; snprintf(p, n, "%s/%s", a, m); }
 static char *BuildFolderPath(char *full, const char *path, size_t n) { snprintf(full, n, "Folders/%s", path); return full; }
 static BOOL CreateDirectory(const char *d) { (void)d; return TRUE; }
-static BOOL ObtainFileInfo(const char *n, int w, void *v) { (void)n; (void)w; *(int *)v = FIT_NONEXIST; return TRUE; }
+static const char *occupiedPath;
+static int busyUntilLast;
+static BOOL ObtainFileInfo(const char *n, int w, void *v) {
+  (void)w;
+  *(int *)v = (occupiedPath && !strcasecmp(n, occupiedPath)) ||
+             (busyUntilLast && !strstr(n, "-9999")) ? 0 : FIT_NONEXIST;
+  return TRUE;
+}
 static int Rename(const char *a, const char *b) { strcpy(renamed_from, a); strcpy(renamed_to, b); return 1; }
 static struct Folder *FO_GetFolderByPath(const char *path, int *pos) {
   struct FolderNode *n; (void)pos;
   ForEachFolderNode(G->folders, n)
-    if (!isGroupFolder(n->folder) && !strcmp(n->folder->Path, path)) return n->folder;
+    if (!isGroupFolder(n->folder) && !strcasecmp(n->folder->Path, path)) return n->folder;
   return NULL;
 }
 static BOOL FO_CreateFolder(int type, const char *path, const char *name) {
@@ -416,8 +432,9 @@ int main(void) {
   assert(EnsureIMAPFolder(&msg) && fau->imapDelimiter == '/');
   msg.delimiter = '.';
   strcpy(fau->imapMailbox, "Another");
-  assert(!EnsureIMAPFolder(&msg) && !strcmp(fau->imapMailbox, "Another"));
-  strcpy(fau->imapMailbox, "Bulk");
+  nested = (struct Folder *)EnsureIMAPFolder(&msg);
+  assert(nested && nested != fau && !strcmp(fau->imapMailbox, "Another"));
+  assert(!strcmp(nested->Path, "Account/Bulk-2"));
   msg.mailbox = "Regular"; msg.kind = IMAP_MAILBOX_OTHER;
   fau = (struct Folder *)EnsureIMAPFolder(&msg);
   assert(fau && !strcmp(fau->Name, "Regular"));
@@ -428,22 +445,50 @@ int main(void) {
   assert(!EnsureIMAPFolder(&msg));
   fau->imapEditing = FALSE;
   /* Existing encoded names are corrected without changing their server identity. */
-  msg.mailbox = "Skr&AOQ-ppost";
-  assert(FO_CreateFolder(FT_CUSTOM, "Account/Skr&AOQ-ppost", "Skr&AOQ-ppost"));
-  fau = FO_GetFolderByPath("Account/Skr&AOQ-ppost", NULL); fau->marker = 321;
+  msg.mailbox = "Gammal&AOQ-";
+  assert(FO_CreateFolder(FT_CUSTOM, "Account/Gammal&AOQ-", "Gammal&AOQ-"));
+  fau = FO_GetFolderByPath("Account/Gammal&AOQ-", NULL); fau->marker = 321;
   assert((struct Folder *)EnsureIMAPFolder(&msg) == fau);
-  assert(!strcmp(fau->Name, "Skr\xe4ppost") && fau->marker == 321);
-  assert(!strcmp(fau->imapMailbox, "Skr&AOQ-ppost"));
-  assert(!strcmp(fau->Path, "Account/Skr&AOQ-ppost"));
-  group = EnsureIMAPGroup("key:Skr&AOQ-ppost", "Skr&AOQ-ppost", account);
+  assert(!strcmp(fau->Name, "Gammal\xe4") && fau->marker == 321);
+  assert(!strcmp(fau->imapMailbox, "Gammal&AOQ-"));
+  assert(!strcmp(fau->Path, "Account/Gammal&AOQ-"));
+  group = EnsureIMAPGroup("key:Gammal&AOQ-", "Gammal&AOQ-", account);
   assert(group);
-  msg.mailbox = "Skr&AOQ-ppost.Child";
+  msg.mailbox = "Gammal&AOQ-.Child";
   assert(EnsureIMAPFolder(&msg));
-  assert(!strcmp(group->Name, "Skr\xe4ppost"));
+  assert(!strcmp(group->Name, "Gammal\xe4"));
   strlcpy(fau->Name, "Custom name", sizeof(fau->Name));
-  msg.mailbox = "Skr&AOQ-ppost";
+  msg.mailbox = "Gammal&AOQ-";
   assert((struct Folder *)EnsureIMAPFolder(&msg) == fau);
   assert(!strcmp(fau->Name, "Custom name"));
+  /* New names use decoded local characters, without changing the protocol name. */
+  msg.mailbox = "Skr&AOQ-ppost";
+  fau = (struct Folder *)EnsureIMAPFolder(&msg); assert(fau);
+  assert(!strcmp(fau->Path, "Account/Skr\xe4ppost") && !strcmp(fau->imapMailbox, "Skr&AOQ-ppost"));
+  assert((struct Folder *)EnsureIMAPFolder(&msg) == fau);
+  /* Case-insensitive collisions and unregistered directories are never reused. */
+  msg.mailbox = "skr&AOQ-ppost";
+  occupiedPath = "Folders/Account/skr\xe4ppost-2";
+  nested = (struct Folder *)EnsureIMAPFolder(&msg); assert(nested && nested != fau);
+  assert(!strcmp(nested->Path, "Account/skr\xe4ppost-3"));
+  assert(!strcmp(nested->imapMailbox, "skr&AOQ-ppost"));
+  assert((struct Folder *)EnsureIMAPFolder(&msg) == nested);
+  occupiedPath = NULL;
+  /* The longest collision suffix still fits classic 30-byte filesystems. */
+  msg.mailbox = "Long mailbox name that needs truncation";
+  busyUntilLast = 1;
+  fau = (struct Folder *)EnsureIMAPFolder(&msg); assert(fau);
+  assert(strlen(strchr(fau->Path, '/') + 1) == 30);
+  assert(!strcmp(fau->Path + strlen(fau->Path) - 5, "-9999"));
+  busyUntilLast = 0;
+  assert((struct Folder *)EnsureIMAPFolder(&msg) == fau);
+  /* Legacy hashed folders migrate to a component that fits as well. */
+  msg.mailbox = "Another long legacy mailbox name";
+  assert(FO_CreateFolder(FT_CUSTOM, "key:Another long legacy mailbox name", msg.mailbox));
+  fau = FO_GetFolderByPath("key:Another long legacy mailbox name", NULL); fau->marker = 112;
+  assert((struct Folder *)EnsureIMAPFolder(&msg) == fau);
+  assert(fau->marker == 112 && strlen(strchr(fau->Path, '/') + 1) <= 30);
+  assert(!strcmp(fau->imapMailbox, msg.mailbox));
   generated_id = 0;
   msg.mailbox = "Zero ID";
   fau = (struct Folder *)EnsureIMAPFolder(&msg);
@@ -452,10 +497,20 @@ int main(void) {
   account->imapAccountDir[0] = 0;
   assert(EnsureIMAPAccountDir(&server, account));
   assert(!strcmp(account->imapAccountDir, "Account"));
+  {
+    struct MailServerNode longserver = { "abcdefghijklmnopqrstuvwxyz123", "host" };
+    struct Folder *one = EnsureIMAPGroup("long-one", "One", NULL);
+    struct Folder *two = EnsureIMAPGroup("long-two", "Two", NULL);
+    assert(one && two && EnsureIMAPAccountDir(&longserver, one));
+    assert(EnsureIMAPAccountDir(&longserver, two));
+    assert(strlen(one->imapAccountDir) == 25 && strlen(two->imapAccountDir) <= 30);
+    assert(strcmp(one->imapAccountDir, two->imapAccountDir));
+    assert(!strcmp(two->imapAccountDir + strlen(two->imapAccountDir) - 2, "-2"));
+  }
   return 0;
 }
 '''
-        run_c(harness + KINDS + code + main)
+        run_c(harness + KINDS + path_code + code + main)
 
     def test_mailbox_identity_encoding_round_trip(self):
         source = (ROOT / "src/YAM_FO.c").read_text(encoding="latin-1")
