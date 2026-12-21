@@ -3963,6 +3963,12 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
     ER_NewError(tr(MSG_CO_IMAP_UPLOAD_STATUS_BUSY), wmData->refMail->Folder->Name);
     goto out;
   }
+  if(wmData->draftMail != NULL &&
+     IsIMAPMailUploadInProgress(wmData->draftMail))
+  {
+    ER_NewError(tr(MSG_CO_IMAP_UPLOAD_STATUS_BUSY), wmData->draftMail->Folder->Name);
+    goto out;
+  }
 
   // first we check all input values and fill up
   // the struct Compose structure

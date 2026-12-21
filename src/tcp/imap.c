@@ -2965,13 +2965,19 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
   if(request->operation == IMAP_SYNC_PREPARE_DRAFT)
   {
     struct IMAPUploadQueue queue;
+    struct IMAPUploadRecord *record;
     char snapshotPath[SIZE_PATHFILE];
 
     if(request->draftSnapshotKey[0] == '\0' || request->sentFile != NULL)
       return FALSE;
     if(LoadIMAPDraftUploadQueue(folder, request->server, request->mailbox, &queue) == FALSE)
       return FALSE;
-    if(GetIMAPDraftSnapshotPath(folder, request->server, &queue,
+    for(record = queue.records; record != NULL; record = record->next)
+      if(strcmp(record->filenameKey, request->draftSnapshotKey) == 0 &&
+         record->phase == IMAP_UPLOAD_PENDING)
+        break;
+    if(record == NULL ||
+       GetIMAPDraftSnapshotPath(folder, request->server, &queue,
                                 request->draftSnapshotKey, snapshotPath,
                                 sizeof(snapshotPath)) == FALSE)
     {
@@ -2979,7 +2985,7 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
       return FALSE;
     }
     strlcpy(request->filenameKey, request->draftSnapshotKey, sizeof(request->filenameKey));
-    strlcpy(request->lock->uploadKey, request->filenameKey, sizeof(request->lock->uploadKey));
+    strlcpy(request->lock->uploadKey, record->draftKey, sizeof(request->lock->uploadKey));
     request->sentFile = PrepareIMAPDraftSnapshot(snapshotPath);
     if(request->sentFile == NULL)
       request->lock->uploadKey[0] = '\0';
