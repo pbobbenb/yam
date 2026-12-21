@@ -350,7 +350,7 @@ struct IMAPUploadRecord {
   int phase;
   unsigned long uidValidity, uid;
 };
-struct IMAPUploadQueue { struct IMAPUploadRecord *records; };
+struct IMAPUploadQueue { int kind; struct IMAPUploadRecord *records; };
 struct Mail { unsigned int sflags; int transDate; struct Folder *Folder; char MailFile[64]; };
 struct TempFile { FILE *FP; int unused; };
 enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED };
@@ -390,6 +390,7 @@ static struct Mail cloned;
 static struct Mail *currentMail;
 static struct Mail *messageIDMatch;
 static struct IMAPUploadRecord uploadRecord;
+static struct IMAPUploadRecord draftUploadRecord;
 static struct IMAPUIDMapping uploadMapping;
 static struct TempFile sentFile;
 static struct TempFile localDraftFile;
@@ -397,7 +398,7 @@ static struct TempFile draftTempFiles[8];
 static int draftTempCount;
 static BOOL draftFilesMatch = TRUE;
 static struct Mail *renamed_sent;
-static int has_upload_record, fail_upload_load, fail_prepare_sent, closed_sent;
+static int has_upload_record, has_draft_upload_record, fail_upload_load, fail_prepare_sent, closed_sent;
 static int uid_map_saves;
 static int mui_request_result, mui_request_count;
 static struct MailNode currentMailNode;
@@ -440,12 +441,16 @@ static BOOL LoadIMAPUploadQueue(const struct Folder *f, const struct MailServerN
                                 const char *mailbox, struct IMAPUploadQueue *queue) {
   (void)f; (void)s; (void)mailbox;
   if (fail_upload_load) return FALSE;
+  queue->kind = 0;
   queue->records = has_upload_record ? &uploadRecord : NULL;
   return TRUE;
 }
 static void FreeIMAPUploadQueue(struct IMAPUploadQueue *queue) { (void)queue; }
 static BOOL LoadIMAPDraftUploadQueue(const struct Folder *f, const struct MailServerNode *s,
                                      const char *mailbox, struct IMAPUploadQueue *queue) {
+  if(has_draft_upload_record) {
+    queue->kind = 1; queue->records = &draftUploadRecord; return TRUE;
+  }
   return LoadIMAPUploadQueue(f, s, mailbox, queue);
 }
 static BOOL GetIMAPDraftSnapshotPath(const struct Folder *f, const struct MailServerNode *s,
@@ -839,6 +844,12 @@ int main(void) {
     currentMail = &mail; fail_index = 1;
     assert(!ProcessIMAPSyncRequest(&req) && currentMail == &mail && removed_mails == 0);
     fail_index = 0;
+    strcpy(draftUploadRecord.draftKey, "12345678901234567");
+    draftUploadRecord.phase = IMAP_UPLOAD_PENDING;
+    has_draft_upload_record = 1;
+    assert(ProcessIMAPSyncRequest(&req) && currentMail == &mail &&
+           removed_mails == 0 && delete_count == deletes);
+    has_draft_upload_record = 0;
     strcpy(uploadRecord.filenameKey, "12345678901234567");
     uploadRecord.phase = IMAP_UPLOAD_UNCERTAIN;
     has_upload_record = 1;
@@ -872,6 +883,31 @@ int main(void) {
     }
     assert(remove(mail.MailFile) == 0);
     req.restoreMissing = FALSE; currentMail = NULL;
+  }
+  {
+    struct Mail draft = { .Folder = &folder };
+    strcpy(draft.MailFile, "draft-file-key-12");
+    strcpy(draftUploadRecord.draftKey, draft.MailFile);
+    draftUploadRecord.phase = IMAP_UPLOAD_CONFIRMED;
+    has_draft_upload_record = 1;
+    messageIDMatch = &draft;
+    req.operation = IMAP_SYNC_DELIVER;
+    req.restoreMissing = FALSE;
+    req.uid = 77;
+    req.statusFlags = 0;
+    req.state.uidMapRebuilding = FALSE;
+    req.state.uidMappings = NULL;
+    track_added = 1;
+    assert(ProcessIMAPSyncRequest(&req));
+    assert(currentMail == &cloned && !strcmp(cloned.MailFile, "message.renamed"));
+    assert(uploadMapping.uid == 77 &&
+           !strcmp(uploadMapping.filenameKey, cloned.MailFile));
+    assert(remove(cloned.MailFile) == 0);
+    currentMail = NULL;
+    messageIDMatch = NULL;
+    has_draft_upload_record = 0;
+    track_added = 0;
+    req.state.uidMappings = NULL;
   }
   {
     struct IMAPUIDMapping first = { .uid = 2, .flags = 1 };

@@ -3238,6 +3238,21 @@ draftMapCleanup:
     if(unresolvedUpload == TRUE)
       return TRUE;
 
+    if(LoadIMAPDraftUploadQueue(folder, request->server, request->mailbox, &queue) == FALSE)
+      return FALSE;
+    for(record = queue.records; record != NULL; record = record->next)
+    {
+      if(strcmp(record->draftKey, request->filenameKey) == 0 &&
+         record->phase != IMAP_UPLOAD_CONFIRMED)
+      {
+        unresolvedUpload = TRUE;
+        break;
+      }
+    }
+    FreeIMAPUploadQueue(&queue);
+    if(unresolvedUpload == TRUE)
+      return TRUE;
+
     GetMailFile(mailPath, sizeof(mailPath), NULL, mail);
     if(DeleteFile(mailPath) == DOSFALSE && IoErr() != ERROR_OBJECT_NOT_FOUND)
     {
@@ -3357,6 +3372,17 @@ draftMapCleanup:
         for(record = queue.records; record != NULL; record = record->next)
         {
           if(strncmp(record->filenameKey, existing->MailFile, 17) == 0)
+          {
+            uploadCopy = TRUE;
+            break;
+          }
+        }
+        FreeIMAPUploadQueue(&queue);
+        if(LoadIMAPDraftUploadQueue(folder, request->server, request->mailbox, &queue) == FALSE)
+          goto deliveryCleanup;
+        for(record = queue.records; record != NULL; record = record->next)
+        {
+          if(strcmp(record->draftKey, existing->MailFile) == 0)
           {
             uploadCopy = TRUE;
             break;
