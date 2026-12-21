@@ -16,6 +16,10 @@ class IMAPDraftExecutionTest(unittest.TestCase):
                        source.index("BOOL RemoveIMAPUploadRecord(")]
         execute = source[source.index("static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload("):
                          source.index("static enum IMAPUploadExecutionStatus ExecuteIMAPSentUpload(")]
+        prune_start = source.index("static BOOL PruneConfirmedIMAPDraftHistory(",
+                                   source.index("static BOOL PruneConfirmedIMAPDraftHistory(") + 1)
+        prune_end = source.index("\n}\n", prune_start) + 3
+        prune = source[prune_start:prune_end]
         harness = r'''
 #include <assert.h>
 #include <ctype.h>
@@ -27,6 +31,8 @@ typedef long IPTR;
 #define TRUE 1
 #define FALSE 0
 #define SIZE_PATHFILE 256
+#define IMAP_DRAFT_SNAPSHOT_PREFIX ".imd-"
+#define DOSFALSE 0
 #define W(...) ((void)0)
 enum IMAPAppendStatus {
   IMAP_APPEND_NOT_ATTEMPTED, IMAP_APPEND_REJECTED, IMAP_APPEND_UNKNOWN, IMAP_APPEND_CONFIRMED
@@ -59,11 +65,12 @@ struct IMAPSelection { unsigned long uidValidity, uidNext; };
 struct IMAPUIDMapping { unsigned long uid; char filenameKey[18]; };
 struct IMAPStatusFetchBatch { int present; };
 struct IMAPStatusFetchResult { int unused; BOOL isDraft; };
-struct Folder { int unused; };
+struct Folder { char Fullpath[SIZE_PATHFILE]; };
 struct MailServerNode { int unused; };
 struct Connection { int unused; };
 struct TempFile { FILE *FP; };
 struct IMAPSyncRequest {
+  struct MailServerNode *server;
   struct Folder *lockedFolder;
   struct TempFile *sentFile;
   struct TempFile *comparisonFile;
@@ -82,6 +89,8 @@ static struct Connection connection;
 static struct IMAPAppendResult response;
 static struct IMAPStatusFetchResult fetched;
 static struct TempFile comparisonFile;
+static int delete_count;
+static char deleted_paths[4][SIZE_PATHFILE];
 static BOOL snapshot_matches = TRUE;
 static BOOL VerifyIMAPDraftServerCopy(struct Connection *conn, int *number,
                                       unsigned long uid, struct TempFile *expected) {
@@ -112,6 +121,16 @@ static BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailSe
   }
   return TRUE;
 }
+static char *AddPath(char *path, const char *directory, const char *name, size_t size) {
+  int length = snprintf(path, size, "%s/%s", directory, name);
+  return length >= 0 && (size_t)length < size ? path : NULL;
+}
+static BOOL DeleteFile(const char *path) {
+  assert(delete_count < 4);
+  strlcpy(deleted_paths[delete_count++], path, sizeof(deleted_paths[0]));
+  return TRUE;
+}
+static BOOL FileExists(const char *path) { (void)path; return FALSE; }
 static struct IMAPUploadRecord *on_disk(const char *key) {
   int i;
   for (i = 0; i < disk_count; i++)
@@ -198,6 +217,68 @@ int main(void) {
   assert(uid == 42); FreeIMAPUploadQueue(&queue);
   assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_ALREADY_RECORDED);
   assert(appends == 2);
+
+  {
+    struct IMAPUploadRecord *current;
+    struct IMAPSyncRequest syncRequest;
+    strcpy(folder.Fullpath, "folder");
+    initialize(&folder, &server, FALSE);
+    assert(LoadIMAPDraftUploadQueue(&folder, &server, "Drafts", &queue));
+    assert(SetIMAPDraftUploadRecord(&queue, "abcdefghijkl.001,", "mnopqrstuvwx.002,",
+                                   1, 0, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 42));
+    assert(SetIMAPDraftUploadRecord(&queue, "ABCDEFGHIJKL.003,", "mnopqrstuvwx.002,",
+                                   2, 1, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 43));
+    assert(SetIMAPDraftUploadRecord(&queue, "ZYXWVUTSRQPO.004,", "mnopqrstuvwx.002,",
+                                   3, 2, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
+    assert(SaveIMAPUploadQueue(&folder, &server, &queue));
+    FreeIMAPUploadQueue(&queue);
+    assert(LoadIMAPDraftUploadQueue(&folder, &server, "Drafts", &queue));
+    for (current = queue.records; current != NULL; current = current->next)
+      if (!strcmp(current->filenameKey, "ABCDEFGHIJKL.003,")) break;
+    assert(current != NULL);
+    memset(&syncRequest, 0, sizeof(syncRequest));
+    syncRequest.server = &server;
+    syncRequest.lockedFolder = &folder;
+    delete_count = 0;
+    fail_save = 0;
+    assert(PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current));
+    assert(on_disk("abcdefghijkl.001,") == NULL &&
+           on_disk("ABCDEFGHIJKL.003,")->previousRevision == 0 &&
+           on_disk("ZYXWVUTSRQPO.004,")->previousRevision == 2);
+    assert(delete_count == 1 && !strcmp(deleted_paths[0], "folder/.imd-abcdefghijkl.001,"));
+    assert(GetIMAPDraftUploadReadiness(&queue, "ZYXWVUTSRQPO.004,", 7, &uid) ==
+           IMAP_DRAFT_UPLOAD_READY && uid == 43);
+    FreeIMAPUploadQueue(&queue);
+  }
+
+  {
+    struct IMAPUploadRecord *current;
+    struct IMAPSyncRequest syncRequest;
+    size_t deletedBefore;
+    initialize(&folder, &server, FALSE);
+    assert(LoadIMAPDraftUploadQueue(&folder, &server, "Drafts", &queue));
+    assert(SetIMAPDraftUploadRecord(&queue, "abcdefghijkl.001,", "mnopqrstuvwx.002,",
+                                   1, 0, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 42));
+    assert(SetIMAPDraftUploadRecord(&queue, "ABCDEFGHIJKL.003,", "mnopqrstuvwx.002,",
+                                   2, 1, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 43));
+    assert(SaveIMAPUploadQueue(&folder, &server, &queue));
+    FreeIMAPUploadQueue(&queue);
+    assert(LoadIMAPDraftUploadQueue(&folder, &server, "Drafts", &queue));
+    for (current = queue.records; current != NULL; current = current->next)
+      if (!strcmp(current->filenameKey, "ABCDEFGHIJKL.003,")) break;
+    assert(current != NULL);
+    memset(&syncRequest, 0, sizeof(syncRequest));
+    syncRequest.server = &server;
+    syncRequest.lockedFolder = &folder;
+    deletedBefore = (size_t)delete_count;
+    fail_save = saves + 1;
+    assert(!PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current));
+    assert(current->previousRevision == 1);
+    assert(on_disk("abcdefghijkl.001,") != NULL);
+    assert((size_t)delete_count == deletedBefore);
+    fail_save = 0;
+    FreeIMAPUploadQueue(&queue);
+  }
 
   initialize(&folder, &server, FALSE);
   response.status = IMAP_APPEND_CONFIRMED; response.uidValidity = 7; response.uid = 42;
@@ -293,7 +374,7 @@ int main(void) {
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "test.c"
             executable = pathlib.Path(tmp) / "test"
-            path.write_text(harness + queue + stubs + execute + main)
+            path.write_text(harness + queue + stubs + prune + execute + main)
             subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra",
                             "-Wdeclaration-after-statement", "-Werror",
                             str(path), "-o", str(executable)], check=True)

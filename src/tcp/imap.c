@@ -1570,6 +1570,10 @@ static BOOL ReadSelectionInfo(const char *line, void *data);
 static IPTR
 SendIMAPSyncRequest(struct IMAPSyncRequest *request, enum IMAPSyncOperation operation);
 
+static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
+                                          struct IMAPUploadQueue *queue,
+                                          struct IMAPUploadRecord *current);
+
 static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
     struct IMAPSyncRequest *request, struct MailServerNode *server,
     const char *mailbox, struct IMAPAppendResult *result)
@@ -1727,6 +1731,8 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
         execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
         goto out;
       }
+      if(PruneConfirmedIMAPDraftHistory(request, &queue, record) == FALSE)
+        W(DBF_NET, "could not fully clean up confirmed IMAP draft history");
     }
   }
   else if(result->status == IMAP_APPEND_UNKNOWN)
@@ -2118,6 +2124,104 @@ static BOOL CollectMailbox(const char *line, void *data)
   free(flags);
   free(delimiter);
   return TRUE;
+}
+
+static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
+                                          struct IMAPUploadQueue *queue,
+                                          struct IMAPUploadRecord *current)
+{
+  struct IMAPUploadRecord *record;
+  struct IMAPUploadRecord *dependent;
+  struct IMAPUploadRecord **link;
+  struct IMAPUploadRecord *removed = NULL;
+  unsigned long oldPreviousRevision;
+  unsigned long oldPreviousUidValidity;
+  unsigned long oldPreviousUid;
+  BOOL changed = FALSE;
+  BOOL cleanupSucceeded = TRUE;
+
+  if(request == NULL || queue == NULL || queue->kind != IMAP_UPLOAD_QUEUE_DRAFT ||
+     current == NULL || current->phase != IMAP_UPLOAD_CONFIRMED || current->uid == 0)
+    return TRUE;
+
+  for(record = queue->records; record != NULL; record = record->next)
+  {
+    if(record == current || strcmp(record->draftKey, current->draftKey) != 0 ||
+       record->revision >= current->revision)
+      continue;
+    if(record->phase != IMAP_UPLOAD_CONFIRMED || record->uid == 0)
+      return TRUE;
+
+    for(dependent = queue->records; dependent != NULL; dependent = dependent->next)
+      if(dependent != current && dependent->revision >= current->revision &&
+         strcmp(dependent->draftKey, current->draftKey) == 0 &&
+         dependent->previousRevision == record->revision)
+        return TRUE;
+    changed = TRUE;
+  }
+
+  oldPreviousRevision = current->previousRevision;
+  oldPreviousUidValidity = current->previousUidValidity;
+  oldPreviousUid = current->previousUid;
+  if(current->previousRevision != 0 ||
+     current->previousUidValidity != 0 || current->previousUid != 0)
+  {
+    current->previousRevision = 0;
+    current->previousUidValidity = 0;
+    current->previousUid = 0;
+    changed = TRUE;
+  }
+  if(changed == FALSE)
+    return TRUE;
+
+  link = &queue->records;
+  while(*link != NULL)
+  {
+    record = *link;
+    if(record != current && strcmp(record->draftKey, current->draftKey) == 0 &&
+       record->revision < current->revision)
+    {
+      *link = record->next;
+      record->next = removed;
+      removed = record;
+    }
+    else
+      link = &record->next;
+  }
+
+  if(SaveIMAPUploadQueue(request->lockedFolder, request->server, queue) == FALSE)
+  {
+    W(DBF_NET, "could not save pruned IMAP draft upload history");
+    current->previousRevision = oldPreviousRevision;
+    current->previousUidValidity = oldPreviousUidValidity;
+    current->previousUid = oldPreviousUid;
+    while(removed != NULL)
+    {
+      record = removed;
+      removed = removed->next;
+      record->next = queue->records;
+      queue->records = record;
+    }
+    return FALSE;
+  }
+
+  while(removed != NULL)
+  {
+    char name[sizeof(IMAP_DRAFT_SNAPSHOT_PREFIX) + 17];
+    char path[SIZE_PATHFILE];
+
+    record = removed;
+    removed = removed->next;
+    snprintf(name, sizeof(name), "%s%s", IMAP_DRAFT_SNAPSHOT_PREFIX, record->filenameKey);
+    if(AddPath(path, request->lockedFolder->Fullpath, name, sizeof(path)) == NULL ||
+       (DeleteFile(path) == DOSFALSE && FileExists(path) == TRUE))
+    {
+      W(DBF_NET, "could not remove pruned IMAP draft snapshot '%s'", name);
+      cleanupSucceeded = FALSE;
+    }
+    free(record);
+  }
+  return cleanupSucceeded;
 }
 
 ///
