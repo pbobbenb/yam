@@ -74,7 +74,7 @@ static size_t strlcpy(char *dst, const char *src, size_t size) {
 '''
         stubs = r'''
 static struct IMAPUploadRecord disk[4];
-static int disk_count, saves, fail_save, appends, fetch_ok = 1, fetch_present = 1;
+static int disk_count, saves, fail_save, fail_draft_map, appends, fetch_ok = 1, fetch_present = 1;
 static struct Connection connection;
 static struct IMAPAppendResult response;
 static struct IMAPStatusFetchResult fetched;
@@ -139,7 +139,7 @@ static BOOL SendIMAPCommand(struct Connection *conn, int *number, const char *co
   (void)conn; (void)number; (void)command; (void)literal; return handler("", data);
 }
 static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *request, enum IMAPSyncOperation op) {
-  if (op == IMAP_SYNC_UPLOAD_DRAFT_MAP) return TRUE;
+  if (op == IMAP_SYNC_UPLOAD_DRAFT_MAP) return !fail_draft_map;
   assert(op == IMAP_SYNC_UPLOAD_SELECTED && request->selectedUidValidity == 7); return TRUE;
 }
 static BOOL FetchIMAPStatusBatch(struct Connection *conn, int *number,
@@ -197,6 +197,16 @@ int main(void) {
   assert(uid == 42); FreeIMAPUploadQueue(&queue);
   assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_ALREADY_RECORDED);
   assert(appends == 2);
+
+  initialize(&folder, &server, FALSE);
+  response.status = IMAP_APPEND_CONFIRMED; response.uidValidity = 7; response.uid = 42;
+  fail_draft_map = 1;
+  assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_FINAL_STATE_ERROR);
+  assert(appends == 1 && on_disk(request.draftSnapshotKey)->phase == IMAP_UPLOAD_CONFIRMED &&
+         on_disk(request.draftSnapshotKey)->uid == 42 && result.status == IMAP_APPEND_CONFIRMED);
+  fail_draft_map = 0;
+  assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_ALREADY_RECORDED);
+  assert(appends == 1);
 
   initialize(&folder, &server, FALSE);
   assert(LoadIMAPDraftUploadQueue(&folder, &server, "Drafts", &queue));
