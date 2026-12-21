@@ -2134,6 +2134,7 @@ static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
   struct IMAPUploadRecord *dependent;
   struct IMAPUploadRecord **link;
   struct IMAPUploadRecord *removed = NULL;
+  struct IMAPUploadRecord *failed = NULL;
   unsigned long oldPreviousRevision;
   unsigned long oldPreviousUidValidity;
   unsigned long oldPreviousUid;
@@ -2218,8 +2219,24 @@ static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
     {
       W(DBF_NET, "could not remove pruned IMAP draft snapshot '%s'", name);
       cleanupSucceeded = FALSE;
+      record->next = failed;
+      failed = record;
     }
-    free(record);
+    else
+      free(record);
+  }
+
+  if(failed != NULL)
+  {
+    while(failed != NULL)
+    {
+      record = failed;
+      failed = failed->next;
+      record->next = queue->records;
+      queue->records = record;
+    }
+    if(SaveIMAPUploadQueue(request->lockedFolder, request->server, queue) == FALSE)
+      W(DBF_NET, "could not retain IMAP draft snapshots after cleanup failure");
   }
   return cleanupSucceeded;
 }

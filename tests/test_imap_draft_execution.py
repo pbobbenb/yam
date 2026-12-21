@@ -84,13 +84,16 @@ static size_t strlcpy(char *dst, const char *src, size_t size) {
 '''
         stubs = r'''
 static struct IMAPUploadRecord disk[4];
-static int disk_count, saves, fail_save, fail_draft_map, appends, fetch_ok = 1, fetch_present = 1;
+static int disk_count, saves, fail_save, fail_draft_map, fail_delete, appends;
+static int fetch_ok = 1, fetch_present = 1;
 static struct Connection connection;
 static struct IMAPAppendResult response;
 static struct IMAPStatusFetchResult fetched;
 static struct TempFile comparisonFile;
 static int delete_count;
+static int draft_map_calls;
 static char deleted_paths[4][SIZE_PATHFILE];
+static char append_snapshot_key[18] = "abcdefghijkl.001,";
 static BOOL snapshot_matches = TRUE;
 static BOOL VerifyIMAPDraftServerCopy(struct Connection *conn, int *number,
                                       unsigned long uid, struct TempFile *expected) {
@@ -128,9 +131,9 @@ static char *AddPath(char *path, const char *directory, const char *name, size_t
 static BOOL DeleteFile(const char *path) {
   assert(delete_count < 4);
   strlcpy(deleted_paths[delete_count++], path, sizeof(deleted_paths[0]));
-  return TRUE;
+  return fail_delete ? FALSE : TRUE;
 }
-static BOOL FileExists(const char *path) { (void)path; return FALSE; }
+static BOOL FileExists(const char *path) { (void)path; return fail_delete; }
 static struct IMAPUploadRecord *on_disk(const char *key) {
   int i;
   for (i = 0; i < disk_count; i++)
@@ -155,7 +158,10 @@ static BOOL SendIMAPCommand(struct Connection *conn, int *number, const char *co
   (void)conn; (void)number; (void)command; (void)literal; return handler("", data);
 }
 static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *request, enum IMAPSyncOperation op) {
-  if (op == IMAP_SYNC_UPLOAD_DRAFT_MAP) return !fail_draft_map;
+  if (op == IMAP_SYNC_UPLOAD_DRAFT_MAP) {
+    draft_map_calls++;
+    return !fail_draft_map;
+  }
   if (op == IMAP_SYNC_PREPARE_DRAFT_COMPARE) {
     request->comparisonFile = &comparisonFile;
     return TRUE;
@@ -175,7 +181,7 @@ static const struct IMAPStatusFetchResult *FindIMAPStatusFetchResult(
 static struct IMAPAppendResult AppendIMAPDraftLiteral(struct Connection *conn, int *number,
                                                        const char *mailbox, FILE *message) {
   (void)conn; (void)number; (void)mailbox; (void)message;
-  assert(disk_count && on_disk("abcdefghijkl.001,")->phase == IMAP_UPLOAD_UNCERTAIN);
+  assert(disk_count && on_disk(append_snapshot_key)->phase == IMAP_UPLOAD_UNCERTAIN);
   appends++; return response;
 }
 '''
@@ -189,8 +195,11 @@ static void initialize(struct Folder *folder, struct MailServerNode *server, BOO
   if (successor)
     assert(SetIMAPDraftUploadRecord(&queue, "ABCDEFGHIJKL.003,", "mnopqrstuvwx.002,",
                                    2, 1, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
-  fail_save = 0; assert(SaveIMAPUploadQueue(folder, server, &queue));
-  FreeIMAPUploadQueue(&queue); saves = appends = 0;
+  fail_save = fail_draft_map = fail_delete = 0;
+  assert(SaveIMAPUploadQueue(folder, server, &queue));
+  FreeIMAPUploadQueue(&queue);
+  saves = appends = draft_map_calls = 0;
+  strlcpy(append_snapshot_key, "abcdefghijkl.001,", sizeof(append_snapshot_key));
 }
 int main(void) {
   struct Folder folder = {0};
@@ -254,6 +263,37 @@ int main(void) {
   {
     struct IMAPUploadRecord *current;
     struct IMAPSyncRequest syncRequest;
+    initialize(&folder, &server, FALSE);
+    assert(LoadIMAPDraftUploadQueue(&folder, &server, "Drafts", &queue));
+    assert(SetIMAPDraftUploadRecord(&queue, "abcdefghijkl.001,", "mnopqrstuvwx.002,",
+                                   1, 0, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 42));
+    assert(SetIMAPDraftUploadRecord(&queue, "ABCDEFGHIJKL.003,", "mnopqrstuvwx.002,",
+                                   2, 1, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 43));
+    assert(SaveIMAPUploadQueue(&folder, &server, &queue));
+    FreeIMAPUploadQueue(&queue);
+    assert(LoadIMAPDraftUploadQueue(&folder, &server, "Drafts", &queue));
+    for (current = queue.records; current != NULL; current = current->next)
+      if (!strcmp(current->filenameKey, "ABCDEFGHIJKL.003,")) break;
+    assert(current != NULL);
+    memset(&syncRequest, 0, sizeof(syncRequest));
+    syncRequest.server = &server;
+    syncRequest.lockedFolder = &folder;
+    delete_count = 0;
+    fail_delete = 1;
+    assert(!PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current));
+    assert(on_disk("abcdefghijkl.001,") != NULL &&
+           on_disk("ABCDEFGHIJKL.003,")->previousRevision == 0 &&
+           delete_count == 1);
+    fail_delete = 0;
+    delete_count = 0;
+    assert(PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current));
+    assert(on_disk("abcdefghijkl.001,") == NULL && delete_count == 1);
+    FreeIMAPUploadQueue(&queue);
+  }
+
+  {
+    struct IMAPUploadRecord *current;
+    struct IMAPSyncRequest syncRequest;
     size_t deletedBefore;
     initialize(&folder, &server, FALSE);
     assert(LoadIMAPDraftUploadQueue(&folder, &server, "Drafts", &queue));
@@ -278,6 +318,89 @@ int main(void) {
     assert((size_t)delete_count == deletedBefore);
     fail_save = 0;
     FreeIMAPUploadQueue(&queue);
+  }
+
+  {
+    struct IMAPUploadRecord *current;
+    struct IMAPSyncRequest syncRequest;
+    int savesBefore;
+    initialize(&folder, &server, FALSE);
+    assert(LoadIMAPDraftUploadQueue(&folder, &server, "Drafts", &queue));
+    assert(SetIMAPDraftUploadRecord(&queue, "abcdefghijkl.001,", "mnopqrstuvwx.002,",
+                                   1, 0, 0, 0, IMAP_UPLOAD_UNCERTAIN, 0, 0));
+    assert(SetIMAPDraftUploadRecord(&queue, "ABCDEFGHIJKL.003,", "mnopqrstuvwx.002,",
+                                   2, 1, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 43));
+    assert(SaveIMAPUploadQueue(&folder, &server, &queue));
+    FreeIMAPUploadQueue(&queue);
+    assert(LoadIMAPDraftUploadQueue(&folder, &server, "Drafts", &queue));
+    for (current = queue.records; current != NULL; current = current->next)
+      if (!strcmp(current->filenameKey, "ABCDEFGHIJKL.003,")) break;
+    assert(current != NULL);
+    memset(&syncRequest, 0, sizeof(syncRequest));
+    syncRequest.server = &server;
+    syncRequest.lockedFolder = &folder;
+    savesBefore = saves;
+    delete_count = 0;
+    assert(PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current));
+    assert(current->previousRevision == 1 && on_disk("abcdefghijkl.001,") != NULL &&
+           delete_count == 0 && saves == savesBefore);
+    FreeIMAPUploadQueue(&queue);
+  }
+
+  {
+    strcpy(folder.Fullpath, "folder");
+    initialize(&folder, &server, FALSE);
+    assert(LoadIMAPDraftUploadQueue(&folder, &server, "Drafts", &queue));
+    assert(SetIMAPDraftUploadRecord(&queue, "abcdefghijkl.001,", "mnopqrstuvwx.002,",
+                                   1, 0, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 42));
+    assert(SetIMAPDraftUploadRecord(&queue, "ABCDEFGHIJKL.003,", "mnopqrstuvwx.002,",
+                                   2, 1, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
+    assert(SaveIMAPUploadQueue(&folder, &server, &queue));
+    FreeIMAPUploadQueue(&queue);
+    strlcpy(request.draftSnapshotKey, "ABCDEFGHIJKL.003,", sizeof(request.draftSnapshotKey));
+    strlcpy(append_snapshot_key, request.draftSnapshotKey, sizeof(append_snapshot_key));
+    response.status = IMAP_APPEND_CONFIRMED; response.uidValidity = 7; response.uid = 43;
+    fetched.isDraft = TRUE; fetch_present = fetch_ok = 1; snapshot_matches = TRUE;
+    delete_count = draft_map_calls = 0;
+    assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) ==
+           IMAP_UPLOAD_EXECUTION_FINISHED);
+    assert(draft_map_calls == 1 && delete_count == 1 &&
+           !strcmp(deleted_paths[0], "folder/.imd-abcdefghijkl.001,"));
+    assert(on_disk("abcdefghijkl.001,") == NULL &&
+           on_disk("ABCDEFGHIJKL.003,")->phase == IMAP_UPLOAD_CONFIRMED &&
+           on_disk("ABCDEFGHIJKL.003,")->uid == 43 &&
+           on_disk("ABCDEFGHIJKL.003,")->previousRevision == 0 &&
+           on_disk("ABCDEFGHIJKL.003,")->previousUidValidity == 0 &&
+           on_disk("ABCDEFGHIJKL.003,")->previousUid == 0);
+    strlcpy(request.draftSnapshotKey, "abcdefghijkl.001,", sizeof(request.draftSnapshotKey));
+  }
+
+  {
+    strcpy(folder.Fullpath, "folder");
+    initialize(&folder, &server, FALSE);
+    assert(LoadIMAPDraftUploadQueue(&folder, &server, "Drafts", &queue));
+    assert(SetIMAPDraftUploadRecord(&queue, "abcdefghijkl.001,", "mnopqrstuvwx.002,",
+                                   1, 0, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 42));
+    assert(SetIMAPDraftUploadRecord(&queue, "ABCDEFGHIJKL.003,", "mnopqrstuvwx.002,",
+                                   2, 1, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
+    assert(SaveIMAPUploadQueue(&folder, &server, &queue));
+    FreeIMAPUploadQueue(&queue);
+    strlcpy(request.draftSnapshotKey, "ABCDEFGHIJKL.003,", sizeof(request.draftSnapshotKey));
+    strlcpy(append_snapshot_key, request.draftSnapshotKey, sizeof(append_snapshot_key));
+    response.status = IMAP_APPEND_CONFIRMED; response.uidValidity = 7; response.uid = 43;
+    fetched.isDraft = TRUE; fetch_present = fetch_ok = 1; snapshot_matches = TRUE;
+    delete_count = draft_map_calls = 0;
+    fail_delete = 1;
+    assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) ==
+           IMAP_UPLOAD_EXECUTION_FINISHED);
+    assert(result.status == IMAP_APPEND_CONFIRMED && appends == 1 &&
+           on_disk("ABCDEFGHIJKL.003,")->phase == IMAP_UPLOAD_CONFIRMED &&
+           on_disk("abcdefghijkl.001,") != NULL);
+    fail_delete = 0;
+    assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) ==
+           IMAP_UPLOAD_ALREADY_RECORDED);
+    assert(appends == 1);
+    strlcpy(request.draftSnapshotKey, "abcdefghijkl.001,", sizeof(request.draftSnapshotKey));
   }
 
   initialize(&folder, &server, FALSE);
