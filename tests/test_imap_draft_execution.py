@@ -42,7 +42,9 @@ enum IMAPUploadExecutionStatus {
   IMAP_UPLOAD_EXECUTION_ERROR, IMAP_UPLOAD_ALREADY_RECORDED, IMAP_UPLOAD_CONNECTION_ERROR,
   IMAP_UPLOAD_EXECUTION_FINISHED, IMAP_UPLOAD_FINAL_STATE_ERROR
 };
-enum IMAPSyncOperation { IMAP_SYNC_UPLOAD_SELECTED, IMAP_SYNC_UPLOAD_DRAFT_MAP };
+enum IMAPSyncOperation {
+  IMAP_SYNC_UPLOAD_SELECTED, IMAP_SYNC_UPLOAD_DRAFT_MAP, IMAP_SYNC_PREPARE_DRAFT_COMPARE
+};
 struct IMAPUploadRecord {
   struct IMAPUploadRecord *next;
   char filenameKey[18];
@@ -64,7 +66,8 @@ struct TempFile { FILE *FP; };
 struct IMAPSyncRequest {
   struct Folder *lockedFolder;
   struct TempFile *sentFile;
-  char draftSnapshotKey[18];
+  struct TempFile *comparisonFile;
+  char draftSnapshotKey[18], filenameKey[18];
   unsigned long selectedUidValidity, uidValidity, uid;
 };
 static size_t strlcpy(char *dst, const char *src, size_t size) {
@@ -78,18 +81,12 @@ static int disk_count, saves, fail_save, fail_draft_map, appends, fetch_ok = 1, 
 static struct Connection connection;
 static struct IMAPAppendResult response;
 static struct IMAPStatusFetchResult fetched;
+static struct TempFile comparisonFile;
 static BOOL snapshot_matches = TRUE;
-static BOOL GetIMAPDraftSnapshotPath(const struct Folder *folder, const struct MailServerNode *server,
-                                     const struct IMAPUploadQueue *queue, const char *snapshotKey,
-                                     char *path, size_t pathSize) {
-  (void)folder; (void)server; (void)queue;
-  assert(!strcmp(snapshotKey, "abcdefghijkl.001,"));
-  return strlcpy(path, "snapshot", pathSize) < pathSize;
-}
 static BOOL VerifyIMAPDraftServerCopy(struct Connection *conn, int *number,
-                                      unsigned long uid, const char *snapshotPath) {
+                                      unsigned long uid, struct TempFile *expected) {
   (void)conn; (void)number;
-  assert(uid == 42 && !strcmp(snapshotPath, "snapshot"));
+  assert(uid == 42 && expected == &comparisonFile);
   return snapshot_matches;
 }
 static BOOL LoadIMAPDraftUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
@@ -140,6 +137,10 @@ static BOOL SendIMAPCommand(struct Connection *conn, int *number, const char *co
 }
 static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *request, enum IMAPSyncOperation op) {
   if (op == IMAP_SYNC_UPLOAD_DRAFT_MAP) return !fail_draft_map;
+  if (op == IMAP_SYNC_PREPARE_DRAFT_COMPARE) {
+    request->comparisonFile = &comparisonFile;
+    return TRUE;
+  }
   assert(op == IMAP_SYNC_UPLOAD_SELECTED && request->selectedUidValidity == 7); return TRUE;
 }
 static BOOL FetchIMAPStatusBatch(struct Connection *conn, int *number,
@@ -276,9 +277,14 @@ int main(void) {
   assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_EXECUTION_ERROR);
   assert(on_disk(request.draftSnapshotKey)->phase == IMAP_UPLOAD_PENDING && !appends);
   fetch_ok = 1; fetch_present = 0;
-  assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_EXECUTION_ERROR);
-  assert(on_disk(request.draftSnapshotKey)->phase == IMAP_UPLOAD_PENDING && !appends);
+  response.status = IMAP_APPEND_CONFIRMED; response.uidValidity = 7; response.uid = 43;
+  assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_EXECUTION_FINISHED);
+  assert(on_disk(request.draftSnapshotKey)->phase == IMAP_UPLOAD_CONFIRMED &&
+         on_disk(request.draftSnapshotKey)->uid == 43 && appends == 1);
+
+  initialize(&folder, &server, FALSE);
   on_disk(request.draftSnapshotKey)->previousUidValidity = 8;
+  on_disk(request.draftSnapshotKey)->previousUid = 42;
   assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_EXECUTION_ERROR);
   assert(on_disk(request.draftSnapshotKey)->phase == IMAP_UPLOAD_PENDING && !appends);
   fclose(temp.FP); return 0;

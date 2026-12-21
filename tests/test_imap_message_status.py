@@ -349,6 +349,7 @@ struct IMAPUploadRecord {
   char filenameKey[18], draftKey[18];
   int phase;
   unsigned long uidValidity, uid;
+  unsigned long revision, previousRevision;
 };
 struct IMAPUploadQueue { int kind; struct IMAPUploadRecord *records; };
 struct Mail { unsigned int sflags; int transDate; struct Folder *Folder; char MailFile[64]; };
@@ -466,6 +467,12 @@ static BOOL GetIMAPDraftSnapshotPath(const struct Folder *f, const struct MailSe
   fclose(snapshot);
   return TRUE;
 }
+static char *StartUnpack(const char *file, char *out, const struct Folder *folder) {
+  (void)folder;
+  snprintf(out, SIZE_PATHFILE, "%s", file);
+  return out;
+}
+static void FinishUnpack(const char *file) { (void)file; }
 static struct TempFile *OpenTempFile(const char *mode) {
   struct TempFile *file;
   (void)mode;

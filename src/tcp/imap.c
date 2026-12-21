@@ -120,7 +120,7 @@ static BOOL FetchIMAPStatusBatch(struct Connection *conn, int *commandNumber,
 static const struct IMAPStatusFetchResult *FindIMAPStatusFetchResult(
     const struct IMAPStatusFetchBatch *batch, const unsigned long uid);
 static BOOL VerifyIMAPDraftServerCopy(struct Connection *conn, int *commandNumber,
-                                      unsigned long uid, const char *snapshotPath);
+                                      unsigned long uid, struct TempFile *expected);
 static BOOL IMAPFilesMatch(FILE *first, FILE *second);
 
 enum IMAPSyncOperation
@@ -139,6 +139,7 @@ enum IMAPSyncOperation
   IMAP_SYNC_UPLOAD_SELECTED,
   IMAP_SYNC_UPLOAD_MAP,
   IMAP_SYNC_UPLOAD_DRAFT_MAP,
+  IMAP_SYNC_PREPARE_DRAFT_COMPARE,
   IMAP_SYNC_UPLOAD_CONFIRM_RETRY,
   IMAP_SYNC_END
 };
@@ -168,6 +169,7 @@ struct IMAPSyncRequest
   struct IMAPDeleteBatch *deleteBatch;
   struct IMAPDeleteBatch *activeMove;
   struct IMAPSyncState state;
+  struct TempFile *comparisonFile;
   unsigned long uid;
   unsigned long uidValidity;
   unsigned long selectedUidValidity;
@@ -1662,31 +1664,34 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
     memset(&previousMapping, 0, sizeof(previousMapping));
     previousMapping.uid = previousUID;
     strlcpy(previousMapping.filenameKey, record->draftKey, sizeof(previousMapping.filenameKey));
-    if(FetchIMAPStatusBatch(conn, &commandNumber, previousMappings, 1, &previousBatch) == FALSE ||
-       (previousStatus = FindIMAPStatusFetchResult(&previousBatch, previousUID)) == NULL)
+    if(FetchIMAPStatusBatch(conn, &commandNumber, previousMappings, 1, &previousBatch) == FALSE)
     {
       W(DBF_NET, "could not verify the previous IMAP draft UID");
       goto out;
     }
-    if(previousStatus->isDraft == FALSE)
+    previousStatus = FindIMAPStatusFetchResult(&previousBatch, previousUID);
+    if(previousStatus == NULL)
+      W(DBF_NET, "previous IMAP draft UID no longer exists; uploading the queued revision as a new copy");
+    else if(previousStatus->isDraft == FALSE)
     {
       W(DBF_NET, "previous IMAP draft is no longer marked as a draft");
       goto out;
     }
-    if(record->previousRevision != 0)
+    if(previousStatus != NULL && record->previousRevision != 0)
     {
       struct IMAPUploadRecord *predecessor;
-      char snapshotPath[SIZE_PATHFILE];
 
       for(predecessor = queue.records; predecessor != NULL; predecessor = predecessor->next)
         if(strcmp(predecessor->draftKey, record->draftKey) == 0 &&
            predecessor->revision == record->previousRevision)
           break;
-      if(predecessor == NULL ||
-         GetIMAPDraftSnapshotPath(request->lockedFolder, server, &queue,
-                                  predecessor->filenameKey, snapshotPath,
-                                  sizeof(snapshotPath)) == FALSE ||
-         VerifyIMAPDraftServerCopy(conn, &commandNumber, previousUID, snapshotPath) == FALSE)
+      if(predecessor == NULL)
+        goto out;
+      strlcpy(request->filenameKey, predecessor->filenameKey, sizeof(request->filenameKey));
+      if(SendIMAPSyncRequest(request, IMAP_SYNC_PREPARE_DRAFT_COMPARE) != TRUE ||
+         request->comparisonFile == NULL ||
+         VerifyIMAPDraftServerCopy(conn, &commandNumber, previousUID,
+                                   request->comparisonFile) == FALSE)
       {
         W(DBF_NET, "previous IMAP draft differs from its saved revision or could not be verified");
         goto out;
@@ -2673,30 +2678,31 @@ static BOOL IMAPLocalFileExists(const char *path, BOOL *exists)
   return FALSE;
 }
 
-static struct TempFile *PrepareIMAPDraftSnapshot(const char *path)
+static struct TempFile *PrepareIMAPDraftSnapshot(const struct Folder *folder, const char *path)
 {
   struct TempFile *temp = NULL;
-  FILE *source;
-  unsigned char signature[3];
-  size_t count;
+  char unpackedPath[SIZE_PATHFILE];
+  char *sourcePath;
+  FILE *source = NULL;
+  BOOL unpacked;
   BOOL success = FALSE;
 
-  if((source = fopen(path, "rb")) == NULL)
+  if(folder == NULL || path == NULL)
+    return NULL;
+  if((sourcePath = StartUnpack(path, unpackedPath, folder)) == NULL)
   {
-    W(DBF_NET, "could not open IMAP draft snapshot '%s'", path);
+    W(DBF_NET, "could not unpack IMAP draft snapshot '%s'", path);
     return NULL;
   }
-  count = fread(signature, 1, sizeof(signature), source);
-  if(ferror(source) == 0 &&
-     !(count == sizeof(signature) && memcmp(signature, "XPK", sizeof(signature)) == 0) &&
-     fseek(source, 0, SEEK_SET) == 0 &&
+  unpacked = strcmp(path, sourcePath) != 0;
+  if((source = fopen(sourcePath, "rb")) != NULL &&
      (temp = OpenTempFile("w+b")) != NULL)
     success = PrepareIMAPSentMessage(source, temp->FP) &&
               fseek(temp->FP, 0, SEEK_SET) == 0;
-  else if(count == sizeof(signature) && memcmp(signature, "XPK", sizeof(signature)) == 0)
-    W(DBF_NET, "cannot prepare compressed IMAP draft snapshot '%s' without its source folder", path);
-  if(fclose(source) != 0)
+  if(source != NULL && fclose(source) != 0)
     success = FALSE;
+  if(unpacked)
+    FinishUnpack(sourcePath);
   if(success == FALSE)
   {
     W(DBF_NET, "could not prepare IMAP draft snapshot '%s'", path);
@@ -2756,6 +2762,8 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     FreeIMAPUIDMappings(&request->state);
     CloseTempFile(request->sentFile);
     request->sentFile = NULL;
+    CloseTempFile(request->comparisonFile);
+    request->comparisonFile = NULL;
     request->lockedFolder = NULL;
     return released && request->lock == NULL && request->trashLock == NULL;
   }
@@ -2998,11 +3006,46 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     }
     strlcpy(request->filenameKey, request->draftSnapshotKey, sizeof(request->filenameKey));
     strlcpy(request->lock->uploadKey, record->draftKey, sizeof(request->lock->uploadKey));
-    request->sentFile = PrepareIMAPDraftSnapshot(snapshotPath);
+    request->sentFile = PrepareIMAPDraftSnapshot(folder, snapshotPath);
     if(request->sentFile == NULL)
       request->lock->uploadKey[0] = '\0';
     FreeIMAPUploadQueue(&queue);
     return request->sentFile != NULL;
+  }
+
+  if(request->operation == IMAP_SYNC_PREPARE_DRAFT_COMPARE)
+  {
+    struct IMAPUploadQueue queue;
+    struct IMAPUploadRecord *record;
+    struct IMAPUploadRecord *predecessor;
+    char snapshotPath[SIZE_PATHFILE];
+
+    if(request->comparisonFile != NULL || request->filenameKey[0] == '\0' ||
+       request->draftSnapshotKey[0] == '\0' || request->lock == NULL ||
+       LoadIMAPDraftUploadQueue(folder, request->server, request->mailbox, &queue) == FALSE)
+      return FALSE;
+    for(record = queue.records; record != NULL; record = record->next)
+      if(strcmp(record->filenameKey, request->draftSnapshotKey) == 0)
+        break;
+    for(predecessor = queue.records; predecessor != NULL; predecessor = predecessor->next)
+      if(strcmp(predecessor->filenameKey, request->filenameKey) == 0)
+        break;
+    if(record == NULL || record->phase != IMAP_UPLOAD_PENDING ||
+       predecessor == NULL || predecessor->phase != IMAP_UPLOAD_CONFIRMED ||
+       strcmp(record->draftKey, predecessor->draftKey) != 0 ||
+       record->previousRevision != predecessor->revision ||
+       strcmp(request->lock->uploadKey, record->draftKey) != 0 ||
+       GetIMAPDraftSnapshotPath(folder, request->server, &queue,
+                                request->filenameKey, snapshotPath,
+                                sizeof(snapshotPath)) == FALSE)
+    {
+      FreeIMAPUploadQueue(&queue);
+      return FALSE;
+    }
+
+    request->comparisonFile = PrepareIMAPDraftSnapshot(folder, snapshotPath);
+    FreeIMAPUploadQueue(&queue);
+    return request->comparisonFile != NULL;
   }
 
   if(request->operation == IMAP_SYNC_UPLOAD_SELECTED)
@@ -3107,7 +3150,7 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     request->statusFlags = mail->sflags;
 
     localFile = PrepareIMAPSentMailFile(mail);
-    snapshotFile = PrepareIMAPDraftSnapshot(snapshotPath);
+    snapshotFile = PrepareIMAPDraftSnapshot(folder, snapshotPath);
     if(localFile == NULL || snapshotFile == NULL)
     {
       W(DBF_NET, "could not prepare local IMAP draft for UID mapping");
@@ -4434,11 +4477,9 @@ static BOOL ReconcileIMAPStatus(struct Connection *conn, int *commandNumber,
 }
 
 static BOOL VerifyIMAPDraftServerCopy(struct Connection *conn, int *commandNumber,
-                                      const unsigned long uid, const char *snapshotPath)
+                                      const unsigned long uid, struct TempFile *expected)
 {
   struct IMAPFetchData fetch;
-  struct TempFile *expected;
-  FILE *expectedFile = NULL;
   FILE *serverFile = NULL;
   char tag[16];
   char command[128];
@@ -4446,8 +4487,8 @@ static BOOL VerifyIMAPDraftServerCopy(struct Connection *conn, int *commandNumbe
   BOOL responseSuccess;
   BOOL matches = FALSE;
 
-  if(conn == NULL || commandNumber == NULL || uid == 0 || snapshotPath == NULL ||
-     (expected = PrepareIMAPDraftSnapshot(snapshotPath)) == NULL)
+  if(conn == NULL || commandNumber == NULL || uid == 0 || expected == NULL ||
+     expected->FP == NULL)
     return FALSE;
 
   memset(&fetch, 0, sizeof(fetch));
@@ -4471,21 +4512,18 @@ static BOOL VerifyIMAPDraftServerCopy(struct Connection *conn, int *commandNumbe
   }
   if(responseSuccess == TRUE && fetch.foundLiteral == TRUE && fetch.writeSuccess == TRUE &&
      fetch.temp != NULL &&
-     (expectedFile = fopen(expected->Filename, "rb")) != NULL)
+     serverFile != NULL)
   {
-    matches = IMAPFilesMatch(expectedFile, serverFile);
+    matches = IMAPFilesMatch(expected->FP, serverFile);
   }
   else
     W(DBF_NET, "could not fetch the previous IMAP draft message");
 
 out:
-  if(expectedFile != NULL && fclose(expectedFile) != 0)
-    matches = FALSE;
   if(serverFile != NULL && fclose(serverFile) != 0)
     matches = FALSE;
   if(fetch.temp != NULL)
     CloseTempFile(fetch.temp);
-  CloseTempFile(expected);
   return matches;
 }
 

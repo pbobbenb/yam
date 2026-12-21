@@ -1,4 +1,4 @@
-"""Verify preparation of sent copies from ordinary and unpacked mail files."""
+"""Verify preparation of IMAP upload snapshots from ordinary and unpacked files."""
 
 import pathlib
 import subprocess
@@ -10,7 +10,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPSentFileTest(unittest.TestCase):
-    def test_draft_snapshot_preparation_preserves_content_and_rejects_xpk(self):
+    def test_draft_snapshot_preparation_supports_compressed_content(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         normalize = source[source.index("BOOL PrepareIMAPSentMessage("):
                            source.index("static BOOL IMAPSentMailIsPresent(")]
@@ -27,10 +27,27 @@ class IMAPSentFileTest(unittest.TestCase):
 typedef int BOOL;
 #define TRUE 1
 #define FALSE 0
+#define SIZE_PATHFILE 256
 #define strnicmp strncasecmp
 #define W(...) ((void)0)
+struct Folder { int unused; };
 struct TempFile { FILE *FP; };
-static int fail_temp, fail_write, opened, closed;
+static int fail_temp, fail_write, fail_unpack, opened, closed, finished;
+static char *StartUnpack(const char *file, char *out, const struct Folder *folder) {
+  unsigned char signature[3];
+  FILE *source;
+  assert(folder != NULL);
+  if(fail_unpack || (source = fopen(file, "rb")) == NULL)
+    return NULL;
+  if(fread(signature, 1, sizeof(signature), source) == sizeof(signature) &&
+     memcmp(signature, "XPK", sizeof(signature)) == 0) {
+    fclose(source); strcpy(out, "unpacked"); return out;
+  }
+  fclose(source); strcpy(out, file); return out;
+}
+static void FinishUnpack(const char *file) {
+  assert(!strcmp(file, "unpacked")); finished++;
+}
 static struct TempFile *OpenTempFile(const char *mode) {
   struct TempFile *temp;
   assert(!strcmp(mode, "w+b"));
@@ -45,6 +62,7 @@ static void CloseTempFile(struct TempFile *temp) {
 '''
         main = r'''
 int main(void) {
+  struct Folder folder = {0};
   const char input[] = "From: alice\nBcc: bob\r\nX-YAM-Local: secret\n"
                        " continuation\nSubject: draft\n\nbody\0data\n";
   const char expected[] = "From: alice\r\nBcc: bob\r\nSubject: draft\r\n\r\nbody\0data\r\n";
@@ -54,21 +72,29 @@ int main(void) {
   size_t count;
   assert(file && fwrite(input, 1, sizeof(input) - 1, file) == sizeof(input) - 1);
   assert(fclose(file) == 0);
-  temp = PrepareIMAPDraftSnapshot("snapshot"); assert(temp);
+  temp = PrepareIMAPDraftSnapshot(&folder, "snapshot"); assert(temp);
   count = fread(result, 1, sizeof(result), temp->FP);
   assert(count == sizeof(expected) - 1 && !memcmp(result, expected, count));
   CloseTempFile(temp);
 
   fail_temp = 1;
-  assert(!PrepareIMAPDraftSnapshot("snapshot"));
+  assert(!PrepareIMAPDraftSnapshot(&folder, "snapshot"));
   fail_temp = 0; fail_write = 1;
-  assert(!PrepareIMAPDraftSnapshot("snapshot"));
+  assert(!PrepareIMAPDraftSnapshot(&folder, "snapshot"));
   fail_write = 0;
   file = fopen("snapshot", "wb"); assert(file);
   assert(fwrite("XPK\0secret", 1, 10, file) == 10 && fclose(file) == 0);
-  assert(!PrepareIMAPDraftSnapshot("snapshot"));
-  assert(!PrepareIMAPDraftSnapshot("missing"));
-  assert(opened == 2 && closed == 2);
+  file = fopen("unpacked", "wb"); assert(file);
+  assert(fwrite(input, 1, sizeof(input) - 1, file) == sizeof(input) - 1 && fclose(file) == 0);
+  temp = PrepareIMAPDraftSnapshot(&folder, "snapshot"); assert(temp && finished == 1);
+  count = fread(result, 1, sizeof(result), temp->FP);
+  assert(count == sizeof(expected) - 1 && !memcmp(result, expected, count));
+  CloseTempFile(temp);
+  fail_unpack = 1;
+  assert(!PrepareIMAPDraftSnapshot(&folder, "snapshot"));
+  fail_unpack = 0;
+  assert(!PrepareIMAPDraftSnapshot(&folder, "missing"));
+  assert(opened == 3 && closed == 3);
   return 0;
 }
 '''

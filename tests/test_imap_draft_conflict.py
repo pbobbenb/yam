@@ -54,17 +54,6 @@ static void CloseTempFile(struct TempFile *temp) {
   remove(temp->Filename);
   free(temp);
 }
-static struct TempFile *PrepareIMAPDraftSnapshot(const char *path) {
-  unsigned char buffer[4096];
-  struct TempFile *temp = OpenTempFile("w+b");
-  FILE *source = fopen(path, "rb"); assert(source);
-  size_t count;
-  while ((count = fread(buffer, 1, sizeof(buffer), source)) > 0)
-    assert(fwrite(buffer, 1, count, temp->FP) == count);
-  assert(!ferror(source) && fclose(source) == 0);
-  assert(fflush(temp->FP) == 0 && fseek(temp->FP, 0, SEEK_SET) == 0);
-  return temp;
-}
 static BOOL SendLineToHost(struct Connection *conn, const char *line) {
   (void)conn;
   snprintf(lastCommand, sizeof(lastCommand), "%s", line);
@@ -90,30 +79,31 @@ static BOOL ReadIMAPResponse(struct Connection *conn, const char *tag,
         main = r'''
 int main(void) {
   struct Connection connection = {0};
+  struct TempFile expected = { .FP = NULL };
   unsigned char expectedBytes[8193];
   int number = 1;
   size_t i;
-  FILE *file = fopen("previous.eml", "wb"); assert(file);
+  expected.FP = tmpfile(); assert(expected.FP);
   for (i = 0; i < sizeof(expectedBytes); i++)
     expectedBytes[i] = remoteBytes[i] = (unsigned char)(i % 251);
-  assert(fwrite(expectedBytes, 1, sizeof(expectedBytes), file) == sizeof(expectedBytes));
-  assert(fclose(file) == 0);
+  assert(fwrite(expectedBytes, 1, sizeof(expectedBytes), expected.FP) == sizeof(expectedBytes));
+  assert(fflush(expected.FP) == 0 && fseek(expected.FP, 0, SEEK_SET) == 0);
   remoteSize = sizeof(expectedBytes);
-  assert(VerifyIMAPDraftServerCopy(&connection, &number, 42, "previous.eml"));
+  assert(VerifyIMAPDraftServerCopy(&connection, &number, 42, &expected));
   assert(!strcmp(lastCommand, "A001 UID FETCH 42 (BODY.PEEK[])\r\n"));
 
   remoteBytes[8000] ^= 0xff;
-  assert(!VerifyIMAPDraftServerCopy(&connection, &number, 42, "previous.eml"));
+  assert(!VerifyIMAPDraftServerCopy(&connection, &number, 42, &expected));
   remoteBytes[8000] ^= 0xff;
   remoteSize--;
-  assert(!VerifyIMAPDraftServerCopy(&connection, &number, 42, "previous.eml"));
+  assert(!VerifyIMAPDraftServerCopy(&connection, &number, 42, &expected));
   remoteSize++;
   literalFound = FALSE;
-  assert(!VerifyIMAPDraftServerCopy(&connection, &number, 42, "previous.eml"));
+  assert(!VerifyIMAPDraftServerCopy(&connection, &number, 42, &expected));
   literalFound = TRUE; responseSuccess = FALSE;
-  assert(!VerifyIMAPDraftServerCopy(&connection, &number, 42, "previous.eml"));
+  assert(!VerifyIMAPDraftServerCopy(&connection, &number, 42, &expected));
   assert(commandCount == 5);
-  remove("previous.eml");
+  fclose(expected.FP);
   return 0;
 }
 '''
