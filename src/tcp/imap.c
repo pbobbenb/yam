@@ -774,6 +774,33 @@ static BOOL IMAPUploadDestinationMatches(const struct Folder *folder,
 static BOOL
 IMAPLocalFileExists(const char *path, BOOL *exists);
 
+BOOL HasIMAPDraftUploadData(const struct Folder *folder, BOOL *hasData)
+{
+  static const char *names[] = {
+    IMAP_DRAFT_UPLOAD_FILE, IMAP_DRAFT_UPLOAD_BACKUP, IMAP_DRAFT_UPLOAD_TEMP,
+    IMAP_DRAFT_SNAPSHOT_MARKER, IMAP_DRAFT_SNAPSHOT_INTENT, IMAP_DRAFT_SNAPSHOT_TEMP
+  };
+  char path[SIZE_PATHFILE];
+  size_t i;
+  BOOL exists;
+
+  if(folder == NULL || hasData == NULL)
+    return FALSE;
+  *hasData = FALSE;
+  for(i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+  {
+    if(AddPath(path, folder->Fullpath, names[i], sizeof(path)) == NULL ||
+       IMAPLocalFileExists(path, &exists) == FALSE)
+      return FALSE;
+    if(exists)
+    {
+      *hasData = TRUE;
+      return TRUE;
+    }
+  }
+  return TRUE;
+}
+
 // The caller must pass an empty queue and serialize access to the folder.
 static BOOL LoadIMAPUploadQueueKind(const struct Folder *folder, const struct MailServerNode *server,
                                     const char *mailbox, struct IMAPUploadQueue *queue,

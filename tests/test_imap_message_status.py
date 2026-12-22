@@ -10,6 +10,131 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPMessageStatusTest(unittest.TestCase):
+    def test_discard_checks_all_account_journals_before_cancelling(self):
+        source = (ROOT / "src/mui/WriteWindow.c").read_text()
+        start = source.index("static BOOL CancelLocalDraftUploads(")
+        end = source.index("static BOOL QueueLocalDraftSnapshot(", start)
+        harness = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+#define SIZE_PATHFILE 128
+#define SIZE_NAME 128
+#define W(...) ((void)0)
+#define isGroupFolder(folder) ((folder)->group)
+#define ForEachFolderNode(list, node) for((node) = (list); (node); (node) = (node)->next)
+#define IterateList(list, type, node) for((node) = *(list); (node); (node) = (node)->next)
+enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED,
+                       IMAP_UPLOAD_CANCELLED, IMAP_UPLOAD_MOVE_UNCERTAIN };
+enum IMAPDraftCancellationResult { IMAP_DRAFT_CANCEL_ERROR, IMAP_DRAFT_CANCEL_NOT_FOUND,
+                                   IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE, IMAP_DRAFT_CANCEL_REMOTE_REMAINS };
+struct IMAPUploadRecord {
+  struct IMAPUploadRecord *next; char draftKey[18];
+  enum IMAPUploadPhase phase; unsigned long previousUid;
+};
+struct IMAPUploadQueue { struct IMAPUploadRecord *records; };
+struct Folder {
+  char imapAccountKey[20], imapMailbox[20]; int group, imapEditing, syncing, failLoad, failCancel, failPresence;
+  struct IMAPUploadRecord *records;
+};
+struct FolderNode { struct FolderNode *next; struct Folder *folder; };
+struct MailServerNode { struct MailServerNode *next; const char *key; };
+struct Mail { char MailFile[64]; };
+static struct { struct FolderNode *folders; } globals, *G = &globals;
+static struct { struct MailServerNode *imapServerList; } config, *C = &config;
+static int locked, cancellations;
+static void LockFolderListShared(struct FolderNode *list) { (void)list; assert(!locked); locked = 1; }
+static void UnlockFolderList(struct FolderNode *list) { (void)list; assert(locked); locked = 0; }
+static size_t strlcpy(char *dst, const char *src, size_t size) {
+  size_t len = strlen(src), n = len < size - 1 ? len : size - 1;
+  memcpy(dst, src, n); dst[n] = 0; return len;
+}
+static void BuildIMAPFolderNames(struct MailServerNode *server, const char *mailbox,
+                                char *key, size_t size, char *name, size_t nameSize) {
+  (void)mailbox; (void)name; (void)nameSize; strlcpy(key, server->key, size);
+}
+static BOOL IsIMAPFolderSyncing(struct Folder *folder) { return folder->syncing; }
+static BOOL HasIMAPDraftUploadData(struct Folder *folder, BOOL *present) {
+  if(folder->failPresence) return FALSE;
+  *present = folder->records != NULL; return TRUE;
+}
+static BOOL LoadIMAPDraftUploadQueue(struct Folder *folder, struct MailServerNode *server,
+                                     const char *mailbox, struct IMAPUploadQueue *queue) {
+  assert(locked && !strcmp(folder->imapAccountKey, server->key) &&
+         !strcmp(folder->imapMailbox, mailbox));
+  if(folder->failLoad) return FALSE;
+  queue->records = folder->records; return TRUE;
+}
+static void FreeIMAPUploadQueue(struct IMAPUploadQueue *queue) { (void)queue; }
+static enum IMAPDraftCancellationResult CancelPendingIMAPDraftUploads(
+    struct Folder *folder, struct MailServerNode *server, const char *mailbox, const char *key) {
+  struct IMAPUploadRecord *record;
+  BOOL found = FALSE;
+  assert(locked && !strcmp(folder->imapAccountKey, server->key) &&
+         !strcmp(folder->imapMailbox, mailbox));
+  cancellations++;
+  if(folder->failCancel) return IMAP_DRAFT_CANCEL_ERROR;
+  for(record = folder->records; record; record = record->next)
+    if(!strcmp(record->draftKey, key)) {
+      found = TRUE;
+      assert(record->phase == IMAP_UPLOAD_PENDING || record->phase == IMAP_UPLOAD_CANCELLED);
+      record->phase = IMAP_UPLOAD_CANCELLED;
+    }
+  return found ? IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE : IMAP_DRAFT_CANCEL_NOT_FOUND;
+}
+'''
+        main = r'''
+int main(void) {
+  struct IMAPUploadRecord first = { .draftKey = "abcdefghijkl.001,", .phase = IMAP_UPLOAD_PENDING };
+  struct IMAPUploadRecord second = { .draftKey = "abcdefghijkl.001,", .phase = IMAP_UPLOAD_PENDING };
+  struct Folder a = { .imapAccountKey = "a", .imapMailbox = "Drafts", .records = &first };
+  struct Folder b = { .imapAccountKey = "b", .imapMailbox = "Drafts", .records = &second };
+  struct FolderNode bn = { NULL, &b }, an = { &bn, &a };
+  struct MailServerNode bs = { NULL, "b" }, as = { &bs, "a" };
+  struct Mail mail = { "abcdefghijkl.001,DR" };
+  G->folders = &an; C->imapServerList = &as;
+  second.phase = IMAP_UPLOAD_CONFIRMED;
+  assert(!CancelLocalDraftUploads(&mail) && !locked && !cancellations);
+  assert(first.phase == IMAP_UPLOAD_PENDING);
+  second.phase = IMAP_UPLOAD_UNCERTAIN;
+  assert(!CancelLocalDraftUploads(&mail) && !cancellations);
+  second.phase = IMAP_UPLOAD_MOVE_UNCERTAIN;
+  assert(!CancelLocalDraftUploads(&mail) && !cancellations);
+  second.phase = IMAP_UPLOAD_PENDING; second.previousUid = 12;
+  assert(!CancelLocalDraftUploads(&mail) && !cancellations);
+  second.previousUid = 0; b.syncing = 1;
+  assert(!CancelLocalDraftUploads(&mail) && !cancellations);
+  b.records = NULL;
+  assert(CancelLocalDraftUploads(&mail) && cancellations == 1);
+  first.phase = IMAP_UPLOAD_PENDING; cancellations = 0; b.records = &second;
+  b.syncing = 0; b.failLoad = 1;
+  assert(!CancelLocalDraftUploads(&mail) && !cancellations);
+  b.failLoad = 0; b.failPresence = 1;
+  assert(!CancelLocalDraftUploads(&mail) && !cancellations);
+  b.failPresence = 0;
+  C->imapServerList = &bs;
+  assert(!CancelLocalDraftUploads(&mail) && !cancellations);
+  C->imapServerList = &as;
+  assert(CancelLocalDraftUploads(&mail) && !locked && cancellations == 2);
+  assert(first.phase == IMAP_UPLOAD_CANCELLED && second.phase == IMAP_UPLOAD_CANCELLED);
+  b.failCancel = 1;
+  assert(!CancelLocalDraftUploads(&mail) && !locked);
+  strcpy(mail.MailFile, "short");
+  assert(!CancelLocalDraftUploads(&mail) && !locked);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.c"
+            executable = pathlib.Path(tmp) / "test"
+            path.write_text(harness + source[start:end] + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            "-Wdeclaration-after-statement", str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_editing_a_message_is_blocked_during_sent_upload(self):
         source = (ROOT / "src/mui/WriteWindow.c").read_text()
         start = source.index("if(wmData->mode == NMM_EDIT && wmData->refMail != NULL &&")
@@ -64,7 +189,7 @@ struct Folder { const char *Name; };
 struct Mail { struct Folder *Folder; };
 struct WriteMailData { int quietMode, mode; struct Mail *draftMail; };
 struct Data { struct WriteMailData *wmData; int mailModified, autoSaved; void *TE_EDIT; };
-static int choice, uploading, moving, deleted, closed, error, enabled;
+static int choice, uploading, moving, deleted, closed, error, enabled, cancel_safe;
 #define IMAP_DRAFT_UPLOADS_ENABLED enabled
 static int xget(void *obj, int attr) { (void)obj; (void)attr; return 0; }
 static int MUI_Request(void *app, void *obj, int flags, void *title, int buttons, int text) {
@@ -72,6 +197,7 @@ static int MUI_Request(void *app, void *obj, int flags, void *title, int buttons
 }
 static BOOL IsIMAPMailUploadInProgress(struct Mail *mail) { (void)mail; return uploading; }
 static BOOL IsIMAPMailMoveInProgress(struct Mail *mail) { (void)mail; return moving; }
+static BOOL CancelLocalDraftUploads(const struct Mail *mail) { (void)mail; return cancel_safe; }
 static void ER_NewError(int message, ...) { error = message; }
 static void MA_DeleteSingle(struct Mail *mail, int flags) {
   assert(mail && flags == DELF_AT_ONCE); deleted++;
@@ -95,12 +221,15 @@ int main(void) {
   moving = FALSE; error = 0; enabled = TRUE;
   CancelAction(&data, &data);
   assert(error == MSG_WR_IMAP_DRAFT_DISCARD_PAUSED && !deleted && !closed);
-  enabled = FALSE; error = 0;
+  cancel_safe = TRUE; error = 0;
   CancelAction(&data, &data);
   assert(!error && deleted == 1 && closed == 1);
+  enabled = FALSE;
+  CancelAction(&data, &data);
+  assert(!error && deleted == 2 && closed == 2);
   wm.mode = NMM_EDIT; uploading = TRUE;
   CancelAction(&data, &data);
-  assert(!error && deleted == 1 && closed == 2);
+  assert(!error && deleted == 2 && closed == 3);
   return 0;
 }
 '''

@@ -274,6 +274,7 @@ enum IMAPIdleWorkerResult
 #define IMAP_SYNC_DRAFT_CANCELLED 3
 #define IMAP_SYNC_DRAFT_DISCARD_NO_REMOTE 4
 
+BOOL HasIMAPDraftUploadData(const struct Folder *folder, BOOL *hasData);
 void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
                           char *path, size_t pathSize, char *name, size_t nameSize);
 void BuildIMAPAccountDirName(const struct MailServerNode *msn, char *dir, size_t dirSize);

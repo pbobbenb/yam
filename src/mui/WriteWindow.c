@@ -3863,6 +3863,84 @@ DECLARE(GetAttachment) // int num, struct Attach *att
   return result;
 }
 
+static BOOL CancelLocalDraftUploads(const struct Mail *draftMail)
+{
+  struct FolderNode *node;
+  char draftKey[18];
+  BOOL safe = TRUE;
+  int pass;
+
+  if(draftMail == NULL || strlen(draftMail->MailFile) < 17)
+    return FALSE;
+  strlcpy(draftKey, draftMail->MailFile, sizeof(draftKey));
+
+  LockFolderListShared(G->folders);
+  for(pass = 0; pass < 2 && safe == TRUE; pass++)
+  {
+    ForEachFolderNode(G->folders, node)
+    {
+      struct Folder *folder = node->folder;
+      struct MailServerNode *server;
+      struct MailServerNode *matched = NULL;
+      BOOL hasData;
+
+      if(folder == NULL || isGroupFolder(folder) || folder->imapAccountKey[0] == '\0')
+        continue;
+      if(HasIMAPDraftUploadData(folder, &hasData) == FALSE)
+      {
+        safe = FALSE;
+        continue;
+      }
+      if(hasData == FALSE)
+        continue;
+      IterateList(&C->imapServerList, struct MailServerNode *, server)
+      {
+        char accountKey[SIZE_PATHFILE], name[SIZE_NAME];
+
+        BuildIMAPFolderNames(server, "", accountKey, sizeof(accountKey), name, sizeof(name));
+        if(strcmp(accountKey, folder->imapAccountKey) == 0)
+        {
+          matched = server;
+          break;
+        }
+      }
+      if(matched == NULL || folder->imapMailbox[0] == '\0')
+      {
+        W(DBF_NET, "cannot inspect IMAP draft uploads for an unavailable account or mailbox");
+        safe = FALSE;
+        continue;
+      }
+      if(pass == 0)
+      {
+        struct IMAPUploadQueue queue;
+        struct IMAPUploadRecord *record;
+
+        if(folder->imapEditing || IsIMAPFolderSyncing(folder) ||
+           LoadIMAPDraftUploadQueue(folder, matched, folder->imapMailbox, &queue) == FALSE)
+        {
+          safe = FALSE;
+          continue;
+        }
+        for(record = queue.records; record != NULL; record = record->next)
+          if(strcmp(record->draftKey, draftKey) == 0 &&
+             ((record->phase != IMAP_UPLOAD_PENDING && record->phase != IMAP_UPLOAD_CANCELLED) ||
+              record->previousUid != 0))
+            safe = FALSE;
+        FreeIMAPUploadQueue(&queue);
+      }
+      else
+      {
+        enum IMAPDraftCancellationResult result =
+          CancelPendingIMAPDraftUploads(folder, matched, folder->imapMailbox, draftKey);
+        if(result != IMAP_DRAFT_CANCEL_NOT_FOUND && result != IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE)
+          safe = FALSE;
+      }
+    }
+  }
+  UnlockFolderList(G->folders);
+  return safe;
+}
+
 static BOOL QueueLocalDraftSnapshot(const struct UserIdentityNode *identity,
                                     const struct Folder *sourceFolder, const char *draftFile)
 {
@@ -4895,8 +4973,13 @@ DECLARE(CancelAction)
             }
             else if(IMAP_DRAFT_UPLOADS_ENABLED == TRUE)
             {
-              ER_NewError(tr(MSG_WR_IMAP_DRAFT_DISCARD_PAUSED));
-              closeWindow = FALSE;
+              if(CancelLocalDraftUploads(data->wmData->draftMail) == TRUE)
+                MA_DeleteSingle(data->wmData->draftMail, DELF_AT_ONCE);
+              else
+              {
+                ER_NewError(tr(MSG_WR_IMAP_DRAFT_DISCARD_PAUSED));
+                closeWindow = FALSE;
+              }
             }
             else
               MA_DeleteSingle(data->wmData->draftMail, DELF_AT_ONCE);

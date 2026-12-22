@@ -141,8 +141,14 @@ int main(void) {
   struct IMAPUIDMapping first = {0}, second = {0};
   struct IMAPSyncRequest request = {0};
   int count, saw_one, saw_two, saw_three, saw_four;
+  BOOL hasData;
   unsigned long previousUid;
   FILE *fh;
+
+  assert(HasIMAPDraftUploadData(&folder, &hasData) && !hasData);
+  fail_marker_check = 1;
+  assert(!HasIMAPDraftUploadData(&folder, &hasData));
+  fail_marker_check = 0;
 
   {
     struct IMAPUploadQueue selection = {0};
@@ -204,6 +210,7 @@ int main(void) {
     assert(SetIMAPDraftUploadRecord(&initial, one, two, 1, 0, 0, 0,
                                     IMAP_UPLOAD_CONFIRMED, 7, 42));
     assert(SaveIMAPUploadQueue(&moveFolder, &server, &initial));
+    assert(HasIMAPDraftUploadData(&moveFolder, &hasData) && hasData);
     fh = fopen("movesuccess/.imd-present", "wb"); assert(fh); fclose(fh);
     assert(SaveUncertainIMAPDraftMove(&moveFolder, &server, &initial, initial.records));
     assert(!FileExists("movesuccess/.imap-draft-upload.bak"));

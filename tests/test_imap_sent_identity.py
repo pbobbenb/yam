@@ -563,6 +563,7 @@ int main(void) {
         self.assertIn("IsIMAPMailUploadInProgress(data->wmData->draftMail)", write)
         self.assertIn("IsIMAPMailMoveInProgress(data->wmData->draftMail)", write)
         self.assertIn("ER_NewError(tr(MSG_WR_IMAP_DRAFT_DISCARD_PAUSED))", write)
+        self.assertIn("CancelLocalDraftUploads(data->wmData->draftMail)", write)
         self.assertNotIn("QueueIMAPDraftDiscard(", write)
         self.assertIn("TA_DiscardIMAPDraft", threads)
         self.assertIn("DiscardIMAPDraftMail(msn,", threads)
