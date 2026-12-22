@@ -2264,27 +2264,85 @@ static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
   return cleanupSucceeded;
 }
 
+struct IMAPDraftHistoryEntry
+{
+  char key[18];
+  unsigned long revision;
+};
+
+static int CompareIMAPDraftHistoryEntries(const void *left, const void *right)
+{
+  const struct IMAPDraftHistoryEntry *a = left;
+  const struct IMAPDraftHistoryEntry *b = right;
+
+  if(a->revision < b->revision)
+    return -1;
+  if(a->revision > b->revision)
+    return 1;
+  return strcmp(a->key, b->key);
+}
+
 static BOOL RetryAbsentIMAPDraftHistory(struct Connection *conn, int *commandNumber,
                                         struct IMAPSyncRequest *request,
                                         unsigned long selectedUidValidity)
 {
   struct IMAPUploadQueue queue;
   struct IMAPUploadRecord *current;
+  struct IMAPDraftHistoryEntry *entries = NULL;
+  size_t count = 0;
+  size_t i;
   BOOL success = TRUE;
 
   if(LoadIMAPDraftUploadQueue(request->lockedFolder, request->server,
                               request->mailbox, &queue) == FALSE)
     return FALSE;
   for(current = queue.records; current != NULL; current = current->next)
+    if(current->phase == IMAP_UPLOAD_CONFIRMED && current->uid != 0 &&
+       current->uidValidity == selectedUidValidity && current->previousRevision != 0)
+    {
+      if(count == (size_t)-1 / sizeof(*entries))
+      {
+        success = FALSE;
+        goto out;
+      }
+      count++;
+    }
+
+  if(count != 0)
+  {
+    if((entries = malloc(count * sizeof(*entries))) == NULL)
+    {
+      W(DBF_NET, "could not allocate the IMAP draft history retry list");
+      success = FALSE;
+      goto out;
+    }
+    i = 0;
+    for(current = queue.records; current != NULL; current = current->next)
+      if(current->phase == IMAP_UPLOAD_CONFIRMED && current->uid != 0 &&
+         current->uidValidity == selectedUidValidity && current->previousRevision != 0)
+      {
+        strlcpy(entries[i].key, current->filenameKey, sizeof(entries[i].key));
+        entries[i++].revision = current->revision;
+      }
+    qsort(entries, count, sizeof(*entries), CompareIMAPDraftHistoryEntries);
+  }
+
+  for(i = 0; i < count; i++)
   {
     struct IMAPUploadRecord *previous;
     struct IMAPUIDMapping mapping;
     struct IMAPUIDMapping *mappings[] = { &mapping };
     struct IMAPStatusFetchBatch batch;
 
-    if(current->phase != IMAP_UPLOAD_CONFIRMED || current->uid == 0 ||
-       current->uidValidity != selectedUidValidity || current->previousRevision == 0)
+    for(current = queue.records; current != NULL; current = current->next)
+      if(strcmp(current->filenameKey, entries[i].key) == 0)
+        break;
+    if(current == NULL)
+    {
+      W(DBF_NET, "IMAP draft history changed during cleanup");
+      success = FALSE;
       continue;
+    }
     for(previous = queue.records; previous != NULL; previous = previous->next)
       if(previous->revision == current->previousRevision &&
          strcmp(previous->draftKey, current->draftKey) == 0)
@@ -2304,6 +2362,9 @@ static BOOL RetryAbsentIMAPDraftHistory(struct Connection *conn, int *commandNum
        PruneConfirmedIMAPDraftHistory(request, &queue, current, TRUE) == FALSE)
       success = FALSE;
   }
+
+out:
+  free(entries);
   FreeIMAPUploadQueue(&queue);
   return success;
 }

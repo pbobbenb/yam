@@ -20,7 +20,7 @@ class IMAPDraftExecutionTest(unittest.TestCase):
                                    source.index("static BOOL PruneConfirmedIMAPDraftHistory(") + 1)
         prune_end = source.index("\n}\n", prune_start) + 3
         prune = source[prune_start:prune_end]
-        retry = source[source.index("static BOOL RetryAbsentIMAPDraftHistory("):
+        retry = source[source.index("struct IMAPDraftHistoryEntry\n"):
                        source.index("///\n// read UIDVALIDITY", prune_end)]
         harness = r'''
 #include <assert.h>
@@ -88,7 +88,7 @@ static size_t strlcpy(char *dst, const char *src, size_t size) {
         stubs = r'''
 static struct IMAPUploadRecord disk[4];
 static int disk_count, saves, fail_save, fail_draft_map, fail_delete, appends;
-static int fetch_ok = 1, fetch_present = 1;
+static int fetch_ok = 1, fetch_present = 1, fetch_present_uid, fetch_count;
 static struct Connection connection;
 static struct IMAPAppendResult response;
 static struct IMAPStatusFetchResult fetched;
@@ -174,12 +174,15 @@ static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *request, enum IMAPSyncOp
 static BOOL FetchIMAPStatusBatch(struct Connection *conn, int *number,
                                  struct IMAPUIDMapping *const mappings[], size_t count,
                                  struct IMAPStatusFetchBatch *batch) {
-  (void)conn; (void)number; assert(count == 1 && mappings[0]->uid == 42);
-  batch->present = fetch_present; return fetch_ok;
+  (void)conn; (void)number;
+  assert(count == 1 && (mappings[0]->uid == 42 || mappings[0]->uid == 43));
+  fetch_count++;
+  batch->present = fetch_present || (unsigned long)fetch_present_uid == mappings[0]->uid;
+  return fetch_ok;
 }
 static const struct IMAPStatusFetchResult *FindIMAPStatusFetchResult(
     const struct IMAPStatusFetchBatch *batch, unsigned long uid) {
-  assert(uid == 42); return batch->present ? &fetched : NULL;
+  assert(uid == 42 || uid == 43); return batch->present ? &fetched : NULL;
 }
 static struct IMAPAppendResult AppendIMAPDraftLiteral(struct Connection *conn, int *number,
                                                        const char *mailbox, FILE *message) {
@@ -203,6 +206,24 @@ static void initialize(struct Folder *folder, struct MailServerNode *server, BOO
   FreeIMAPUploadQueue(&queue);
   saves = appends = draft_map_calls = 0;
   strlcpy(append_snapshot_key, "abcdefghijkl.001,", sizeof(append_snapshot_key));
+}
+static void initialize_history(struct Folder *folder, struct MailServerNode *server) {
+  struct IMAPUploadQueue queue;
+  struct IMAPUploadRecord swap;
+  initialize(folder, server, FALSE);
+  assert(LoadIMAPDraftUploadQueue(folder, server, "Drafts", &queue));
+  assert(SetIMAPDraftUploadRecord(&queue, "abcdefghijkl.001,", "mnopqrstuvwx.002,",
+                                 1, 0, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 42));
+  assert(SetIMAPDraftUploadRecord(&queue, "ABCDEFGHIJKL.003,", "mnopqrstuvwx.002,",
+                                 2, 1, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 43));
+  assert(SetIMAPDraftUploadRecord(&queue, "ZYXWVUTSRQPO.004,", "mnopqrstuvwx.002,",
+                                 3, 2, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 44));
+  assert(SaveIMAPUploadQueue(folder, server, &queue));
+  FreeIMAPUploadQueue(&queue);
+  assert(disk_count == 3 && disk[0].revision == 3 && disk[2].revision == 1);
+  swap = disk[0]; disk[0] = disk[2]; disk[2] = swap;
+  delete_count = fetch_count = fetch_present_uid = 0;
+  fetch_ok = 1; fetch_present = 0;
 }
 int main(void) {
   struct Folder folder = {0};
@@ -574,6 +595,51 @@ int main(void) {
     assert(RetryAbsentIMAPDraftHistory(&connection, &number, &request, 7));
     assert(!on_disk("abcdefghijkl.001,") && delete_count == 2 &&
            on_disk("ABCDEFGHIJKL.003,")->previousRevision == 0);
+  }
+  {
+    int number = 1;
+    request.server = &server; request.mailbox = "Drafts";
+    initialize_history(&folder, &server);
+    assert(RetryAbsentIMAPDraftHistory(&connection, &number, &request, 7));
+    assert(fetch_count == 2 && delete_count == 2);
+    assert(!on_disk("abcdefghijkl.001,") && !on_disk("ABCDEFGHIJKL.003,") &&
+           on_disk("ZYXWVUTSRQPO.004,")->previousRevision == 0);
+
+    initialize_history(&folder, &server);
+    fetch_present_uid = 43;
+    assert(RetryAbsentIMAPDraftHistory(&connection, &number, &request, 7));
+    assert(fetch_count == 2 && delete_count == 1);
+    assert(!on_disk("abcdefghijkl.001,") &&
+           on_disk("ABCDEFGHIJKL.003,")->previousRevision == 0 &&
+           on_disk("ZYXWVUTSRQPO.004,")->previousRevision == 2);
+
+    initialize_history(&folder, &server);
+    fetch_present_uid = 42;
+    assert(RetryAbsentIMAPDraftHistory(&connection, &number, &request, 7));
+    assert(fetch_count == 2 && delete_count == 0);
+    assert(on_disk("abcdefghijkl.001,") && on_disk("ABCDEFGHIJKL.003,") &&
+           on_disk("ZYXWVUTSRQPO.004,")->previousRevision == 2);
+
+    initialize_history(&folder, &server);
+    on_disk("abcdefghijkl.001,")->uidValidity = 8;
+    assert(RetryAbsentIMAPDraftHistory(&connection, &number, &request, 7));
+    assert(fetch_count == 1 && delete_count == 0);
+    assert(on_disk("abcdefghijkl.001,") && on_disk("ABCDEFGHIJKL.003,") &&
+           on_disk("ZYXWVUTSRQPO.004,")->previousRevision == 2);
+
+    initialize_history(&folder, &server);
+    fetch_ok = 0;
+    assert(!RetryAbsentIMAPDraftHistory(&connection, &number, &request, 7));
+    assert(fetch_count == 1 && delete_count == 0);
+    assert(on_disk("abcdefghijkl.001,") && on_disk("ABCDEFGHIJKL.003,"));
+
+    initialize_history(&folder, &server);
+    fail_delete = 1;
+    assert(!RetryAbsentIMAPDraftHistory(&connection, &number, &request, 7));
+    assert(delete_count == 1 && on_disk("abcdefghijkl.001,") &&
+           on_disk("ABCDEFGHIJKL.003,")->previousRevision == 1 &&
+           on_disk("ZYXWVUTSRQPO.004,")->previousRevision == 2);
+    fail_delete = 0;
   }
   fclose(temp.FP); return 0;
 }
