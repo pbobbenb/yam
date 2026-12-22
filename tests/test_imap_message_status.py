@@ -387,6 +387,9 @@ int main(void) {
                              source.index("typedef BOOL (*IMAPResponseHandler)")]
         implementation = source[source.index("static BOOL IMAPLocalFileExists("):
                                 source.index("static IPTR SendIMAPSyncRequest(")]
+        match_start = source.index("static BOOL IMAPFilesMatch(FILE *first, FILE *second)\n{")
+        files_match = source[match_start:source.index("static BOOL RemoveVanishedIMAPMessages(", match_start)]
+        files_match = files_match.replace("IMAPFilesMatch(", "RealIMAPFilesMatch(", 1)
         cleanup = source[source.index("static BOOL CleanAbsentIMAPFinalDraftSnapshot("):
                          source.index("// All operations in this function")]
         implementation = implementation.replace(
@@ -404,6 +407,7 @@ typedef FILE *BPTR;
 #define TRUE 1
 #define FALSE 0
 #define SIZE_PATHFILE 256
+#define SIZE_MFILE 64
 #define SIZE_NAME 128
 #define SIZE_HOST 128
 #define SIZE_USERID 128
@@ -483,6 +487,7 @@ static struct IMAPUIDMapping moveMapping;
 static struct ExtendedMail examined;
 static struct Mail cloned;
 static struct Mail *currentMail;
+static struct Folder *localDraftFolder;
 static struct Mail *messageIDMatch;
 static struct IMAPUploadRecord uploadRecord;
 static struct IMAPUploadRecord draftUploadRecord;
@@ -492,6 +497,9 @@ static struct TempFile localDraftFile;
 static struct TempFile draftTempFiles[8];
 static int draftTempCount;
 static BOOL draftFilesMatch = TRUE;
+static const char *snapshotContents = "";
+static const char *olderSnapshotContents = "";
+static char lastSnapshotKey[18];
 static struct Mail *renamed_sent;
 static int has_upload_record, has_draft_upload_record, fail_upload_load, fail_prepare_sent, closed_sent;
 static int uid_map_saves;
@@ -513,6 +521,9 @@ static struct Folder *FindFolderByID(void *unused, int id) {
   (void)unused;
   if(current && current->ID == id) return current;
   return destination.ID == id ? &destination : NULL;
+}
+static struct Folder *FO_GetFolderByType(int type, void *unused) {
+  (void)unused; assert(type == FT_DRAFTS); return localDraftFolder;
 }
 static void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
                                  char *key, size_t keysize, char *name, size_t namesize) {
@@ -561,8 +572,10 @@ static BOOL GetIMAPDraftSnapshotPath(const struct Folder *f, const struct MailSe
   if(!f || !key || !path) return FALSE;
   if(size < sizeof("snapshot.eml")) return FALSE;
   snprintf(path, size, "snapshot.eml");
+  snprintf(lastSnapshotKey, sizeof(lastSnapshotKey), "%s", key);
   snapshot = fopen(path, "wb");
   if(snapshot == NULL) return FALSE;
+  fputs(!strcmp(key, "snapshot-key-1234") ? olderSnapshotContents : snapshotContents, snapshot);
   fclose(snapshot);
   return TRUE;
 }
@@ -608,7 +621,7 @@ static void CloseTempFile(struct TempFile *file) {
   }
 }
 static BOOL IMAPFilesMatch(FILE *first, FILE *second) {
-  (void)first; (void)second; return draftFilesMatch;
+  return draftFilesMatch && RealIMAPFilesMatch(first, second);
 }
 static BOOL SaveIMAPSyncState(const struct IMAPSyncState *s, const struct Folder *f) {
   (void)s; (void)f; saves++; return TRUE;
@@ -778,17 +791,38 @@ int main(void) {
     struct Mail localDraft = { .Folder = &localDrafts };
     struct Mail unrelated = { .Folder = &localDrafts };
     struct Mail otherMail = { .Folder = &otherFolder };
+    struct IMAPUploadRecord newer = { 0 };
+    FILE *source;
     strcpy(draft.MailFile, "draft-file-key-12");
     strcpy(localDraft.MailFile, draft.MailFile);
     strcpy(unrelated.MailFile, "different-key-123");
     strcpy(otherMail.MailFile, draft.MailFile);
     strcpy(uploadRecord.filenameKey, "snapshot-key-1234");
     strcpy(uploadRecord.draftKey, draft.MailFile);
+    uploadRecord.revision = 1;
+    newer.revision = 2;
+    strcpy(newer.filenameKey, "newest-key-123456");
+    strcpy(newer.draftKey, draft.MailFile);
+    uploadRecord.next = &newer;
     uploadRecord.phase = IMAP_UPLOAD_PENDING;
     has_upload_record = 1;
     req.operation = IMAP_SYNC_PREPARE_DRAFT;
     folder.imapDelimiter = '/';
     strcpy(req.draftSnapshotKey, uploadRecord.filenameKey);
+    localDraftFolder = &localDrafts;
+    assert(!ProcessIMAPSyncRequest(&req) && !req.sentFile);
+    currentMail = &localDraft;
+    assert(!ProcessIMAPSyncRequest(&req) && !req.sentFile);
+    source = fopen(localDraft.MailFile, "wb"); assert(source);
+    assert(fputs("local draft", source) >= 0); fclose(source);
+    olderSnapshotContents = "local draft";
+    snapshotContents = "newer draft";
+    assert(!ProcessIMAPSyncRequest(&req) && !req.sentFile);
+    assert(!strcmp(lastSnapshotKey, newer.filenameKey));
+    snapshotContents = "local draft";
+    draftFilesMatch = FALSE;
+    assert(!ProcessIMAPSyncRequest(&req) && !req.sentFile);
+    draftFilesMatch = TRUE;
     assert(ProcessIMAPSyncRequest(&req) && req.sentFile == &draftTempFiles[0]);
     assert(req.delimiter == '/');
     assert(!strcmp(req.filenameKey, uploadRecord.filenameKey));
@@ -813,6 +847,10 @@ int main(void) {
     assert(ProcessIMAPSyncRequest(&req));
     assert(!IsIMAPMailUploadInProgress(&draft));
     assert(!IsIMAPMailUploadInProgress(&localDraft));
+    assert(remove(localDraft.MailFile) == 0);
+    uploadRecord.next = NULL;
+    snapshotContents = olderSnapshotContents = "";
+    localDraftFolder = NULL;
     has_upload_record = 0;
     saves = uid_map_saves = 0;
     req.operation = IMAP_SYNC_BEGIN;
@@ -1128,7 +1166,7 @@ int main(void) {
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "test.c"
             executable = pathlib.Path(tmp) / "test"
-            path.write_text(harness + state + definitions + stubs + implementation + main)
+            path.write_text(harness + state + definitions + files_match + stubs + implementation + main)
             subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
                             "-D_POSIX_C_SOURCE=200809L", "-Wdeclaration-after-statement",
                             str(path), "-o", str(executable)], check=True)

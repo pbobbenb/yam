@@ -3054,6 +3054,67 @@ static struct TempFile *PrepareIMAPDraftSnapshot(const struct Folder *folder, co
   return temp;
 }
 
+// Called on the main thread while the server draft folder is reserved.
+static BOOL IMAPLocalDraftMatchesSnapshot(const struct Folder *folder,
+                                           const struct MailServerNode *server,
+                                           const struct IMAPUploadQueue *queue,
+                                           const struct IMAPUploadRecord *record)
+{
+  struct Folder *localFolder;
+  struct MailNode *node;
+  struct Mail *mail = NULL;
+  char snapshotPath[SIZE_PATHFILE], localPath[SIZE_PATHFILE], unpackedPath[SIZE_PATHFILE];
+  char mailFile[SIZE_MFILE];
+  char *sourcePath = NULL;
+  FILE *localFile = NULL, *snapshotFile = NULL;
+  unsigned int matches = 0;
+  BOOL unpacked = FALSE, same = FALSE;
+
+  if(record == NULL ||
+     GetIMAPDraftSnapshotPath(folder, server, queue, record->filenameKey,
+                              snapshotPath, sizeof(snapshotPath)) == FALSE ||
+     (localFolder = FO_GetFolderByType(FT_DRAFTS, NULL)) == NULL ||
+     localFolder == folder || MA_GetIndex(localFolder) == FALSE)
+    return FALSE;
+
+  LockMailListShared(localFolder->messages);
+  ForEachMailNode(localFolder->messages, node)
+    if(strncmp(node->mail->MailFile, record->draftKey, 17) == 0)
+    {
+      mail = node->mail;
+      matches++;
+    }
+  if(matches == 1 && mail->Folder == localFolder)
+    ReferenceMail(mail);
+  else
+    mail = NULL;
+  UnlockMailList(localFolder->messages);
+  if(mail == NULL)
+    return FALSE;
+
+  strlcpy(mailFile, mail->MailFile, sizeof(mailFile));
+  GetMailFile(localPath, sizeof(localPath), localFolder, mail);
+  if((sourcePath = StartUnpack(localPath, unpackedPath, localFolder)) != NULL)
+  {
+    unpacked = strcmp(localPath, sourcePath) != 0;
+    if((localFile = fopen(sourcePath, "rb")) != NULL &&
+       (snapshotFile = fopen(snapshotPath, "rb")) != NULL)
+      same = IMAPFilesMatch(localFile, snapshotFile);
+  }
+  if(localFile != NULL && fclose(localFile) != 0)
+    same = FALSE;
+  if(snapshotFile != NULL && fclose(snapshotFile) != 0)
+    same = FALSE;
+  if(unpacked)
+    FinishUnpack(sourcePath);
+  if(FO_GetFolderByType(FT_DRAFTS, NULL) != localFolder ||
+     IMAPSentMailIsPresent(mail, localFolder) == FALSE ||
+     strcmp(mailFile, mail->MailFile) != 0)
+    same = FALSE;
+  DereferenceMail(mail);
+  return same;
+}
+
 static BOOL CleanAbsentIMAPFinalDraftSnapshot(struct IMAPSyncRequest *request)
 {
   struct IMAPUploadQueue queue;
@@ -3540,6 +3601,8 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
   {
     struct IMAPUploadQueue queue;
     struct IMAPUploadRecord *record;
+    struct IMAPUploadRecord *latest;
+    struct IMAPUploadRecord *candidate;
     char snapshotPath[SIZE_PATHFILE];
 
     if(request->draftSnapshotKey[0] == '\0' || request->sentFile != NULL)
@@ -3555,6 +3618,17 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
                                 request->draftSnapshotKey, snapshotPath,
                                 sizeof(snapshotPath)) == FALSE)
     {
+      FreeIMAPUploadQueue(&queue);
+      return FALSE;
+    }
+    latest = record;
+    for(candidate = queue.records; candidate != NULL; candidate = candidate->next)
+      if(strcmp(candidate->draftKey, record->draftKey) == 0 &&
+         candidate->revision > latest->revision)
+        latest = candidate;
+    if(IMAPLocalDraftMatchesSnapshot(folder, request->server, &queue, latest) == FALSE)
+    {
+      W(DBF_NET, "local IMAP draft is missing or differs from its latest snapshot; upload held for recovery");
       FreeIMAPUploadQueue(&queue);
       return FALSE;
     }
