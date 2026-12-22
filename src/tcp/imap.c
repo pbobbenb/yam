@@ -141,6 +141,7 @@ enum IMAPSyncOperation
   IMAP_SYNC_UPLOAD_DRAFT_MAP,
   IMAP_SYNC_PREPARE_DRAFT_COMPARE,
   IMAP_SYNC_PREPARE_DRAFT_DISCARD,
+  IMAP_SYNC_LOCK_DISCARD_TRASH,
   IMAP_SYNC_CLEAN_LOCAL_DRAFT_SNAPSHOT,
   IMAP_SYNC_UPLOAD_CONFIRM_RETRY,
   IMAP_SYNC_END
@@ -186,6 +187,7 @@ struct IMAPSyncRequest
   struct TempFile *sentFile;
   char draftSnapshotKey[18];
   char draftDiscardKey[18];
+  const char *discardTrashMailbox;
   unsigned int statusFlags;
   BOOL markAsNew;
   BOOL restoreMissing;
@@ -1719,6 +1721,21 @@ static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
                                           struct IMAPUploadRecord *current,
                                           BOOL previousAbsent);
 
+static BOOL VerifyIMAPDraftCandidate(struct Connection *conn, int *commandNumber,
+                                     unsigned long selectedValidity,
+                                     const struct IMAPUploadRecord *candidate,
+                                     const struct IMAPStatusFetchResult *status,
+                                     struct TempFile *expected)
+{
+  if(conn == NULL || commandNumber == NULL || candidate == NULL || status == NULL ||
+     expected == NULL || candidate->phase != IMAP_UPLOAD_CONFIRMED ||
+     candidate->uid == 0 || candidate->uidValidity == 0 ||
+     candidate->uidValidity != selectedValidity || status->uid != candidate->uid ||
+     status->isDraft == FALSE)
+    return FALSE;
+  return VerifyIMAPDraftServerCopy(conn, commandNumber, candidate->uid, expected);
+}
+
 static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
     struct IMAPSyncRequest *request, struct MailServerNode *server,
     const char *mailbox, struct IMAPAppendResult *result)
@@ -1842,9 +1859,9 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
         goto out;
       strlcpy(request->filenameKey, predecessor->filenameKey, sizeof(request->filenameKey));
       if(SendIMAPSyncRequest(request, IMAP_SYNC_PREPARE_DRAFT_COMPARE) != TRUE ||
-         request->comparisonFile == NULL ||
-         VerifyIMAPDraftServerCopy(conn, &commandNumber, previousUID,
-                                   request->comparisonFile) == FALSE)
+         VerifyIMAPDraftCandidate(conn, &commandNumber, selection.uidValidity,
+                                  predecessor, previousStatus,
+                                  request->comparisonFile) == FALSE)
       {
         W(DBF_NET, "previous IMAP draft differs from its saved revision or could not be verified");
         goto out;
@@ -3635,6 +3652,43 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
 
   if(request->operation == IMAP_SYNC_CLEAN_LOCAL_DRAFT_SNAPSHOT)
     return request->lockedFolder == folder && CleanAbsentIMAPFinalDraftSnapshot(request);
+
+  if(request->operation == IMAP_SYNC_LOCK_DISCARD_TRASH)
+  {
+    struct Folder *trashFolder = FindFolderByID(G->folders, request->trashFolderID);
+    struct IMAPSyncLock *trashLock;
+    struct IMAPSyncLock *existing;
+
+    if(request->lockedFolder != folder || request->trashLock != NULL ||
+       request->lock->draftUpload == FALSE ||
+       strcmp(request->lock->uploadKey, request->draftDiscardKey) != 0 ||
+       request->comparisonFile == NULL || request->uid == 0 || request->uidValidity == 0 ||
+       trashFolder == NULL || trashFolder == folder || trashFolder->ID == 0 ||
+       trashFolder->imapIconType != FT_TRASH || trashFolder->imapEditing ||
+       request->discardTrashMailbox == NULL || request->discardTrashMailbox[0] == '\0' ||
+       strcmp(trashFolder->imapAccountKey, key) != 0 ||
+       strcmp(trashFolder->imapMailbox, request->discardTrashMailbox) != 0 ||
+       strcmp(trashFolder->imapMailbox, request->mailbox) == 0)
+      return FALSE;
+    if(trashFolder->imapSyncGeneration == 0)
+    {
+      if(++imapSyncGeneration == 0)
+        ++imapSyncGeneration;
+      trashFolder->imapSyncGeneration = imapSyncGeneration;
+    }
+    for(existing = imapSyncLocks; existing != NULL; existing = existing->next)
+      if(existing->folderID == trashFolder->ID &&
+         existing->generation == trashFolder->imapSyncGeneration)
+        return IMAP_SYNC_BUSY;
+    if((trashLock = calloc(1, sizeof(*trashLock))) == NULL)
+      return FALSE;
+    trashLock->folderID = trashFolder->ID;
+    trashLock->generation = trashFolder->imapSyncGeneration;
+    trashLock->next = imapSyncLocks;
+    imapSyncLocks = trashLock;
+    request->trashLock = trashLock;
+    return TRUE;
+  }
 
   if(request->operation == IMAP_SYNC_PREPARE_SENT)
   {

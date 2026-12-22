@@ -14,7 +14,7 @@ class IMAPDraftExecutionTest(unittest.TestCase):
         source = (ROOT / "src/tcp/imap.c").read_text()
         queue = source[source.index("static BOOL ValidIMAPUploadRecord("):
                        source.index("BOOL RemoveIMAPUploadRecord(")]
-        execute = source[source.index("static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload("):
+        execute = source[source.index("static BOOL VerifyIMAPDraftCandidate("):
                          source.index("static enum IMAPUploadExecutionStatus ExecuteIMAPSentUpload(")]
         prune_start = source.index("static BOOL PruneConfirmedIMAPDraftHistory(",
                                    source.index("static BOOL PruneConfirmedIMAPDraftHistory(") + 1)
@@ -66,7 +66,7 @@ struct IMAPAppendResult { enum IMAPAppendStatus status; unsigned long uidValidit
 struct IMAPSelection { unsigned long uidValidity, uidNext; };
 struct IMAPUIDMapping { unsigned long uid; char filenameKey[18]; };
 struct IMAPStatusFetchBatch { int present; };
-struct IMAPStatusFetchResult { int unused; BOOL isDraft; };
+struct IMAPStatusFetchResult { unsigned long uid; BOOL isDraft; };
 struct Folder { char Fullpath[SIZE_PATHFILE]; };
 struct MailServerNode { int unused; };
 struct Connection { int unused; };
@@ -98,10 +98,12 @@ static int draft_map_calls;
 static char deleted_paths[4][SIZE_PATHFILE];
 static char append_snapshot_key[18] = "abcdefghijkl.001,";
 static BOOL snapshot_matches = TRUE;
+static int verification_calls;
 static BOOL VerifyIMAPDraftServerCopy(struct Connection *conn, int *number,
                                       unsigned long uid, struct TempFile *expected) {
   (void)conn; (void)number;
   assert(uid == 42 && expected == &comparisonFile);
+  verification_calls++;
   return snapshot_matches;
 }
 static BOOL LoadIMAPDraftUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
@@ -182,7 +184,7 @@ static BOOL FetchIMAPStatusBatch(struct Connection *conn, int *number,
 }
 static const struct IMAPStatusFetchResult *FindIMAPStatusFetchResult(
     const struct IMAPStatusFetchBatch *batch, unsigned long uid) {
-  assert(uid == 42 || uid == 43); return batch->present ? &fetched : NULL;
+  assert(uid == 42 || uid == 43); fetched.uid = uid; return batch->present ? &fetched : NULL;
 }
 static struct IMAPAppendResult AppendIMAPDraftLiteral(struct Connection *conn, int *number,
                                                        const char *mailbox, FILE *message) {
@@ -233,6 +235,26 @@ int main(void) {
   struct IMAPAppendResult result;
   struct IMAPUploadQueue queue;
   unsigned long uid;
+  {
+    struct IMAPUploadRecord candidate = {0};
+    struct IMAPStatusFetchResult status = {42, TRUE};
+    int number = 1;
+    candidate.phase = IMAP_UPLOAD_CONFIRMED;
+    candidate.uidValidity = 7; candidate.uid = 42;
+    assert(!VerifyIMAPDraftCandidate(&connection, &number, 8, &candidate, &status, &comparisonFile));
+    status.uid = 43;
+    assert(!VerifyIMAPDraftCandidate(&connection, &number, 7, &candidate, &status, &comparisonFile));
+    status.uid = 42; status.isDraft = FALSE;
+    assert(!VerifyIMAPDraftCandidate(&connection, &number, 7, &candidate, &status, &comparisonFile));
+    status.isDraft = TRUE; candidate.phase = IMAP_UPLOAD_UNCERTAIN;
+    assert(!VerifyIMAPDraftCandidate(&connection, &number, 7, &candidate, &status, &comparisonFile));
+    assert(verification_calls == 0);
+    candidate.phase = IMAP_UPLOAD_CONFIRMED; snapshot_matches = FALSE;
+    assert(!VerifyIMAPDraftCandidate(&connection, &number, 7, &candidate, &status, &comparisonFile));
+    snapshot_matches = TRUE;
+    assert(VerifyIMAPDraftCandidate(&connection, &number, 7, &candidate, &status, &comparisonFile));
+    assert(verification_calls == 2);
+  }
   temp.FP = tmpfile(); assert(temp.FP);
   memset(&request, 0, sizeof(request));
   request.lockedFolder = &folder; request.sentFile = &temp;
