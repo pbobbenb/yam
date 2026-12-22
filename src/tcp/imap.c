@@ -142,7 +142,7 @@ enum IMAPSyncOperation
   IMAP_SYNC_PREPARE_DRAFT_COMPARE,
   IMAP_SYNC_PREPARE_DRAFT_DISCARD,
   IMAP_SYNC_LOCK_DISCARD_TRASH,
-  IMAP_SYNC_COMPLETE_DRAFT_DISCARD,
+  IMAP_SYNC_MARK_DRAFT_MOVE,
   IMAP_SYNC_CLEAN_LOCAL_DRAFT_SNAPSHOT,
   IMAP_SYNC_UPLOAD_CONFIRM_RETRY,
   IMAP_SYNC_END
@@ -433,10 +433,13 @@ static BOOL ValidIMAPUploadRecord(const char *key, enum IMAPUploadPhase phase,
   if(key == NULL || strlen(key) != 17 || key[12] != '.' || key[16] != ',' ||
      !isdigit((unsigned char)key[13]) ||
      (phase != IMAP_UPLOAD_PENDING && phase != IMAP_UPLOAD_UNCERTAIN &&
-      phase != IMAP_UPLOAD_CONFIRMED && phase != IMAP_UPLOAD_CANCELLED) ||
+      phase != IMAP_UPLOAD_CONFIRMED && phase != IMAP_UPLOAD_CANCELLED &&
+      phase != IMAP_UPLOAD_MOVE_UNCERTAIN) ||
      validity > 0xffffffffUL || uid > 0xffffffffUL ||
      ((validity == 0) != (uid == 0)) ||
-     (phase != IMAP_UPLOAD_CONFIRMED && (validity != 0 || uid != 0)))
+     (phase == IMAP_UPLOAD_MOVE_UNCERTAIN && uid == 0) ||
+     (phase != IMAP_UPLOAD_CONFIRMED && phase != IMAP_UPLOAD_MOVE_UNCERTAIN &&
+      (validity != 0 || uid != 0)))
     return FALSE;
   for(p = (const unsigned char *)key; *p != '\0'; p++)
     if(*p < 0x20 || *p == 0x7f || *p == '/' || *p == ':' || *p == '\\')
@@ -464,7 +467,8 @@ BOOL SetIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey,
 {
   struct IMAPUploadRecord *record;
 
-  if(queue == NULL || queue->kind != IMAP_UPLOAD_QUEUE_SENT || phase == IMAP_UPLOAD_CANCELLED ||
+  if(queue == NULL || queue->kind != IMAP_UPLOAD_QUEUE_SENT ||
+     phase == IMAP_UPLOAD_CANCELLED || phase == IMAP_UPLOAD_MOVE_UNCERTAIN ||
      ValidIMAPUploadRecord(filenameKey, phase, uidValidity, uid) == FALSE)
     return FALSE;
   for(record = queue->records; record != NULL; record = record->next)
@@ -522,10 +526,16 @@ BOOL SetIMAPDraftUploadRecord(struct IMAPUploadQueue *queue, const char *snapsho
        existing->previousRevision != previousRevision ||
        existing->previousUidValidity != previousUidValidity || existing->previousUid != previousUid ||
        (existing->phase == IMAP_UPLOAD_CONFIRMED &&
-        (phase != IMAP_UPLOAD_CONFIRMED || existing->uidValidity != uidValidity || existing->uid != uid)) ||
+        ((phase != IMAP_UPLOAD_CONFIRMED && phase != IMAP_UPLOAD_MOVE_UNCERTAIN) ||
+         existing->uidValidity != uidValidity || existing->uid != uid)) ||
        (existing->phase == IMAP_UPLOAD_UNCERTAIN &&
-        (phase == IMAP_UPLOAD_PENDING || phase == IMAP_UPLOAD_CANCELLED)) ||
-       (existing->phase == IMAP_UPLOAD_CANCELLED && phase != IMAP_UPLOAD_CANCELLED))
+        (phase == IMAP_UPLOAD_PENDING || phase == IMAP_UPLOAD_CANCELLED ||
+         phase == IMAP_UPLOAD_MOVE_UNCERTAIN)) ||
+       (existing->phase == IMAP_UPLOAD_CANCELLED && phase != IMAP_UPLOAD_CANCELLED) ||
+       (existing->phase == IMAP_UPLOAD_PENDING && phase == IMAP_UPLOAD_MOVE_UNCERTAIN) ||
+       (existing->phase == IMAP_UPLOAD_MOVE_UNCERTAIN &&
+        (phase != IMAP_UPLOAD_MOVE_UNCERTAIN ||
+         existing->uidValidity != uidValidity || existing->uid != uid)))
       return FALSE;
   }
   else
@@ -575,12 +585,15 @@ enum IMAPDraftUploadReadiness GetIMAPDraftUploadReadiness(const struct IMAPUploa
     return IMAP_DRAFT_UPLOAD_ALREADY_CONFIRMED;
   if(record->phase == IMAP_UPLOAD_CANCELLED)
     return IMAP_DRAFT_UPLOAD_INVALID;
+  if(record->phase == IMAP_UPLOAD_MOVE_UNCERTAIN)
+    return IMAP_DRAFT_UPLOAD_INVALID;
 
   for(candidate = queue->records; candidate != NULL; candidate = candidate->next)
   {
     if(candidate == record || strcmp(candidate->draftKey, record->draftKey) != 0)
       continue;
-    if(candidate->phase == IMAP_UPLOAD_CANCELLED)
+    if(candidate->phase == IMAP_UPLOAD_CANCELLED ||
+       candidate->phase == IMAP_UPLOAD_MOVE_UNCERTAIN)
       return IMAP_DRAFT_UPLOAD_INVALID;
     if(candidate->revision == record->revision)
       return IMAP_DRAFT_UPLOAD_INVALID;
@@ -626,6 +639,9 @@ BOOL RemoveIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameK
       struct IMAPUploadRecord *record = *link;
       struct IMAPUploadRecord *dependent;
 
+      if(queue->kind == IMAP_UPLOAD_QUEUE_DRAFT &&
+         record->phase == IMAP_UPLOAD_MOVE_UNCERTAIN)
+        return FALSE;
       if(queue->kind == IMAP_UPLOAD_QUEUE_DRAFT)
         for(dependent = queue->records; dependent != NULL; dependent = dependent->next)
           if(dependent != record && strcmp(dependent->draftKey, record->draftKey) == 0 &&
@@ -864,6 +880,7 @@ static BOOL LoadIMAPUploadQueueKind(const struct Folder *folder, const struct Ma
     else if(*cursor == 'U') phase = IMAP_UPLOAD_UNCERTAIN;
     else if(*cursor == 'C') phase = IMAP_UPLOAD_CONFIRMED;
     else if(*cursor == 'X' && kind == IMAP_UPLOAD_QUEUE_DRAFT) phase = IMAP_UPLOAD_CANCELLED;
+    else if(*cursor == 'M' && kind == IMAP_UPLOAD_QUEUE_DRAFT) phase = IMAP_UPLOAD_MOVE_UNCERTAIN;
     else { valid = FALSE; break; }
     cursor++;
     if(strncmp(cursor, ",UIDValidity=", 13) != 0)
@@ -1027,7 +1044,8 @@ BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
     const struct IMAPUploadRecord *other;
 
     if(ValidIMAPUploadRecord(record->filenameKey, record->phase, record->uidValidity, record->uid) == FALSE ||
-       (queue->kind == IMAP_UPLOAD_QUEUE_SENT && record->phase == IMAP_UPLOAD_CANCELLED) ||
+       (queue->kind == IMAP_UPLOAD_QUEUE_SENT &&
+        (record->phase == IMAP_UPLOAD_CANCELLED || record->phase == IMAP_UPLOAD_MOVE_UNCERTAIN)) ||
        (queue->kind == IMAP_UPLOAD_QUEUE_DRAFT &&
         ValidIMAPDraftUploadDetails(record->draftKey, record->revision, record->previousRevision, record->previousUidValidity,
                                     record->previousUid) == FALSE))
@@ -1058,7 +1076,8 @@ BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
     fprintf(fh, ",State=%c,UIDValidity=%lu,UID=%lu",
             record->phase == IMAP_UPLOAD_PENDING ? 'P' :
             record->phase == IMAP_UPLOAD_UNCERTAIN ? 'U' :
-            record->phase == IMAP_UPLOAD_CANCELLED ? 'X' : 'C',
+            record->phase == IMAP_UPLOAD_CANCELLED ? 'X' :
+            record->phase == IMAP_UPLOAD_MOVE_UNCERTAIN ? 'M' : 'C',
             record->uidValidity, record->uid);
     if(queue->kind == IMAP_UPLOAD_QUEUE_DRAFT)
     {
@@ -1108,7 +1127,8 @@ enum IMAPDraftDiscardStatus InspectIMAPDraftDiscard(
 
   for(record = queue->records; record != NULL; record = record->next)
   {
-    const struct IMAPUploadRecord *predecessor;
+    const struct IMAPUploadRecord *predecessor = NULL;
+    const struct IMAPUploadRecord *other;
 
     if(strcmp(record->draftKey, draftKey) != 0)
       continue;
@@ -1121,20 +1141,24 @@ enum IMAPDraftDiscardStatus InspectIMAPDraftDiscard(
                                    record->previousRevision, record->previousUidValidity,
                                    record->previousUid) == FALSE ||
        record->previousUid != 0 || record->phase == IMAP_UPLOAD_PENDING ||
-       record->phase == IMAP_UPLOAD_UNCERTAIN)
+       record->phase == IMAP_UPLOAD_UNCERTAIN || record->phase == IMAP_UPLOAD_MOVE_UNCERTAIN)
       return IMAP_DRAFT_DISCARD_BLOCKED;
 
-    if(record->previousRevision != 0)
+    for(other = queue->records; other != NULL; other = other->next)
     {
-      for(predecessor = queue->records; predecessor != NULL; predecessor = predecessor->next)
-        if(strcmp(predecessor->draftKey, draftKey) == 0 &&
-           predecessor->revision == record->previousRevision)
-          break;
-      if(predecessor == NULL ||
-         (record->phase == IMAP_UPLOAD_CONFIRMED &&
-          predecessor->phase != IMAP_UPLOAD_CONFIRMED))
+      if(other == record || strcmp(other->draftKey, draftKey) != 0)
+        continue;
+      if(other->revision == record->revision)
         return IMAP_DRAFT_DISCARD_BLOCKED;
+      if(other->revision < record->revision &&
+         (predecessor == NULL || other->revision > predecessor->revision))
+        predecessor = other;
     }
+    if((predecessor == NULL && record->previousRevision != 0) ||
+       (predecessor != NULL && predecessor->revision != record->previousRevision) ||
+       (predecessor != NULL && record->phase == IMAP_UPLOAD_CONFIRMED &&
+        predecessor->phase != IMAP_UPLOAD_CONFIRMED))
+      return IMAP_DRAFT_DISCARD_BLOCKED;
 
     if(record->phase == IMAP_UPLOAD_CONFIRMED)
     {
@@ -1150,6 +1174,47 @@ enum IMAPDraftDiscardStatus InspectIMAPDraftDiscard(
     return IMAP_DRAFT_DISCARD_NO_REMOTE;
   *candidate = confirmed;
   return IMAP_DRAFT_DISCARD_CANDIDATE;
+}
+
+static BOOL SaveUncertainIMAPDraftMove(const struct Folder *folder,
+                                       const struct MailServerNode *server,
+                                       struct IMAPUploadQueue *queue,
+                                       struct IMAPUploadRecord *record)
+{
+  char backup[SIZE_PATHFILE];
+  char marker[SIZE_PATHFILE];
+  const struct IMAPUploadRecord *candidate;
+  const struct IMAPUploadRecord *latest;
+  BOOL exists;
+
+  if(folder == NULL || server == NULL || queue == NULL ||
+     queue->kind != IMAP_UPLOAD_QUEUE_DRAFT || record == NULL ||
+     record->phase != IMAP_UPLOAD_CONFIRMED || record->uid == 0 ||
+     record->uidValidity == 0 ||
+     InspectIMAPDraftDiscard(queue, record->draftKey, &candidate, &latest) != IMAP_DRAFT_DISCARD_CANDIDATE ||
+     candidate != record)
+    return FALSE;
+  if(AddPath(marker, folder->Fullpath, IMAP_DRAFT_SNAPSHOT_MARKER, sizeof(marker)) == NULL ||
+     IMAPLocalFileExists(marker, &exists) == FALSE || exists == FALSE)
+  {
+    W(DBF_NET, "cannot record an IMAP draft move without its snapshot marker");
+    return FALSE;
+  }
+  record->phase = IMAP_UPLOAD_MOVE_UNCERTAIN;
+  if(SaveIMAPUploadQueue(folder, server, queue) == FALSE)
+  {
+    W(DBF_NET, "could not save the uncertain IMAP draft move");
+    return FALSE;
+  }
+  // An older backup must not resurrect the confirmed state after a move attempt.
+  if(AddPath(backup, folder->Fullpath, IMAP_DRAFT_UPLOAD_BACKUP, sizeof(backup)) == NULL ||
+     IMAPLocalFileExists(backup, &exists) == FALSE ||
+     (exists && DeleteFile(backup) == DOSFALSE))
+  {
+    W(DBF_NET, "could not remove the previous IMAP draft upload journal backup");
+    return FALSE;
+  }
+  return TRUE;
 }
 
 enum IMAPDraftCancellationResult CancelPendingIMAPDraftUploads(
@@ -1274,9 +1339,10 @@ BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServer
   for(record = queue.records; record != NULL; record = record->next)
     if(strcmp(record->draftKey, draftKey) == 0)
     {
-      if(record->phase == IMAP_UPLOAD_CANCELLED)
+      if(record->phase == IMAP_UPLOAD_CANCELLED ||
+         record->phase == IMAP_UPLOAD_MOVE_UNCERTAIN)
       {
-        W(DBF_NET, "cannot queue an IMAP draft with a cancelled upload");
+        W(DBF_NET, "cannot queue an IMAP draft with a cancelled upload or uncertain move");
         goto out;
       }
       if(record->revision > revision)
@@ -2316,6 +2382,11 @@ static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
   if(request == NULL || queue == NULL || queue->kind != IMAP_UPLOAD_QUEUE_DRAFT ||
      current == NULL || current->phase != IMAP_UPLOAD_CONFIRMED || current->uid == 0)
     return TRUE;
+
+  for(record = queue->records; record != NULL; record = record->next)
+    if(record->phase == IMAP_UPLOAD_MOVE_UNCERTAIN &&
+       strcmp(record->draftKey, current->draftKey) == 0)
+      return TRUE;
 
   for(record = queue->records; record != NULL; record = record->next)
   {
@@ -3693,44 +3764,32 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     return TRUE;
   }
 
-  if(request->operation == IMAP_SYNC_COMPLETE_DRAFT_DISCARD)
+  if(request->operation == IMAP_SYNC_MARK_DRAFT_MOVE)
   {
     struct IMAPUploadQueue queue;
-    struct IMAPUploadRecord **link;
-    char snapshotPath[SIZE_PATHFILE];
-    char name[sizeof(IMAP_DRAFT_SNAPSHOT_PREFIX) + 17];
-    BOOL exists;
-    BOOL changed = FALSE;
-    BOOL result = TRUE;
+    struct IMAPUploadRecord *record;
+    struct Folder *trashFolder = FindFolderByID(G->folders, request->trashFolderID);
+    BOOL result = FALSE;
 
-    if(request->draftDiscardKey[0] == '\0' || request->draftSnapshotKey[0] == '\0' ||
+    if(request->lockedFolder != folder || request->lock->draftUpload == FALSE ||
+       strcmp(request->lock->uploadKey, request->draftDiscardKey) != 0 ||
+       request->comparisonFile == NULL || request->trashLock == NULL ||
+       trashFolder == NULL || trashFolder->ID != request->trashLock->folderID ||
+       trashFolder->imapSyncGeneration != request->trashLock->generation ||
+       trashFolder->imapIconType != FT_TRASH || trashFolder->imapEditing ||
+       request->discardTrashMailbox == NULL ||
+       strcmp(trashFolder->imapAccountKey, key) != 0 ||
+       strcmp(trashFolder->imapMailbox, request->discardTrashMailbox) != 0 ||
+       request->uid == 0 || request->uidValidity == 0 ||
+       request->uidValidity != request->selectedUidValidity ||
        LoadIMAPDraftUploadQueue(folder, request->server, request->mailbox, &queue) == FALSE)
       return FALSE;
-    link = &queue.records;
-    while(*link != NULL)
-    {
-      struct IMAPUploadRecord *record = *link;
-      if(strcmp(record->draftKey, request->draftDiscardKey) == 0)
-      {
-        snprintf(name, sizeof(name), "%s%s", IMAP_DRAFT_SNAPSHOT_PREFIX, record->filenameKey);
-        if(AddPath(snapshotPath, folder->Fullpath, name, sizeof(snapshotPath)) == NULL ||
-           (DeleteFile(snapshotPath) == DOSFALSE &&
-            (IMAPLocalFileExists(snapshotPath, &exists) == FALSE || exists == TRUE)))
-        {
-          result = FALSE;
-          link = &record->next;
-          continue;
-        }
-        *link = record->next;
-        record->next = NULL;
-        free(record);
-        changed = TRUE;
-      }
-      else
-        link = &(*link)->next;
-    }
-    if(changed && SaveIMAPUploadQueue(folder, request->server, &queue) == FALSE)
-      result = FALSE;
+    for(record = queue.records; record != NULL; record = record->next)
+      if(strcmp(record->filenameKey, request->draftSnapshotKey) == 0)
+        break;
+    if(record != NULL && strcmp(record->draftKey, request->draftDiscardKey) == 0 &&
+       record->uid == request->uid && record->uidValidity == request->uidValidity)
+      result = SaveUncertainIMAPDraftMove(folder, request->server, &queue, record);
     FreeIMAPUploadQueue(&queue);
     return result;
   }
@@ -4890,7 +4949,6 @@ BOOL DiscardIMAPDraftMail(struct MailServerNode *server,
   size_t remaining;
   int length;
   int commandNumber = 1;
-  BOOL moved = FALSE;
   IPTR prepared;
 
   if(server == NULL || draftMailbox == NULL || draftMailbox[0] == '\0' ||
@@ -4917,7 +4975,7 @@ BOOL DiscardIMAPDraftMail(struct MailServerNode *server,
   if(prepared == IMAP_SYNC_DRAFT_DISCARD_NO_REMOTE)
   {
     SendIMAPSyncRequest(&prepare, IMAP_SYNC_END);
-    return TRUE;
+    return FALSE;
   }
   if(SendIMAPSyncRequest(&prepare, IMAP_SYNC_LOCK_DISCARD_TRASH) != TRUE)
   {
@@ -4965,11 +5023,12 @@ BOOL DiscardIMAPDraftMail(struct MailServerNode *server,
   cursor = command + length;
   remaining = sizeof(command) - (size_t)length;
   if(AppendQuotedString(&cursor, &remaining, trashMailbox, FALSE) == FALSE ||
-     SendIMAPCommand(conn, &commandNumber, command, FALSE, NULL, NULL) == FALSE)
+     SendIMAPSyncRequest(&prepare, IMAP_SYNC_MARK_DRAFT_MOVE) != TRUE)
     goto out;
-  if(SendIMAPSyncRequest(&prepare, IMAP_SYNC_COMPLETE_DRAFT_DISCARD) != TRUE)
-    goto out;
-  moved = TRUE;
+  if(SendIMAPCommand(conn, &commandNumber, command, FALSE, NULL, NULL) == TRUE)
+    W(DBF_NET, "IMAP draft move was confirmed; discard completion remains paused");
+  else
+    W(DBF_NET, "IMAP draft move could not be confirmed; recovery data was retained");
 
 out:
   if(conn != NULL)
@@ -4977,15 +5036,9 @@ out:
     SendIMAPCommand(conn, &commandNumber, "LOGOUT", FALSE, NULL, NULL);
     DeleteConnection(conn);
   }
-  if(moved)
-  {
-    if(SyncIMAPFolder(server, draftMailbox, prepare.delimiter, draftFolderID) != TRUE ||
-       SyncIMAPFolder(server, trashMailbox, prepare.discardTrashDelimiter, trashFolderID) != TRUE)
-      moved = FALSE;
-  }
   if(SendIMAPSyncRequest(&prepare, IMAP_SYNC_END) != TRUE)
-    moved = FALSE;
-  return moved;
+    W(DBF_NET, "could not release IMAP draft discard locks");
+  return FALSE;
 }
 
 int MoveIMAPMessagesToTrash(struct MailServerNode *msn, struct IMAPDeleteBatch *batch)

@@ -10,11 +10,12 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPRemoteDeleteTest(unittest.TestCase):
-    def test_discard_worker_compiles_with_status_fetch_signature(self):
+    def test_discard_worker_marks_move_before_attempt_and_never_completes(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         start = source.index("BOOL DiscardIMAPDraftMail(")
         end = source.index("\nint MoveIMAPMessagesToTrash(", start)
         harness = r'''
+#include <assert.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -30,7 +31,7 @@ typedef long IPTR;
 #define IMAP_SYNC_DRAFT_DISCARD_NO_REMOTE 4
 #define IMAP_SYNC_LOCK_DISCARD_TRASH 5
 #define IMAP_SYNC_UPLOAD_SELECTED 6
-#define IMAP_SYNC_COMPLETE_DRAFT_DISCARD 7
+#define IMAP_SYNC_MARK_DRAFT_MOVE 7
 struct MailServerNode;
 struct Connection;
 struct TempFile;
@@ -66,12 +67,106 @@ BOOL VerifyIMAPDraftCandidate(struct Connection *, int *, unsigned long,
                               const struct IMAPStatusFetchResult *, struct TempFile *);
 void DeleteConnection(struct Connection *);
 BOOL SyncIMAPFolder(struct MailServerNode *, const char *, char, int);
+#define W(...) ((void)0)
+'''
+        main = r'''
+struct MailServerNode { int unused; };
+struct Connection { int unused; };
+struct TempFile { int unused; };
+struct IMAPStatusFetchResult { int unused; };
+static struct Connection connection;
+static struct TempFile comparison;
+static struct IMAPStatusFetchResult status;
+static int no_remote, verified, fail_mark, move_success;
+static int ends, marks, moves, connections;
+IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *request, int operation) {
+  if(operation == IMAP_SYNC_BEGIN || operation == IMAP_SYNC_LOCK_DISCARD_TRASH ||
+     operation == IMAP_SYNC_UPLOAD_SELECTED) return TRUE;
+  if(operation == IMAP_SYNC_PREPARE_DRAFT_DISCARD) {
+    if(no_remote) return IMAP_SYNC_DRAFT_DISCARD_NO_REMOTE;
+    request->uid = 42; request->uidValidity = 7; request->comparisonFile = &comparison;
+    return TRUE;
+  }
+  if(operation == IMAP_SYNC_MARK_DRAFT_MOVE) {
+    assert(verified && request->selectedUidValidity == 7);
+    marks++;
+    return !fail_mark;
+  }
+  assert(operation == IMAP_SYNC_END);
+  ends++;
+  return TRUE;
+}
+struct Connection *ConnectToIMAPServer(struct MailServerNode *server, int *number) {
+  (void)server; (void)number; connections++; return &connection;
+}
+BOOL SendIMAPCommand(struct Connection *conn, int *number, const char *command, BOOL sensitive,
+                     BOOL (*callback)(const char *, void *), void *data) {
+  (void)conn; (void)number; (void)sensitive; (void)callback;
+  if(!strcmp(command, "CAPABILITY")) ((struct IMAPCapabilityData *)data)->moveSupported = TRUE;
+  else if(!strncmp(command, "SELECT ", 7)) ((struct IMAPSelection *)data)->uidValidity = 7;
+  else if(!strncmp(command, "UID MOVE ", 9)) {
+    assert(marks && !fail_mark); moves++; return move_success;
+  }
+  return TRUE;
+}
+BOOL CollectIMAPCapabilities(const char *line, void *data) { (void)line; (void)data; return TRUE; }
+BOOL ReadSelectionInfo(const char *line, void *data) { (void)line; (void)data; return TRUE; }
+BOOL AppendQuotedString(char **cursor, size_t *remaining, const char *text, BOOL flag) {
+  int n = snprintf(*cursor, *remaining, "\"%s\"", text);
+  (void)flag;
+  if(n < 0 || (size_t)n >= *remaining) return FALSE;
+  *cursor += n; *remaining -= (size_t)n; return TRUE;
+}
+size_t strlcpy(char *destination, const char *source, size_t size) {
+  size_t len = strlen(source), n = len < size - 1 ? len : size - 1;
+  memcpy(destination, source, n); destination[n] = 0; return len;
+}
+BOOL FetchIMAPStatusBatch(struct Connection *conn, int *number,
+                          struct IMAPUIDMapping *const mappings[], size_t count,
+                          struct IMAPStatusFetchBatch *batch) {
+  (void)conn; (void)number; (void)batch;
+  assert(count == 1 && mappings[0]->uid == 42); return TRUE;
+}
+const struct IMAPStatusFetchResult *FindIMAPStatusFetchResult(
+    const struct IMAPStatusFetchBatch *batch, unsigned long uid) {
+  (void)batch; assert(uid == 42); return &status;
+}
+BOOL VerifyIMAPDraftCandidate(struct Connection *conn, int *number, unsigned long validity,
+                              const struct IMAPUploadRecord *candidate,
+                              const struct IMAPStatusFetchResult *result, struct TempFile *expected) {
+  (void)conn; (void)number;
+  assert(validity == 7 && candidate->uid == 42 && result == &status && expected == &comparison);
+  return verified;
+}
+void DeleteConnection(struct Connection *conn) { assert(conn == &connection); }
+int main(void) {
+  struct MailServerNode server = {0};
+  const char *key = "abcdefghijkl.001,";
+  no_remote = TRUE;
+  assert(!DiscardIMAPDraftMail(&server, "Drafts", "Trash", 1, 2, key));
+  assert(ends == 1 && !connections && !marks && !moves);
+  no_remote = FALSE; verified = FALSE;
+  assert(!DiscardIMAPDraftMail(&server, "Drafts", "Trash", 1, 2, key));
+  assert(ends == 2 && connections == 1 && !marks && !moves);
+  verified = TRUE; fail_mark = TRUE;
+  assert(!DiscardIMAPDraftMail(&server, "Drafts", "Trash", 1, 2, key));
+  assert(ends == 3 && marks == 1 && !moves);
+  fail_mark = FALSE; move_success = FALSE;
+  assert(!DiscardIMAPDraftMail(&server, "Drafts", "Trash", 1, 2, key));
+  assert(ends == 4 && marks == 2 && moves == 1);
+  move_success = TRUE;
+  assert(!DiscardIMAPDraftMail(&server, "Drafts", "Trash", 1, 2, key));
+  assert(ends == 5 && marks == 3 && moves == 2);
+  return 0;
+}
 '''
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "test.c"
-            path.write_text(harness + source[start:end])
+            executable = pathlib.Path(tmp) / "test"
+            path.write_text(harness + source[start:end] + main)
             subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
-                            "-fsyntax-only", str(path)], check=True)
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
 
     def test_move_requires_capability_matching_uidvalidity_and_server_success(self):
         source = (ROOT / "src/tcp/imap.c").read_text()

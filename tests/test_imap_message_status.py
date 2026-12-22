@@ -503,6 +503,7 @@ static struct Mail *messageIDMatch;
 static struct IMAPUploadRecord uploadRecord;
 static struct IMAPUploadRecord draftUploadRecord;
 static enum IMAPDraftDiscardStatus discardInspection;
+static int draftMoveMarks;
 static struct IMAPUIDMapping uploadMapping;
 static struct TempFile sentFile;
 static struct TempFile localDraftFile;
@@ -587,6 +588,13 @@ static enum IMAPDraftDiscardStatus InspectIMAPDraftDiscard(
       if(item->phase == IMAP_UPLOAD_CONFIRMED) *candidate = item;
     }
   return discardInspection;
+}
+static BOOL SaveUncertainIMAPDraftMove(const struct Folder *f, const struct MailServerNode *s,
+                                       struct IMAPUploadQueue *q, struct IMAPUploadRecord *record) {
+  (void)f; (void)s; (void)q;
+  assert(record == &uploadRecord);
+  draftMoveMarks++;
+  return TRUE;
 }
 static BOOL GetIMAPDraftSnapshotPath(const struct Folder *f, const struct MailServerNode *s,
                                      const struct IMAPUploadQueue *q, const char *key,
@@ -957,6 +965,15 @@ int main(void) {
     assert(ProcessIMAPSyncRequest(&req) && req.trashLock);
     assert(IsIMAPFolderSyncing(&destination));
     assert(!ProcessIMAPSyncRequest(&req));
+    req.operation = IMAP_SYNC_MARK_DRAFT_MOVE;
+    req.selectedUidValidity = 8;
+    assert(!ProcessIMAPSyncRequest(&req) && !draftMoveMarks);
+    req.selectedUidValidity = 7; req.uid = 43;
+    assert(!ProcessIMAPSyncRequest(&req) && !draftMoveMarks);
+    req.uid = 42; destination.imapSyncGeneration++;
+    assert(!ProcessIMAPSyncRequest(&req) && !draftMoveMarks);
+    destination.imapSyncGeneration--;
+    assert(ProcessIMAPSyncRequest(&req) && draftMoveMarks == 1);
     req.operation = IMAP_SYNC_END;
     assert(ProcessIMAPSyncRequest(&req));
     assert(!IsIMAPMailUploadInProgress(&localDraft));

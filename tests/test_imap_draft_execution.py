@@ -42,7 +42,7 @@ typedef long IPTR;
 enum IMAPAppendStatus {
   IMAP_APPEND_NOT_ATTEMPTED, IMAP_APPEND_REJECTED, IMAP_APPEND_UNKNOWN, IMAP_APPEND_CONFIRMED
 };
-enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED, IMAP_UPLOAD_CANCELLED };
+enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED, IMAP_UPLOAD_CANCELLED, IMAP_UPLOAD_MOVE_UNCERTAIN };
 enum IMAPUploadQueueKind { IMAP_UPLOAD_QUEUE_SENT, IMAP_UPLOAD_QUEUE_DRAFT };
 enum IMAPDraftUploadReadiness {
   IMAP_DRAFT_UPLOAD_INVALID, IMAP_DRAFT_UPLOAD_READY, IMAP_DRAFT_UPLOAD_WAIT_PREDECESSOR,
@@ -332,6 +332,17 @@ int main(void) {
     syncRequest.server = &server;
     syncRequest.lockedFolder = &folder;
     delete_count = 0;
+    {
+      struct IMAPUploadRecord barrier = {0};
+      barrier.phase = IMAP_UPLOAD_MOVE_UNCERTAIN;
+      strcpy(barrier.draftKey, current->draftKey);
+      barrier.next = queue.records;
+      queue.records = &barrier;
+      assert(PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current, TRUE));
+      assert(delete_count == 0 && current->previousRevision == 1 &&
+             on_disk("abcdefghijkl.001,") != NULL);
+      queue.records = barrier.next;
+    }
     fail_delete = 1;
     assert(!PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current, TRUE));
     assert(on_disk("abcdefghijkl.001,") != NULL &&
