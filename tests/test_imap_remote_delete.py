@@ -10,6 +10,69 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPRemoteDeleteTest(unittest.TestCase):
+    def test_discard_worker_compiles_with_status_fetch_signature(self):
+        source = (ROOT / "src/tcp/imap.c").read_text()
+        start = source.index("BOOL DiscardIMAPDraftMail(")
+        end = source.index("\nint MoveIMAPMessagesToTrash(", start)
+        harness = r'''
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+typedef int BOOL;
+typedef long IPTR;
+#define TRUE 1
+#define FALSE 0
+#define SIZE_PATHFILE 512
+#define IMAP_UPLOAD_CONFIRMED 1
+#define IMAP_SYNC_BEGIN 1
+#define IMAP_SYNC_END 2
+#define IMAP_SYNC_PREPARE_DRAFT_DISCARD 3
+#define IMAP_SYNC_DRAFT_DISCARD_NO_REMOTE 4
+#define IMAP_SYNC_LOCK_DISCARD_TRASH 5
+#define IMAP_SYNC_UPLOAD_SELECTED 6
+#define IMAP_SYNC_COMPLETE_DRAFT_DISCARD 7
+struct MailServerNode;
+struct Connection;
+struct TempFile;
+struct IMAPSelection { unsigned long uidValidity, uidNext; };
+struct IMAPCapabilityData { BOOL moveSupported, idleSupported; };
+struct IMAPUIDMapping { unsigned long uid; char filenameKey[18]; };
+struct IMAPUploadRecord { int phase; unsigned long uid, uidValidity; };
+struct IMAPStatusFetchBatch { int unused; };
+struct IMAPStatusFetchResult;
+struct IMAPSyncRequest {
+  struct MailServerNode *server;
+  const char *mailbox, *discardTrashMailbox;
+  int folderID, trashFolderID;
+  char draftDiscardKey[18], delimiter, discardTrashDelimiter;
+  unsigned long uid, uidValidity, selectedUidValidity;
+  struct TempFile *comparisonFile;
+};
+IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *, int);
+struct Connection *ConnectToIMAPServer(struct MailServerNode *, int *);
+BOOL SendIMAPCommand(struct Connection *, int *, const char *, BOOL,
+                     BOOL (*)(const char *, void *), void *);
+BOOL CollectIMAPCapabilities(const char *, void *);
+BOOL ReadSelectionInfo(const char *, void *);
+BOOL AppendQuotedString(char **, size_t *, const char *, BOOL);
+size_t strlcpy(char *, const char *, size_t);
+BOOL FetchIMAPStatusBatch(struct Connection *, int *,
+                          struct IMAPUIDMapping *const [], size_t,
+                          struct IMAPStatusFetchBatch *);
+const struct IMAPStatusFetchResult *FindIMAPStatusFetchResult(
+    const struct IMAPStatusFetchBatch *, unsigned long);
+BOOL VerifyIMAPDraftCandidate(struct Connection *, int *, unsigned long,
+                              const struct IMAPUploadRecord *,
+                              const struct IMAPStatusFetchResult *, struct TempFile *);
+void DeleteConnection(struct Connection *);
+BOOL SyncIMAPFolder(struct MailServerNode *, const char *, char, int);
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.c"
+            path.write_text(harness + source[start:end])
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            "-fsyntax-only", str(path)], check=True)
+
     def test_move_requires_capability_matching_uidvalidity_and_server_success(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         start = source.index("struct IMAPCapabilityData\n")

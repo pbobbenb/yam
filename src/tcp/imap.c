@@ -4881,6 +4881,8 @@ BOOL DiscardIMAPDraftMail(struct MailServerNode *server,
   struct IMAPSelection selection = {0, 0};
   struct IMAPCapabilityData capabilities = {FALSE, FALSE};
   struct IMAPUIDMapping mapping;
+  struct IMAPUIDMapping *mappingPointer = &mapping;
+  struct IMAPUploadRecord candidate;
   struct IMAPStatusFetchBatch fetchBatch;
   const struct IMAPStatusFetchResult *status;
   char command[SIZE_PATHFILE + 64];
@@ -4946,7 +4948,7 @@ BOOL DiscardIMAPDraftMail(struct MailServerNode *server,
   memset(&mapping, 0, sizeof(mapping));
   mapping.uid = prepare.uid;
   strlcpy(mapping.filenameKey, draftKey, sizeof(mapping.filenameKey));
-  if(FetchIMAPStatusBatch(conn, &commandNumber, &mapping, 1, &fetchBatch) == FALSE)
+  if(FetchIMAPStatusBatch(conn, &commandNumber, &mappingPointer, 1, &fetchBatch) == FALSE)
     goto out;
   status = FindIMAPStatusFetchResult(&fetchBatch, prepare.uid);
   memset(&candidate, 0, sizeof(candidate));
