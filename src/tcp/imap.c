@@ -4500,7 +4500,7 @@ static BOOL StoreIMAPFetchLiteral(const char *line, void *data)
   char *end;
   unsigned long literalSize;
 
-  if(line[0] != '*' || strstr(line, " FETCH ") == NULL)
+  if(line[0] != '*' || strcasestr(line, " FETCH ") == NULL)
     return TRUE;
   ReadIMAPMessageFlags(line, fetch);
   if(fetch->foundLiteral == TRUE)
@@ -4576,24 +4576,73 @@ static BOOL CollectIMAPStatusFlags(const char *line, void *data)
 {
   struct IMAPStatusFetchBatch *batch = data;
   struct IMAPFetchData fetch;
-  const char *uidText;
+  const char *cursor;
+  const char *flagsText = NULL;
   char *end;
-  unsigned long uid;
+  unsigned long uid = 0;
+  unsigned int depth = 1;
+  unsigned int brackets = 0;
   size_t i;
+  BOOL quoted = FALSE;
+  BOOL escaped = FALSE;
+  BOOL foundUID = FALSE;
   BOOL requested = FALSE;
 
   memset(&fetch, 0, sizeof(fetch));
 
-  if(line[0] != '*' || strstr(line, " FETCH ") == NULL)
+  if(line[0] != '*' || (cursor = strcasestr(line, " FETCH ")) == NULL)
     return TRUE;
-  if((uidText = strcasestr(line, "UID ")) == NULL ||
-     !isdigit((unsigned char)uidText[4]))
+  cursor += 7;
+  if(*cursor++ != '(')
     return FALSE;
 
-  errno = 0;
-  uid = strtoul(uidText + 4, &end, 10);
-  if(errno == ERANGE || end == uidText + 4)
+  while(*cursor != '\0' && depth != 0)
+  {
+    if(quoted == TRUE)
+    {
+      if(escaped == TRUE)
+        escaped = FALSE;
+      else if(*cursor == '\\')
+        escaped = TRUE;
+      else if(*cursor == '"')
+        quoted = FALSE;
+    }
+    else if(*cursor == '"')
+      quoted = TRUE;
+    else if(*cursor == '[')
+      brackets++;
+    else if(*cursor == ']' && brackets != 0)
+      brackets--;
+    else if(brackets == 0 && *cursor == '(')
+      depth++;
+    else if(brackets == 0 && *cursor == ')')
+      depth--;
+    else if(brackets == 0 && depth == 1 &&
+            (cursor[-1] == '(' || isspace((unsigned char)cursor[-1])))
+    {
+      if(strnicmp(cursor, "UID ", 4) == 0)
+      {
+        if(foundUID == TRUE || !isdigit((unsigned char)cursor[4]))
+          return FALSE;
+        errno = 0;
+        uid = strtoul(cursor + 4, &end, 10);
+        if(errno == ERANGE || uid == 0 || (uid & ~0xffffffffUL) != 0 ||
+           (*end != ')' && !isspace((unsigned char)*end)))
+          return FALSE;
+        foundUID = TRUE;
+      }
+      else if(strnicmp(cursor, "FLAGS (", 7) == 0)
+      {
+        if(flagsText != NULL)
+          return FALSE;
+        flagsText = cursor;
+      }
+    }
+    cursor++;
+  }
+  if(depth != 0 || brackets != 0 || quoted == TRUE || foundUID == FALSE)
     return FALSE;
+
   for(i = 0; i < batch->requestedCount; i++)
     if(batch->requested[i]->uid == uid)
     {
@@ -4602,14 +4651,14 @@ static BOOL CollectIMAPStatusFlags(const char *line, void *data)
     }
   if(requested == FALSE)
     return TRUE;
-  if(batch->count >= IMAP_UID_BATCH_SIZE)
+  if(flagsText == NULL || batch->count >= IMAP_UID_BATCH_SIZE)
     return FALSE;
 
   for(i = 0; i < batch->count; i++)
     if(batch->results[i].uid == uid)
       return FALSE;
 
-  ReadIMAPMessageFlags(line, &fetch);
+  ReadIMAPMessageFlags(flagsText, &fetch);
   batch->results[batch->count].uid = uid;
   batch->results[batch->count].statusFlags = fetch.statusFlags;
   batch->results[batch->count].isDraft = fetch.isDraft;

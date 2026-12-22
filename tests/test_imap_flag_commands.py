@@ -49,7 +49,7 @@ struct IMAPStatusFetchBatch {
 };
 static char commands[8][128];
 static int commandCount;
-static BOOL sendUnsolicited, noFetchResponse;
+static BOOL sendUnsolicited, noFetchResponse, lowercaseFetch;
 static int SendLineToHost(struct Connection *conn, const char *line) {
   (void)conn;
   assert(commandCount < 8);
@@ -69,7 +69,9 @@ static BOOL ReadIMAPResponse(struct Connection *conn, const char *tag,
       snprintf(line, sizeof(line), "* 9 FETCH (UID 99 FLAGS (\\Flagged))");
       assert(handler(line, data));
     }
-    snprintf(line, sizeof(line), "* 1 FETCH (UID 42 FLAGS (\\Seen \\Answered \\Draft))");
+    snprintf(line, sizeof(line), lowercaseFetch ?
+             "* 1 fetch (uid 42 flags (\\Seen \\Answered \\Draft))" :
+             "* 1 FETCH (UID 42 FLAGS (\\Seen \\Answered \\Draft))");
     return handler(line, data);
   }
   assert(tag[0] == 'A');
@@ -100,6 +102,35 @@ int main(void) {
   assert(FetchIMAPStatusBatch(&conn, &command, mappings, 2, &emptyBatch));
   assert(emptyBatch.count == 0 &&
          !strcmp(commands[3], "A004 UID FETCH 7,42 (UID FLAGS)\r\n"));
+
+  noFetchResponse = FALSE; lowercaseFetch = TRUE;
+  assert(FetchIMAPStatusBatch(&conn, &command, mappings, 2, &batch));
+  result = FindIMAPStatusFetchResult(&batch, 42);
+  assert(result && result->statusFlags == (SFLAG_READ | SFLAG_REPLIED) && result->isDraft);
+
+  batch.count = 0;
+  assert(CollectIMAPStatusFlags("* 1 fEtCh (uId 42 fLaGs (\\sEeN \\dRaFt))\r\n", &batch));
+  result = FindIMAPStatusFetchResult(&batch, 42);
+  assert(result && result->statusFlags == SFLAG_READ && result->isDraft);
+
+  batch.count = 0;
+  assert(CollectIMAPStatusFlags("* 1 FETCH (FLAGS ($UID 7 \\Draft) UID 42)\r\n", &batch));
+  assert(batch.count == 1 && FindIMAPStatusFetchResult(&batch, 42)->isDraft &&
+         FindIMAPStatusFetchResult(&batch, 7) == NULL);
+
+  batch.count = 0;
+  assert(CollectIMAPStatusFlags(
+      "* 1 FETCH (BODY[HEADER.FIELDS (UID 7)] \"UID 7\" UID 42 FLAGS ())\r\n", &batch));
+  assert(batch.count == 1 && FindIMAPStatusFetchResult(&batch, 42) &&
+         FindIMAPStatusFetchResult(&batch, 7) == NULL);
+
+  batch.count = 0;
+  assert(!CollectIMAPStatusFlags("* 1 FETCH (UID 42 FLAGS (\\Seen)\r\n", &batch));
+  assert(!CollectIMAPStatusFlags("* 1 FETCH (UID 42)\r\n", &batch));
+  assert(!CollectIMAPStatusFlags("* 1 FETCH (UID 42x FLAGS ())\r\n", &batch));
+  assert(!CollectIMAPStatusFlags("* 1 FETCH (UID 42 UID 7 FLAGS ())\r\n", &batch));
+  assert(!CollectIMAPStatusFlags("* 1 FETCH (FLAGS (\\Seen))\r\n", &batch));
+  assert(batch.count == 0);
   return 0;
 }
 '''

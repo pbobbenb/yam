@@ -233,7 +233,7 @@ struct Connection { int offset; };
 struct TempFile { FILE *FP; char Filename[128]; };
 struct IMAPSyncRequest { const char *tempPath; unsigned int statusFlags; BOOL markAsNew, delivered; };
 static const char message[] = "Subject: x\r\n\r\nFull body\r\n";
-static int fail_read, no_literal, deliveries, cleanup;
+static int fail_read, no_literal, deliveries, cleanup, lowercase_fetch;
 static struct TempFile *OpenTempFile(const char *mode) {
   struct TempFile *temp = calloc(1, sizeof(*temp)); assert(temp);
   strcpy(temp->Filename, "imap-message.tmp");
@@ -256,7 +256,9 @@ static BOOL ReadIMAPResponse(struct Connection *c, const char *tag,
                              BOOL (*handler)(const char *, void *), void *data) {
   char line[128]; (void)c; (void)tag;
   if (no_literal) return TRUE;
-  snprintf(line, sizeof(line), "* 1 FETCH (FLAGS (\\Seen \\Flagged) BODY[] {%lu}",
+  snprintf(line, sizeof(line), lowercase_fetch ?
+           "* 1 fetch (FLAGS (\\Seen \\Flagged) BODY[] {%lu}" :
+           "* 1 FETCH (FLAGS (\\Seen \\Flagged) BODY[] {%lu}",
            (unsigned long)strlen(message));
   return handler(line, data);
 }
@@ -277,12 +279,15 @@ int main(void) {
   int command = 1;
   assert(FetchIMAPMessage(&conn, &command, &req, 5, TRUE));
   assert(deliveries == 1 && cleanup == 1 && req.tempPath == NULL);
+  conn.offset = 0; lowercase_fetch = 1;
+  assert(FetchIMAPMessage(&conn, &command, &req, 5, TRUE));
+  assert(deliveries == 2 && cleanup == 2 && req.tempPath == NULL);
   conn.offset = 0; fail_read = 1;
   assert(!FetchIMAPMessage(&conn, &command, &req, 6, TRUE));
-  assert(deliveries == 1 && cleanup == 2);
+  assert(deliveries == 2 && cleanup == 3);
   fail_read = 0; no_literal = 1;
   assert(FetchIMAPMessage(&conn, &command, &req, 7, TRUE));
-  assert(deliveries == 1 && cleanup == 2);
+  assert(deliveries == 2 && cleanup == 3);
   return 0;
 }
 '''
