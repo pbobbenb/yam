@@ -1083,15 +1083,16 @@ BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
   return FALSE;
 }
 
-BOOL CancelPendingIMAPDraftUploads(const struct Folder *folder,
-                                   const struct MailServerNode *server,
-                                   const char *mailbox, const char *draftKey)
+enum IMAPDraftCancellationResult CancelPendingIMAPDraftUploads(
+    const struct Folder *folder, const struct MailServerNode *server,
+    const char *mailbox, const char *draftKey)
 {
   struct IMAPUploadQueue queue;
   struct IMAPUploadRecord *record;
   char backup[SIZE_PATHFILE];
   BOOL changed = FALSE;
   BOOL cancelled = FALSE;
+  BOOL remoteRemains = FALSE;
   BOOL backupExists;
   BOOL result = FALSE;
 
@@ -1099,11 +1100,13 @@ BOOL CancelPendingIMAPDraftUploads(const struct Folder *folder,
      IsIMAPFolderSyncing(folder) ||
      ValidIMAPDraftUploadDetails(draftKey, 1, 0, 0, 0) == FALSE ||
      LoadIMAPDraftUploadQueue(folder, server, mailbox, &queue) == FALSE)
-    return FALSE;
+    return IMAP_DRAFT_CANCEL_ERROR;
 
   for(record = queue.records; record != NULL; record = record->next)
     if(strcmp(record->draftKey, draftKey) == 0)
     {
+      struct IMAPUploadRecord *predecessor;
+
       if(record->phase == IMAP_UPLOAD_PENDING)
       {
         record->phase = IMAP_UPLOAD_CANCELLED;
@@ -1111,6 +1114,18 @@ BOOL CancelPendingIMAPDraftUploads(const struct Folder *folder,
       }
       if(record->phase == IMAP_UPLOAD_CANCELLED)
         cancelled = TRUE;
+      if(record->phase == IMAP_UPLOAD_UNCERTAIN || record->phase == IMAP_UPLOAD_CONFIRMED ||
+         record->previousUid != 0)
+        remoteRemains = TRUE;
+      if(record->previousRevision != 0)
+      {
+        for(predecessor = queue.records; predecessor != NULL; predecessor = predecessor->next)
+          if(strcmp(predecessor->draftKey, draftKey) == 0 &&
+             predecessor->revision == record->previousRevision)
+            break;
+        if(predecessor == NULL)
+          remoteRemains = TRUE;
+      }
     }
 
   result = changed == FALSE || SaveIMAPUploadQueue(folder, server, &queue);
@@ -1126,7 +1141,9 @@ BOOL CancelPendingIMAPDraftUploads(const struct Folder *folder,
     }
   }
   FreeIMAPUploadQueue(&queue);
-  return result;
+  if(result == FALSE)
+    return IMAP_DRAFT_CANCEL_ERROR;
+  return remoteRemains ? IMAP_DRAFT_CANCEL_REMOTE_REMAINS : IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE;
 }
 
 BOOL IsIMAPDraftSnapshotName(const char *filename)

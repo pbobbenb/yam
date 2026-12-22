@@ -42,6 +42,9 @@ typedef int BOOL;
 #define IMAP_DRAFT_SNAPSHOT_INTENT ".imd-pending"
 #define W(...) ((void)0)
 enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED, IMAP_UPLOAD_CANCELLED };
+enum IMAPDraftCancellationResult {
+  IMAP_DRAFT_CANCEL_ERROR, IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE, IMAP_DRAFT_CANCEL_REMOTE_REMAINS
+};
 enum IMAPUploadQueueKind { IMAP_UPLOAD_QUEUE_SENT, IMAP_UPLOAD_QUEUE_DRAFT };
 enum IMAPDraftUploadReadiness {
   IMAP_DRAFT_UPLOAD_INVALID, IMAP_DRAFT_UPLOAD_READY, IMAP_DRAFT_UPLOAD_WAIT_PREDECESSOR,
@@ -169,9 +172,15 @@ int main(void) {
     fail_backup_delete = 1;
     assert(!CancelPendingIMAPDraftUploads(&cancelled, &server, "Drafts", two));
     fail_backup_delete = 0;
-    assert(CancelPendingIMAPDraftUploads(&cancelled, &server, "Drafts", two));
+    assert(CancelPendingIMAPDraftUploads(&cancelled, &server, "Drafts", two) ==
+           IMAP_DRAFT_CANCEL_REMOTE_REMAINS);
     assert(!FileExists("cancelstore/.imap-draft-upload.bak"));
-    assert(CancelPendingIMAPDraftUploads(&cancelled, &server, "Drafts", two));
+    assert(CancelPendingIMAPDraftUploads(&cancelled, &server, "Drafts", two) ==
+           IMAP_DRAFT_CANCEL_REMOTE_REMAINS);
+    assert(CancelPendingIMAPDraftUploads(&cancelled, &server, "Drafts", one) ==
+           IMAP_DRAFT_CANCEL_REMOTE_REMAINS);
+    assert(CancelPendingIMAPDraftUploads(&cancelled, &server, "Drafts", three) ==
+           IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE);
     assert(LoadIMAPDraftUploadQueue(&cancelled, &server, "Drafts", &reloaded));
     for(item = reloaded.records; item; item = item->next) {
       if(item->phase == IMAP_UPLOAD_CANCELLED) cancelledCount++;
@@ -187,6 +196,32 @@ int main(void) {
     assert(Rename("cancelstore/saved-journal", "cancelstore/.imap-draft-upload"));
     assert(!QueueIMAPDraftSnapshot(&cancelled, &server, "Drafts", two, 0, 0, source, snapshotKey));
     fclose(source);
+  }
+
+  {
+    struct Folder pendingFolder = {"pendingstore", "17:imap.example:alice", "Drafts", FALSE};
+    struct IMAPUploadQueue initial, reloaded;
+    assert(!mkdir("pendingstore", 0700));
+    assert(LoadIMAPDraftUploadQueue(&pendingFolder, &server, "Drafts", &initial));
+    assert(SetIMAPDraftUploadRecord(&initial, one, two, 1, 0, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
+    assert(SaveIMAPUploadQueue(&pendingFolder, &server, &initial));
+    FreeIMAPUploadQueue(&initial);
+    assert(CancelPendingIMAPDraftUploads(&pendingFolder, &server, "Drafts", two) ==
+           IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE);
+    assert(CancelPendingIMAPDraftUploads(&pendingFolder, &server, "Drafts", two) ==
+           IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE);
+    assert(LoadIMAPDraftUploadQueue(&pendingFolder, &server, "Drafts", &reloaded));
+    assert(reloaded.records && reloaded.records->phase == IMAP_UPLOAD_CANCELLED);
+    assert(SetIMAPDraftUploadRecord(&reloaded, three, four, 1, 0, 7, 42,
+                                    IMAP_UPLOAD_PENDING, 0, 0));
+    assert(SetIMAPDraftUploadRecord(&reloaded, four, one, 2, 1, 0, 0,
+                                    IMAP_UPLOAD_PENDING, 0, 0));
+    assert(SaveIMAPUploadQueue(&pendingFolder, &server, &reloaded));
+    FreeIMAPUploadQueue(&reloaded);
+    assert(CancelPendingIMAPDraftUploads(&pendingFolder, &server, "Drafts", four) ==
+           IMAP_DRAFT_CANCEL_REMOTE_REMAINS);
+    assert(CancelPendingIMAPDraftUploads(&pendingFolder, &server, "Drafts", one) ==
+           IMAP_DRAFT_CANCEL_REMOTE_REMAINS);
   }
 
   {

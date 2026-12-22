@@ -101,6 +101,13 @@ enum IMAPUploadExecutionStatus
   IMAP_UPLOAD_EXECUTION_CANCELLED
 };
 
+enum IMAPDraftCancellationResult
+{
+  IMAP_DRAFT_CANCEL_ERROR,
+  IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE,
+  IMAP_DRAFT_CANCEL_REMOTE_REMAINS
+};
+
 struct IMAPDeleteItem
 {
   unsigned long uid;
@@ -276,11 +283,13 @@ BOOL LoadIMAPDraftUploadQueue(const struct Folder *folder, const struct MailServ
                               const char *mailbox, struct IMAPUploadQueue *queue);
 BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
                          const struct IMAPUploadQueue *queue);
-// Main thread only. Refuses a busy folder; uncertain and confirmed uploads and
-// all snapshots are retained. FALSE can still leave records cancelled on disk.
-BOOL CancelPendingIMAPDraftUploads(const struct Folder *folder,
-                                   const struct MailServerNode *server,
-                                   const char *mailbox, const char *draftKey);
+// Main thread only. The caller must establish the draft's identity and check
+// every relevant journal. A busy folder is refused. Uncertain and confirmed
+// uploads, predecessor UIDs and all snapshots are retained; ERROR can still persist cancellation.
+// NO_KNOWN_REMOTE applies only to this journal, not to unrecorded server copies.
+enum IMAPDraftCancellationResult CancelPendingIMAPDraftUploads(
+    const struct Folder *folder, const struct MailServerNode *server,
+    const char *mailbox, const char *draftKey);
 BOOL IsIMAPDraftSnapshotName(const char *filename);
 // Call on the main thread; a busy destination is rejected. Keep the source stable.
 // The source is copied verbatim, including any XPK compression or encryption.
