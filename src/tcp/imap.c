@@ -4075,7 +4075,6 @@ BOOL RemoveIMAPDraftAfterSend(struct MailServerNode *server,
   struct IMAPDeleteBatch *batch;
   IPTR beginResult;
   BOOL moved = FALSE;
-  BOOL result = FALSE;
   char accountKey[SIZE_PATHFILE], name[SIZE_NAME];
 
   if(server == NULL || draftMailbox == NULL || draftMailbox[0] == '\0' ||
@@ -4094,6 +4093,16 @@ BOOL RemoveIMAPDraftAfterSend(struct MailServerNode *server,
     return FALSE;
   if(SendIMAPSyncRequest(&prepare, IMAP_SYNC_PREPARE_DRAFT_SEND_CLEANUP) == TRUE &&
      prepare.uid != 0 && prepare.uidValidity != 0)
+  {
+    // The MOVE operation acquires its own folder lock; release this one first.
+  }
+  else
+  {
+    prepare.uid = 0;
+  }
+  if(SendIMAPSyncRequest(&prepare, IMAP_SYNC_END) != TRUE)
+    return FALSE;
+  if(prepare.uid != 0)
   {
     if((batch = calloc(1, sizeof(*batch))) != NULL)
     {
@@ -4114,8 +4123,6 @@ BOOL RemoveIMAPDraftAfterSend(struct MailServerNode *server,
       free(batch);
     }
   }
-  if(SendIMAPSyncRequest(&prepare, IMAP_SYNC_END) != TRUE)
-    return FALSE;
   if(moved == FALSE)
     return FALSE;
 
@@ -4125,12 +4132,11 @@ BOOL RemoveIMAPDraftAfterSend(struct MailServerNode *server,
   prepare.folderID = draftFolderID;
   strlcpy(prepare.draftCleanupKey, draftKey, sizeof(prepare.draftCleanupKey));
   beginResult = SendIMAPSyncRequest(&prepare, IMAP_SYNC_BEGIN);
-  if(beginResult == TRUE &&
-     SendIMAPSyncRequest(&prepare, IMAP_SYNC_COMPLETE_DRAFT_SEND_CLEANUP) == TRUE)
-    result = TRUE;
+  if(beginResult == TRUE)
+    SendIMAPSyncRequest(&prepare, IMAP_SYNC_COMPLETE_DRAFT_SEND_CLEANUP);
   if(SendIMAPSyncRequest(&prepare, IMAP_SYNC_END) != TRUE)
-    result = FALSE;
-  return result;
+    W(DBF_NET, "could not release the IMAP draft cleanup folder lock");
+  return moved;
 }
 
 // The caller must retain the mail and keep the server configuration stable.

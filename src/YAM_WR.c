@@ -1330,20 +1330,22 @@ BOOL WriteOutMessage(struct Compose *comp)
     EmitHeader(fh, "X-YAM-MailAccount", buf, comp->codeset);
   }
 
-  if(comp->DraftMail != NULL && comp->DraftMail->Folder != NULL &&
-     comp->DraftMail->Folder->imapMailbox[0] != '\0' &&
-     comp->DraftMail->Folder->imapAccountKey[0] != '\0')
+  if(comp->DraftMail != NULL)
   {
     char draftFile[18];
     strlcpy(draftFile, comp->DraftMail->MailFile, sizeof(draftFile));
     draftFile[17] = '\0';
-    EmitHeader(fh, "X-YAM-Draft-Account", comp->DraftMail->Folder->imapAccountKey, comp->codeset);
-    EmitHeader(fh, "X-YAM-Draft-Mailbox", comp->DraftMail->Folder->imapMailbox, comp->codeset);
     EmitHeader(fh, "X-YAM-Draft-File", draftFile, comp->codeset);
-  }
-  else if(comp->DraftMail != NULL && comp->Identity != NULL &&
-          comp->Identity->incomingType == MST_IMAP &&
-          comp->Identity->incomingServerID != 0)
+    if(comp->DraftMail->Folder != NULL &&
+       comp->DraftMail->Folder->imapMailbox[0] != '\0' &&
+       comp->DraftMail->Folder->imapAccountKey[0] != '\0')
+    {
+      EmitHeader(fh, "X-YAM-Draft-Account", comp->DraftMail->Folder->imapAccountKey, comp->codeset);
+      EmitHeader(fh, "X-YAM-Draft-Mailbox", comp->DraftMail->Folder->imapMailbox, comp->codeset);
+    }
+    else if(comp->Identity != NULL &&
+            comp->Identity->incomingType == MST_IMAP &&
+            comp->Identity->incomingServerID != 0)
   {
     struct MailServerNode *server;
     char accountKey[SIZE_PATHFILE], name[SIZE_NAME];

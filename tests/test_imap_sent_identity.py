@@ -39,6 +39,11 @@ class IMAPSentIdentityTest(unittest.TestCase):
         self.assertIn("IMAP_SYNC_COMPLETE_DRAFT_SEND_CLEANUP", imap)
         self.assertIn("draftCleanupKey", imap)
         self.assertIn("MoveIMAPMessagesToTrash(server, batch) == TRUE", imap)
+        self.assertIn("DeleteLocalDraftAfterSend(tn->draftFile)", smtp)
+        send_cleanup = imap[imap.index("BOOL RemoveIMAPDraftAfterSend("):
+                           imap.index("// The caller must retain the mail", imap.index("BOOL RemoveIMAPDraftAfterSend("))]
+        self.assertLess(send_cleanup.index("IMAP_SYNC_END"),
+                        send_cleanup.index("MoveIMAPMessagesToTrash(server, batch)"))
 
     def test_server_draft_double_click_opens_a_confirmed_copy(self):
         source = (ROOT / "src/mui/MainMailList.c").read_text()
