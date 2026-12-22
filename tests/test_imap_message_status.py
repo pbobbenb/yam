@@ -307,6 +307,12 @@ int main(void) {
                              source.index("typedef BOOL (*IMAPResponseHandler)")]
         implementation = source[source.index("static BOOL IMAPLocalFileExists("):
                                 source.index("static IPTR SendIMAPSyncRequest(")]
+        cleanup = source[source.index("static BOOL CleanAbsentIMAPFinalDraftSnapshot("):
+                         source.index("// All operations in this function")]
+        implementation = implementation.replace(
+            cleanup, "static int final_cleanup_calls;\n"
+                     "static BOOL CleanAbsentIMAPFinalDraftSnapshot(struct IMAPSyncRequest *request)\n"
+                     "{ (void)request; final_cleanup_calls++; return TRUE; }\n\n")
         harness = r'''
 #include <assert.h>
 #include <stdio.h>
@@ -669,6 +675,11 @@ int main(void) {
   assert(IsIMAPFolderSyncing(&folder));
   concurrent.operation = IMAP_SYNC_BEGIN;
   assert(ProcessIMAPSyncRequest(&concurrent) == IMAP_SYNC_BUSY);
+  req.operation = IMAP_SYNC_CLEAN_LOCAL_DRAFT_SNAPSHOT;
+  assert(ProcessIMAPSyncRequest(&req) && final_cleanup_calls == 1);
+  req.lockedFolder = &destination;
+  assert(!ProcessIMAPSyncRequest(&req) && final_cleanup_calls == 1);
+  req.lockedFolder = &folder;
   {
     struct Mail draft = { .sflags = SFLAG_READ | SFLAG_MARKED, .Folder = &folder };
     strcpy(draft.MailFile, "draft-file-key-12");

@@ -21,7 +21,7 @@ class IMAPDraftExecutionTest(unittest.TestCase):
         prune_end = source.index("\n}\n", prune_start) + 3
         prune = source[prune_start:prune_end]
         retry = source[source.index("struct IMAPDraftHistoryEntry\n"):
-                       source.index("///\n// read UIDVALIDITY", prune_end)]
+                       source.index("static BOOL IsFinalIMAPDraftSnapshot(", prune_end)]
         harness = r'''
 #include <assert.h>
 #include <ctype.h>

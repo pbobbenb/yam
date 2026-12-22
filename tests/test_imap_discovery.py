@@ -111,12 +111,18 @@ static size_t disk_count;
 static BOOL missing_local, restore_failed, restore_without_literal;
 static int restore_fetches;
 static struct Folder folder;
-static int cleanup_calls, draft_cleanup_calls, draft_cleanup_failure;
+static int cleanup_calls, draft_cleanup_calls, draft_cleanup_failure, final_cleanup_calls;
 static BOOL RetryAbsentIMAPDraftHistory(struct Connection *conn, int *number,
                                        struct IMAPSyncRequest *request, unsigned long validity) {
   assert(conn && number && request->lockedFolder == &folder && validity == 123);
   draft_cleanup_calls++;
   return !draft_cleanup_failure;
+}
+static BOOL RetryAbsentIMAPFinalDraftSnapshots(struct Connection *conn, int *number,
+                                                struct IMAPSyncRequest *request, unsigned long validity) {
+  assert(conn && number && request->lockedFolder == &folder && validity == 123);
+  final_cleanup_calls++;
+  return TRUE;
 }
 static BOOL LoadIMAPUploadQueue(const struct Folder *f, const struct MailServerNode *s,
                                 const char *mailbox, struct IMAPUploadQueue *queue) {
@@ -375,10 +381,13 @@ int main(void) {
   assert(restore_fetches == 4 && !missing_local && !disk_map_rebuilding);
   folder.imapIconType = FT_DRAFTS; draft_cleanup_failure = TRUE;
   assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
-  assert(draft_cleanup_calls == 1);
+  assert(draft_cleanup_calls == 1 && final_cleanup_calls == 0);
+  draft_cleanup_failure = FALSE;
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(draft_cleanup_calls == 2 && final_cleanup_calls == 1);
   folder.imapIconType = 0;
   assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
-  assert(draft_cleanup_calls == 1);
+  assert(draft_cleanup_calls == 2 && final_cleanup_calls == 1);
   return 0;
 }
 '''

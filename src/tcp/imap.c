@@ -140,6 +140,7 @@ enum IMAPSyncOperation
   IMAP_SYNC_UPLOAD_MAP,
   IMAP_SYNC_UPLOAD_DRAFT_MAP,
   IMAP_SYNC_PREPARE_DRAFT_COMPARE,
+  IMAP_SYNC_CLEAN_LOCAL_DRAFT_SNAPSHOT,
   IMAP_SYNC_UPLOAD_CONFIRM_RETRY,
   IMAP_SYNC_END
 };
@@ -2369,6 +2370,80 @@ out:
   return success;
 }
 
+static BOOL IsFinalIMAPDraftSnapshot(const struct IMAPUploadQueue *queue,
+                                     const struct IMAPUploadRecord *record,
+                                     unsigned long uidValidity)
+{
+  const struct IMAPUploadRecord *other;
+
+  if(queue == NULL || queue->kind != IMAP_UPLOAD_QUEUE_DRAFT || record == NULL ||
+     record->phase != IMAP_UPLOAD_CONFIRMED || record->uid == 0 ||
+     uidValidity == 0 || record->uidValidity != uidValidity ||
+     record->previousRevision != 0 || record->previousUidValidity != 0 ||
+     record->previousUid != 0)
+    return FALSE;
+  for(other = queue->records; other != NULL; other = other->next)
+    if(other != record && strcmp(other->draftKey, record->draftKey) == 0)
+      return FALSE;
+  return TRUE;
+}
+
+static BOOL RetryAbsentIMAPFinalDraftSnapshots(struct Connection *conn, int *commandNumber,
+                                                struct IMAPSyncRequest *request,
+                                                unsigned long selectedUidValidity)
+{
+  struct IMAPUploadQueue queue;
+  struct IMAPUploadRecord *next;
+  BOOL success = TRUE;
+
+  if(LoadIMAPDraftUploadQueue(request->lockedFolder, request->server,
+                              request->mailbox, &queue) == FALSE)
+    return FALSE;
+  request->selectedUidValidity = selectedUidValidity;
+  next = queue.records;
+  while(next != NULL)
+  {
+    struct IMAPUIDMapping mappings[IMAP_UID_BATCH_SIZE];
+    struct IMAPUIDMapping *mappingPointers[IMAP_UID_BATCH_SIZE];
+    struct IMAPUploadRecord *records[IMAP_UID_BATCH_SIZE];
+    struct IMAPStatusFetchBatch batch;
+    size_t count = 0;
+    size_t i;
+
+    while(next != NULL && count < IMAP_UID_BATCH_SIZE)
+    {
+      struct IMAPUploadRecord *record = next;
+      next = next->next;
+      if(IsFinalIMAPDraftSnapshot(&queue, record, selectedUidValidity))
+      {
+        memset(&mappings[count], 0, sizeof(mappings[count]));
+        mappings[count].uid = record->uid;
+        mappingPointers[count] = &mappings[count];
+        records[count++] = record;
+      }
+    }
+    if(count == 0)
+      continue;
+    if(FetchIMAPStatusBatch(conn, commandNumber, mappingPointers, count, &batch) == FALSE)
+    {
+      success = FALSE;
+      break;
+    }
+    for(i = 0; i < count; i++)
+      if(FindIMAPStatusFetchResult(&batch, records[i]->uid) == NULL)
+      {
+        strlcpy(request->draftSnapshotKey, records[i]->filenameKey,
+                sizeof(request->draftSnapshotKey));
+        request->uid = records[i]->uid;
+        request->uidValidity = records[i]->uidValidity;
+        if(SendIMAPSyncRequest(request, IMAP_SYNC_CLEAN_LOCAL_DRAFT_SNAPSHOT) != TRUE)
+          success = FALSE;
+      }
+  }
+  FreeIMAPUploadQueue(&queue);
+  return success;
+}
+
 ///
 // read UIDVALIDITY and UIDNEXT from SELECT responses
 static BOOL ReadSelectionInfo(const char *line, void *data)
@@ -2973,6 +3048,139 @@ static struct TempFile *PrepareIMAPDraftSnapshot(const struct Folder *folder, co
   return temp;
 }
 
+static BOOL CleanAbsentIMAPFinalDraftSnapshot(struct IMAPSyncRequest *request)
+{
+  struct IMAPUploadQueue queue;
+  struct IMAPUploadRecord **link;
+  struct IMAPUploadRecord *record;
+  struct Folder *localFolder;
+  struct MailNode *node;
+  struct Mail *mail = NULL;
+  char snapshotPath[SIZE_PATHFILE];
+  char localPath[SIZE_PATHFILE];
+  char unpackedPath[SIZE_PATHFILE];
+  char mailFile[SIZE_MFILE];
+  char *sourcePath = NULL;
+  FILE *localFile = NULL;
+  FILE *snapshotFile = NULL;
+  unsigned int matches = 0;
+  BOOL unpacked = FALSE;
+  BOOL same = FALSE;
+  BOOL result = TRUE;
+  BOOL exists;
+
+  if(request == NULL || request->lock == NULL || request->lockedFolder == NULL ||
+     request->lockedFolder->imapIconType != FT_DRAFTS ||
+     request->uid == 0 || request->uidValidity == 0 ||
+     request->uidValidity != request->selectedUidValidity ||
+     request->state.uidValidity != request->selectedUidValidity ||
+     LoadIMAPDraftUploadQueue(request->lockedFolder, request->server,
+                              request->mailbox, &queue) == FALSE)
+    return FALSE;
+  for(link = &queue.records; *link != NULL; link = &(*link)->next)
+    if(strcmp((*link)->filenameKey, request->draftSnapshotKey) == 0)
+      break;
+  record = *link;
+  if(record == NULL || !IsFinalIMAPDraftSnapshot(&queue, record, request->uidValidity) ||
+     record->uid != request->uid)
+    goto out;
+  if(GetIMAPDraftSnapshotPath(request->lockedFolder, request->server, &queue,
+                              record->filenameKey, snapshotPath, sizeof(snapshotPath)) == FALSE)
+  {
+    result = FALSE;
+    goto out;
+  }
+
+  localFolder = FO_GetFolderByType(FT_DRAFTS, NULL);
+  if(localFolder == NULL || localFolder == request->lockedFolder)
+    goto out;
+  if(MA_GetIndex(localFolder) == FALSE)
+  {
+    result = FALSE;
+    goto out;
+  }
+  LockMailListShared(localFolder->messages);
+  ForEachMailNode(localFolder->messages, node)
+    if(strncmp(node->mail->MailFile, record->draftKey, 17) == 0)
+    {
+      mail = node->mail;
+      matches++;
+    }
+  if(matches == 1 && mail->Folder == localFolder)
+    ReferenceMail(mail);
+  else
+    mail = NULL;
+  UnlockMailList(localFolder->messages);
+  if(mail == NULL)
+    goto out;
+
+  strlcpy(mailFile, mail->MailFile, sizeof(mailFile));
+  GetMailFile(localPath, sizeof(localPath), localFolder, mail);
+  if((sourcePath = StartUnpack(localPath, unpackedPath, localFolder)) == NULL)
+  {
+    result = FALSE;
+    goto out;
+  }
+  unpacked = strcmp(localPath, sourcePath) != 0;
+  if((localFile = fopen(sourcePath, "rb")) == NULL ||
+     (snapshotFile = fopen(snapshotPath, "rb")) == NULL)
+  {
+    result = FALSE;
+    goto out;
+  }
+  same = IMAPFilesMatch(localFile, snapshotFile);
+  if(fclose(localFile) != 0)
+    result = FALSE;
+  localFile = NULL;
+  if(fclose(snapshotFile) != 0)
+    result = FALSE;
+  snapshotFile = NULL;
+  if(result == FALSE)
+    goto out;
+  if(same == FALSE)
+  {
+    W(DBF_NET, "local draft differs from its final IMAP snapshot or could not be compared");
+    goto out;
+  }
+  if(FO_GetFolderByType(FT_DRAFTS, NULL) != localFolder ||
+     mail->Folder != localFolder || MailExists(mail, localFolder) == FALSE ||
+     strcmp(mailFile, mail->MailFile) != 0)
+    goto out;
+
+  *link = record->next;
+  record->next = NULL;
+  if(SaveIMAPUploadQueue(request->lockedFolder, request->server, &queue) == FALSE)
+  {
+    record->next = queue.records;
+    queue.records = record;
+    result = FALSE;
+    goto out;
+  }
+  if(DeleteFile(snapshotPath) == DOSFALSE &&
+     (IMAPLocalFileExists(snapshotPath, &exists) == FALSE || exists == TRUE))
+  {
+    record->next = queue.records;
+    queue.records = record;
+    if(SaveIMAPUploadQueue(request->lockedFolder, request->server, &queue) == FALSE)
+      W(DBF_NET, "could not retain an IMAP draft snapshot after cleanup failure");
+    result = FALSE;
+    goto out;
+  }
+  free(record);
+
+out:
+  if(localFile != NULL && fclose(localFile) != 0)
+    result = FALSE;
+  if(snapshotFile != NULL && fclose(snapshotFile) != 0)
+    result = FALSE;
+  if(unpacked)
+    FinishUnpack(sourcePath);
+  if(mail != NULL)
+    DereferenceMail(mail);
+  FreeIMAPUploadQueue(&queue);
+  return result;
+}
+
 // All operations in this function are performed on the main thread.
 int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
 {
@@ -3220,6 +3428,9 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
 
   if(request->lock == NULL || folder->imapSyncGeneration != request->folderGeneration)
     return FALSE;
+
+  if(request->operation == IMAP_SYNC_CLEAN_LOCAL_DRAFT_SNAPSHOT)
+    return request->lockedFolder == folder && CleanAbsentIMAPFinalDraftSnapshot(request);
 
   if(request->operation == IMAP_SYNC_PREPARE_SENT)
   {
@@ -5109,10 +5320,13 @@ static int SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode
       goto out;
   }
 
-  if(IMAP_DRAFT_UPLOADS_ENABLED == TRUE &&
-     request.lockedFolder->imapIconType == FT_DRAFTS &&
-     RetryAbsentIMAPDraftHistory(conn, commandNumber, &request, selection.uidValidity) == FALSE)
-    W(DBF_NET, "could not retry cleanup of absent IMAP draft revisions");
+  if(IMAP_DRAFT_UPLOADS_ENABLED == TRUE && request.lockedFolder->imapIconType == FT_DRAFTS)
+  {
+    if(RetryAbsentIMAPDraftHistory(conn, commandNumber, &request, selection.uidValidity) == FALSE)
+      W(DBF_NET, "could not retry cleanup of absent IMAP draft revisions");
+    else if(RetryAbsentIMAPFinalDraftSnapshots(conn, commandNumber, &request, selection.uidValidity) == FALSE)
+      W(DBF_NET, "could not retry cleanup of final IMAP draft snapshots");
+  }
 
   {
     struct IMAPUploadQueue queue;
