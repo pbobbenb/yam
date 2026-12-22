@@ -1080,17 +1080,75 @@ BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
   return FALSE;
 }
 
+enum IMAPDraftDiscardStatus InspectIMAPDraftDiscard(
+    const struct IMAPUploadQueue *queue, const char *draftKey,
+    const struct IMAPUploadRecord **candidate)
+{
+  const struct IMAPUploadRecord *record;
+  const struct IMAPUploadRecord *confirmed = NULL;
+  BOOL matched = FALSE;
+
+  if(candidate == NULL)
+    return IMAP_DRAFT_DISCARD_BLOCKED;
+  *candidate = NULL;
+  if(queue == NULL || queue->kind != IMAP_UPLOAD_QUEUE_DRAFT ||
+     ValidIMAPDraftUploadDetails(draftKey, 1, 0, 0, 0) == FALSE)
+    return IMAP_DRAFT_DISCARD_BLOCKED;
+
+  for(record = queue->records; record != NULL; record = record->next)
+  {
+    const struct IMAPUploadRecord *predecessor;
+
+    if(strcmp(record->draftKey, draftKey) != 0)
+      continue;
+    matched = TRUE;
+    if(ValidIMAPUploadRecord(record->filenameKey, record->phase,
+                             record->uidValidity, record->uid) == FALSE ||
+       ValidIMAPDraftUploadDetails(record->draftKey, record->revision,
+                                   record->previousRevision, record->previousUidValidity,
+                                   record->previousUid) == FALSE ||
+       record->previousUid != 0 || record->phase == IMAP_UPLOAD_PENDING ||
+       record->phase == IMAP_UPLOAD_UNCERTAIN)
+      return IMAP_DRAFT_DISCARD_BLOCKED;
+
+    if(record->previousRevision != 0)
+    {
+      for(predecessor = queue->records; predecessor != NULL; predecessor = predecessor->next)
+        if(strcmp(predecessor->draftKey, draftKey) == 0 &&
+           predecessor->revision == record->previousRevision)
+          break;
+      if(predecessor == NULL ||
+         (record->phase == IMAP_UPLOAD_CONFIRMED &&
+          predecessor->phase != IMAP_UPLOAD_CONFIRMED))
+        return IMAP_DRAFT_DISCARD_BLOCKED;
+    }
+
+    if(record->phase == IMAP_UPLOAD_CONFIRMED)
+    {
+      if(record->uid == 0 || confirmed != NULL)
+        return IMAP_DRAFT_DISCARD_BLOCKED;
+      confirmed = record;
+    }
+  }
+  if(matched == FALSE)
+    return IMAP_DRAFT_DISCARD_NOT_FOUND;
+  if(confirmed == NULL)
+    return IMAP_DRAFT_DISCARD_NO_REMOTE;
+  *candidate = confirmed;
+  return IMAP_DRAFT_DISCARD_CANDIDATE;
+}
+
 enum IMAPDraftCancellationResult CancelPendingIMAPDraftUploads(
     const struct Folder *folder, const struct MailServerNode *server,
     const char *mailbox, const char *draftKey)
 {
   struct IMAPUploadQueue queue;
   struct IMAPUploadRecord *record;
+  const struct IMAPUploadRecord *candidate;
+  enum IMAPDraftDiscardStatus inspection;
   char backup[SIZE_PATHFILE];
   BOOL changed = FALSE;
   BOOL cancelled = FALSE;
-  BOOL matched = FALSE;
-  BOOL remoteRemains = FALSE;
   BOOL backupExists;
   BOOL result = FALSE;
 
@@ -1103,9 +1161,6 @@ enum IMAPDraftCancellationResult CancelPendingIMAPDraftUploads(
   for(record = queue.records; record != NULL; record = record->next)
     if(strcmp(record->draftKey, draftKey) == 0)
     {
-      struct IMAPUploadRecord *predecessor;
-
-      matched = TRUE;
       if(record->phase == IMAP_UPLOAD_PENDING)
       {
         record->phase = IMAP_UPLOAD_CANCELLED;
@@ -1113,20 +1168,9 @@ enum IMAPDraftCancellationResult CancelPendingIMAPDraftUploads(
       }
       if(record->phase == IMAP_UPLOAD_CANCELLED)
         cancelled = TRUE;
-      if(record->phase == IMAP_UPLOAD_UNCERTAIN || record->phase == IMAP_UPLOAD_CONFIRMED ||
-         record->previousUid != 0)
-        remoteRemains = TRUE;
-      if(record->previousRevision != 0)
-      {
-        for(predecessor = queue.records; predecessor != NULL; predecessor = predecessor->next)
-          if(strcmp(predecessor->draftKey, draftKey) == 0 &&
-             predecessor->revision == record->previousRevision)
-            break;
-        if(predecessor == NULL)
-          remoteRemains = TRUE;
-      }
     }
 
+  inspection = InspectIMAPDraftDiscard(&queue, draftKey, &candidate);
   result = changed == FALSE || SaveIMAPUploadQueue(folder, server, &queue);
   if(result && cancelled)
   {
@@ -1142,9 +1186,10 @@ enum IMAPDraftCancellationResult CancelPendingIMAPDraftUploads(
   FreeIMAPUploadQueue(&queue);
   if(result == FALSE)
     return IMAP_DRAFT_CANCEL_ERROR;
-  if(matched == FALSE)
+  if(inspection == IMAP_DRAFT_DISCARD_NOT_FOUND)
     return IMAP_DRAFT_CANCEL_NOT_FOUND;
-  return remoteRemains ? IMAP_DRAFT_CANCEL_REMOTE_REMAINS : IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE;
+  return inspection == IMAP_DRAFT_DISCARD_NO_REMOTE ?
+         IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE : IMAP_DRAFT_CANCEL_REMOTE_REMAINS;
 }
 
 BOOL IsIMAPDraftSnapshotName(const char *filename)

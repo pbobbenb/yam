@@ -46,6 +46,10 @@ enum IMAPDraftCancellationResult {
   IMAP_DRAFT_CANCEL_ERROR, IMAP_DRAFT_CANCEL_NOT_FOUND,
   IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE, IMAP_DRAFT_CANCEL_REMOTE_REMAINS
 };
+enum IMAPDraftDiscardStatus {
+  IMAP_DRAFT_DISCARD_BLOCKED, IMAP_DRAFT_DISCARD_NOT_FOUND,
+  IMAP_DRAFT_DISCARD_NO_REMOTE, IMAP_DRAFT_DISCARD_CANDIDATE
+};
 enum IMAPUploadQueueKind { IMAP_UPLOAD_QUEUE_SENT, IMAP_UPLOAD_QUEUE_DRAFT };
 enum IMAPDraftUploadReadiness {
   IMAP_DRAFT_UPLOAD_INVALID, IMAP_DRAFT_UPLOAD_READY, IMAP_DRAFT_UPLOAD_WAIT_PREDECESSOR,
@@ -139,6 +143,44 @@ int main(void) {
   int count, saw_one, saw_two, saw_three, saw_four;
   unsigned long previousUid;
   FILE *fh;
+
+  {
+    struct IMAPUploadQueue selection = {0};
+    struct IMAPUploadRecord *first, *second;
+    const struct IMAPUploadRecord *candidate = NULL;
+
+    selection.kind = IMAP_UPLOAD_QUEUE_DRAFT;
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_NOT_FOUND);
+    assert(candidate == NULL);
+    assert(SetIMAPDraftUploadRecord(&selection, one, two, 1, 0, 0, 0,
+                                    IMAP_UPLOAD_PENDING, 0, 0));
+    first = selection.records;
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_BLOCKED);
+    first->phase = IMAP_UPLOAD_CANCELLED;
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_NO_REMOTE);
+    first->phase = IMAP_UPLOAD_CONFIRMED;
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_BLOCKED);
+    first->uidValidity = 7; first->uid = 42;
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_CANDIDATE);
+    assert(candidate == first);
+    assert(SetIMAPDraftUploadRecord(&selection, three, two, 2, 1, 0, 0,
+                                    IMAP_UPLOAD_UNCERTAIN, 0, 0));
+    second = selection.records;
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_BLOCKED);
+    assert(candidate == NULL);
+    second->phase = IMAP_UPLOAD_CANCELLED;
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_CANDIDATE);
+    assert(candidate == first);
+    second->phase = IMAP_UPLOAD_CONFIRMED; second->uidValidity = 7; second->uid = 43;
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_BLOCKED);
+    second->phase = IMAP_UPLOAD_CANCELLED; second->uidValidity = second->uid = 0;
+    second->revision = 3; second->previousRevision = 2;
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_BLOCKED);
+    second->previousRevision = 0; second->previousUidValidity = 7; second->previousUid = 99;
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_BLOCKED);
+    assert(InspectIMAPDraftDiscard(&selection, two, NULL) == IMAP_DRAFT_DISCARD_BLOCKED);
+    FreeIMAPUploadQueue(&selection);
+  }
 
   {
     struct Folder cancelled = {"cancelstore", "17:imap.example:alice", "Drafts", FALSE};

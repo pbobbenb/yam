@@ -109,6 +109,14 @@ enum IMAPDraftCancellationResult
   IMAP_DRAFT_CANCEL_REMOTE_REMAINS
 };
 
+enum IMAPDraftDiscardStatus
+{
+  IMAP_DRAFT_DISCARD_BLOCKED,
+  IMAP_DRAFT_DISCARD_NOT_FOUND,
+  IMAP_DRAFT_DISCARD_NO_REMOTE,
+  IMAP_DRAFT_DISCARD_CANDIDATE
+};
+
 struct IMAPDeleteItem
 {
   unsigned long uid;
@@ -292,6 +300,12 @@ BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
 enum IMAPDraftCancellationResult CancelPendingIMAPDraftUploads(
     const struct Folder *folder, const struct MailServerNode *server,
     const char *mailbox, const char *draftKey);
+// The candidate remains owned by the queue. A candidate is not permission to
+// move it: the worker must still verify the selected UIDVALIDITY, draft flag,
+// server content, and association with the local draft while holding locks.
+enum IMAPDraftDiscardStatus InspectIMAPDraftDiscard(
+    const struct IMAPUploadQueue *queue, const char *draftKey,
+    const struct IMAPUploadRecord **candidate);
 BOOL IsIMAPDraftSnapshotName(const char *filename);
 // Call on the main thread; a busy destination is rejected. Keep the source stable.
 // The source is copied verbatim, including any XPK compression or encryption.
