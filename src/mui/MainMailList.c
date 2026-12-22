@@ -42,6 +42,8 @@
 #include "YAM_error.h"
 #include "YAM_find.h"
 #include "YAM_mainFolder.h"
+#include "YAM_utilities.h"
+#include "YAM_write.h"
 
 #include "mui/ImageArea.h"
 
@@ -1029,9 +1031,7 @@ OVERLOAD(MUIM_DeleteShortHelp)
 
 /* Private Methods */
 /// DECLARE(DoubleClicked)
-// if the user double-clicked in the mail list we either
-// have to open the message in a read window or if it is currently in
-// the outgoing folder we open it for editing.
+// Open drafts for editing and other messages for reading.
 DECLARE(DoubleClicked) // LONG entryNum
 {
   ENTER();
@@ -1047,6 +1047,30 @@ DECLARE(DoubleClicked) // LONG entryNum
       // in case the folder is the "drafts" folder
       // we edit the mail instead.
       DoMethod(_app(obj), MUIM_CallHook, &MA_NewMessageHook, NMM_EDIT, 0);
+    }
+    else if(isCustomFolder(folder) && folder->imapIconType == FT_DRAFTS &&
+            folder->imapMailbox[0] != '\0' && folder->imapAccountKey[0] != '\0')
+    {
+      struct Mail *mail = NULL;
+
+      DoMethod(obj, MUIM_NList_GetEntry, msg->entryNum, &mail);
+      if(mail != NULL && mail->Folder == folder)
+      {
+        ReferenceMail(mail);
+        if(MUI_Request(_app(obj), _win(obj), MUIF_NONE, tr(MSG_MA_ConfirmReq),
+                       tr(MSG_YesNoReq2), tr(MSG_CO_IMAP_DRAFT_EDIT_COPY)) != 0)
+        {
+          struct Folder *current = GetCurrentFolder();
+
+          if(current == folder && mail->Folder == current && MailExists(mail, current))
+            NewEditMailWindow(mail, 0);
+          else
+            ER_NewError(tr(MSG_CO_IMAP_DRAFT_EDIT_UNAVAILABLE));
+        }
+        DereferenceMail(mail);
+      }
+      else
+        ER_NewError(tr(MSG_CO_IMAP_DRAFT_EDIT_UNAVAILABLE));
     }
     else
     {

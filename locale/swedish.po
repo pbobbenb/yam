@@ -11687,6 +11687,14 @@ msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_WARNING (2623//)"
 msgid "YAM could not confirm the server draft upload. Check the server before retrying."
 msgstr "YAM kunde inte bekräfta uppladdningen av utkastet till servern. Kontrollera servern innan du försöker igen."
 
+msgctxt "MSG_CO_IMAP_DRAFT_EDIT_COPY (2624//)"
+msgid "This server draft will be opened as a new editable copy. Sending the copy will not change or remove the server draft. Continue?"
+msgstr "Serverutkastet öppnas som en ny redigerbar kopia. Serverutkastet ändras inte och tas inte bort när du skickar kopian. Vill du fortsätta?"
+
+msgctxt "MSG_CO_IMAP_DRAFT_EDIT_UNAVAILABLE (2625//)"
+msgid "The selected server draft is no longer available in the current folder. Try again."
+msgstr "Det valda serverutkastet är inte längre tillgängligt i den aktuella mappen. Försök igen."
+
 #. FOLDER
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_WARNING (2598//)"
 msgid ""

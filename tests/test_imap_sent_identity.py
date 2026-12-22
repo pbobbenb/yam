@@ -10,6 +10,147 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPSentIdentityTest(unittest.TestCase):
+    def test_server_draft_double_click_opens_a_confirmed_copy(self):
+        source = (ROOT / "src/mui/MainMailList.c").read_text()
+        start = source.index("  if(msg->entryNum >= 0)", source.index("DECLARE(DoubleClicked)"))
+        code = source[start:source.index("  RETURN(0);", start)]
+        writer = (ROOT / "src/YAM_WR.c").read_text()
+        start = writer.index("      if(isDraftsFolder(folder) == TRUE)",
+                             writer.index("struct WriteMailData *NewEditMailWindow("))
+        mode = writer[start:writer.index("      if((wmData = CreateWriteWindow", start)]
+        harness = r'''
+#include <assert.h>
+#include <stdarg.h>
+#include <stddef.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+#define FT_CUSTOM 0
+#define FT_DRAFTS 1
+#define FT_INCOMING 2
+#define MUIM_NList_GetEntry 1
+#define MUIM_CallHook 2
+#define MUIF_NONE 0
+#define MSG_MA_ConfirmReq 3
+#define MSG_YesNoReq2 4
+#define MSG_CO_IMAP_DRAFT_EDIT_COPY 5
+#define MSG_CO_IMAP_DRAFT_EDIT_UNAVAILABLE 6
+#define obj NULL
+#define _app(x) NULL
+#define _win(x) NULL
+#define tr(x) (x)
+enum NewMailMode { NMM_REDIRECT, NMM_EDIT, NMM_EDITASNEW };
+struct Folder { int Type, imapIconType; char imapMailbox[32], imapAccountKey[32]; };
+struct Mail { struct Folder *Folder; };
+struct ExtendedMail { BOOL Redirect; };
+struct Message { int entryNum; };
+#define isDraftsFolder(folder) ((folder) != NULL && (folder)->Type == FT_DRAFTS)
+#define isCustomFolder(folder) ((folder) != NULL && (folder)->Type == FT_CUSTOM)
+static int MA_NewMessageHook, MA_ReadMessageHook;
+static struct Folder *current, *switch_to;
+static struct Mail *entry;
+static int available, accepted, prompts, edits, reads, warnings, references, last_entry;
+static BOOL remove_during_request;
+static struct Folder *GetCurrentFolder(void) { return current; }
+static void DoMethod(void *target, int method, ...) {
+  va_list ap; const int *hook;
+  (void)target; va_start(ap, method);
+  if (method == MUIM_NList_GetEntry) {
+    struct Mail **out;
+    last_entry = va_arg(ap, int);
+    out = va_arg(ap, struct Mail **);
+    *out = entry;
+  } else {
+    assert(method == MUIM_CallHook);
+    hook = va_arg(ap, const int *);
+    if (hook == &MA_NewMessageHook) {
+      assert(va_arg(ap, int) == NMM_EDIT && va_arg(ap, int) == 0);
+      edits++;
+    } else {
+      assert(hook == &MA_ReadMessageHook);
+      reads++;
+    }
+  }
+  va_end(ap);
+}
+static void ReferenceMail(struct Mail *mail) { assert(mail == entry); references++; }
+static void DereferenceMail(struct Mail *mail) { assert(mail == entry && references == 1); references--; }
+static BOOL MailExists(struct Mail *mail, struct Folder *folder) {
+  assert(mail == entry && folder == current);
+  return available;
+}
+static void NewEditMailWindow(struct Mail *mail, int flags) {
+  assert(mail == entry && flags == 0 && references == 1 && available);
+  edits++;
+}
+static void ER_NewError(int message) {
+  assert(message == MSG_CO_IMAP_DRAFT_EDIT_UNAVAILABLE);
+  warnings++;
+}
+static int MUI_Request(void *app, void *win, int flags, int title, int buttons, int text) {
+  (void)app; (void)win;
+  assert(flags == MUIF_NONE && title == MSG_MA_ConfirmReq &&
+         buttons == MSG_YesNoReq2 && text == MSG_CO_IMAP_DRAFT_EDIT_COPY && references == 1);
+  prompts++;
+  if (switch_to != NULL) current = switch_to;
+  if (remove_during_request) available = FALSE;
+  return accepted;
+}
+static int mode_for(struct Folder *folder, struct ExtendedMail *email) {
+  enum NewMailMode newMailMode;
+'''
+        main = r'''
+  return newMailMode;
+}
+static void double_clicked(int index) {
+  struct Message message = { index }, *msg = &message;
+'''
+        main += code + r'''
+}
+int main(void) {
+  struct Folder local = { FT_DRAFTS, FT_DRAFTS, "", "" };
+  struct Folder remote = { FT_CUSTOM, FT_DRAFTS, "Drafts", "account" };
+  struct Folder normal = { FT_INCOMING, FT_INCOMING, "", "" };
+  struct Folder custom = { FT_CUSTOM, FT_DRAFTS, "", "" };
+  struct Mail mail = { &remote };
+  struct ExtendedMail email = { FALSE };
+  assert(mode_for(&remote, &email) == NMM_EDITASNEW);
+  assert(mode_for(&local, &email) == NMM_EDIT);
+  email.Redirect = TRUE;
+  assert(mode_for(&local, &email) == NMM_REDIRECT);
+
+  current = &local; double_clicked(0);
+  assert(edits == 1 && prompts == 0);
+  current = &normal; double_clicked(0);
+  current = &custom; double_clicked(0);
+  current = NULL; double_clicked(0);
+  assert(reads == 3 && prompts == 0);
+  current = &remote; entry = &mail; available = TRUE; accepted = FALSE;
+  double_clicked(12);
+  assert(prompts == 1 && edits == 1 && references == 0 && last_entry == 12);
+  accepted = TRUE; double_clicked(12);
+  assert(prompts == 2 && edits == 2 && references == 0);
+  switch_to = &normal; double_clicked(12);
+  assert(warnings == 1 && edits == 2 && references == 0);
+  switch_to = NULL; current = &remote; remove_during_request = TRUE;
+  double_clicked(12);
+  assert(warnings == 2 && edits == 2 && references == 0);
+  entry = NULL; double_clicked(12);
+  assert(warnings == 3 && edits == 2);
+  double_clicked(-1);
+  assert(warnings == 3 && edits == 2);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "draft-double-click.c"
+            executable = pathlib.Path(tmp) / "draft-double-click"
+            path.write_text(harness + mode + main)
+            subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                            "-Wdeclaration-after-statement",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_draft_worker_reports_upload_failures(self):
         source = (ROOT / "src/Threads.c").read_text()
         helper = source[source.index("static BOOL ShouldWarnIMAPDraftUpload("):
