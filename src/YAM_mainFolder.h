@@ -71,6 +71,9 @@ struct ExtendedMail
   struct Person *          FollowUpTo;     // ptr to an array of "Mail-Followup-To:" recipients
   struct Person *          MailReplyTo;    // ptr to an array of "Mail-Reply-To:" recipients
   char *                   extraHeaders;   // YAM internal headers (X-YAM-Header-...)
+  char                     DraftAccount[SIZE_PATHFILE];
+  char                     DraftMailbox[SIZE_PATHFILE];
+  char                     DraftFile[SIZE_MFILE];
   char *                   SenderInfo;
   char *                   messageID;      // the composed "Message-ID:" (only one MsgID)
   char *                   inReplyToMsgID; // the composed "In-Reply-To:" (a set of multiple IDs)

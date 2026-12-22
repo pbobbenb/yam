@@ -141,6 +141,8 @@ enum IMAPSyncOperation
   IMAP_SYNC_UPLOAD_DRAFT_MAP,
   IMAP_SYNC_PREPARE_DRAFT_COMPARE,
   IMAP_SYNC_CLEAN_LOCAL_DRAFT_SNAPSHOT,
+  IMAP_SYNC_PREPARE_DRAFT_SEND_CLEANUP,
+  IMAP_SYNC_COMPLETE_DRAFT_SEND_CLEANUP,
   IMAP_SYNC_UPLOAD_CONFIRM_RETRY,
   IMAP_SYNC_END
 };
@@ -183,6 +185,7 @@ struct IMAPSyncRequest
   const struct Mail *sentMail;
   struct TempFile *sentFile;
   char draftSnapshotKey[18];
+  char draftCleanupKey[18];
   unsigned int statusFlags;
   BOOL markAsNew;
   BOOL restoreMissing;
@@ -3432,6 +3435,81 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
   if(request->operation == IMAP_SYNC_CLEAN_LOCAL_DRAFT_SNAPSHOT)
     return request->lockedFolder == folder && CleanAbsentIMAPFinalDraftSnapshot(request);
 
+  if(request->operation == IMAP_SYNC_PREPARE_DRAFT_SEND_CLEANUP)
+  {
+    struct IMAPUploadQueue queue;
+    struct IMAPUploadRecord *record;
+    struct IMAPUploadRecord *latest = NULL;
+
+    if(request->draftCleanupKey[0] == '\0' ||
+       LoadIMAPDraftUploadQueue(folder, request->server, request->mailbox, &queue) == FALSE)
+      return FALSE;
+    for(record = queue.records; record != NULL; record = record->next)
+      if(strcmp(record->draftKey, request->draftCleanupKey) == 0 &&
+         record->phase == IMAP_UPLOAD_CONFIRMED && record->uid != 0 &&
+         (latest == NULL || record->revision > latest->revision))
+        latest = record;
+    if(latest == NULL || latest->uidValidity != request->state.uidValidity)
+    {
+      FreeIMAPUploadQueue(&queue);
+      return FALSE;
+    }
+    request->uid = latest->uid;
+    request->uidValidity = latest->uidValidity;
+    strlcpy(request->filenameKey, latest->draftKey, sizeof(request->filenameKey));
+    strlcpy(request->draftSnapshotKey, latest->filenameKey, sizeof(request->draftSnapshotKey));
+    FreeIMAPUploadQueue(&queue);
+    return TRUE;
+  }
+
+  if(request->operation == IMAP_SYNC_COMPLETE_DRAFT_SEND_CLEANUP)
+  {
+    struct IMAPUploadQueue queue;
+    struct IMAPUploadRecord **link;
+    BOOL changed = FALSE;
+    BOOL result = TRUE;
+
+    if(request->draftCleanupKey[0] == '\0' ||
+       LoadIMAPDraftUploadQueue(folder, request->server, request->mailbox, &queue) == FALSE)
+      return FALSE;
+    link = &queue.records;
+    while(*link != NULL)
+    {
+      struct IMAPUploadRecord *record = *link;
+      if(strcmp(record->draftKey, request->draftCleanupKey) == 0)
+      {
+        char name[sizeof(IMAP_DRAFT_SNAPSHOT_PREFIX) + 17];
+        char path[SIZE_PATHFILE];
+        BOOL exists;
+
+        snprintf(name, sizeof(name), "%s%s", IMAP_DRAFT_SNAPSHOT_PREFIX, record->filenameKey);
+        if(AddPath(path, folder->Fullpath, name, sizeof(path)) == NULL)
+        {
+          result = FALSE;
+          link = &record->next;
+          continue;
+        }
+        if(DeleteFile(path) == DOSFALSE &&
+           (IMAPLocalFileExists(path, &exists) == FALSE || exists == TRUE))
+        {
+          result = FALSE;
+          link = &record->next;
+          continue;
+        }
+        *link = record->next;
+        record->next = NULL;
+        free(record);
+        changed = TRUE;
+      }
+      else
+        link = &(*link)->next;
+    }
+    if(changed == TRUE && SaveIMAPUploadQueue(folder, request->server, &queue) == FALSE)
+      result = FALSE;
+    FreeIMAPUploadQueue(&queue);
+    return result;
+  }
+
   if(request->operation == IMAP_SYNC_PREPARE_SENT)
   {
     if(request->sentMail == NULL || request->sentMail->Folder != folder || request->sentFile != NULL)
@@ -3985,6 +4063,74 @@ static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *request, enum IMAPSyncOp
 {
   request->operation = operation;
   return PushMethodOnStackWait(G->App, 2, MUIM_YAMApplication_ProcessIMAPSyncRequest, request);
+}
+
+BOOL RemoveIMAPDraftAfterSend(struct MailServerNode *server,
+                              const char *draftMailbox, int draftFolderID,
+                              const char *draftKey,
+                              const char *trashMailbox, int trashFolderID,
+                              char draftDelimiter, char trashDelimiter)
+{
+  struct IMAPSyncRequest prepare;
+  struct IMAPDeleteBatch *batch;
+  IPTR beginResult;
+  BOOL moved = FALSE;
+  BOOL result = FALSE;
+  char accountKey[SIZE_PATHFILE], name[SIZE_NAME];
+
+  if(server == NULL || draftMailbox == NULL || draftMailbox[0] == '\0' ||
+     draftFolderID == 0 || draftKey == NULL || strlen(draftKey) != 17 ||
+     trashMailbox == NULL || trashMailbox[0] == '\0' || trashFolderID == 0)
+    return FALSE;
+  BuildIMAPFolderNames(server, "", accountKey, sizeof(accountKey), name, sizeof(name));
+
+  memset(&prepare, 0, sizeof(prepare));
+  prepare.server = server;
+  prepare.mailbox = draftMailbox;
+  prepare.folderID = draftFolderID;
+  strlcpy(prepare.draftCleanupKey, draftKey, sizeof(prepare.draftCleanupKey));
+  beginResult = SendIMAPSyncRequest(&prepare, IMAP_SYNC_BEGIN);
+  if(beginResult != TRUE)
+    return FALSE;
+  if(SendIMAPSyncRequest(&prepare, IMAP_SYNC_PREPARE_DRAFT_SEND_CLEANUP) == TRUE &&
+     prepare.uid != 0 && prepare.uidValidity != 0)
+  {
+    if((batch = calloc(1, sizeof(*batch))) != NULL)
+    {
+      batch->serverID = server->id;
+      batch->sourceFolderID = draftFolderID;
+      batch->trashFolderID = trashFolderID;
+      batch->manualMove = FALSE;
+      batch->sourceDelimiter = draftDelimiter;
+      batch->destinationDelimiter = trashDelimiter;
+      batch->count = 1;
+      strlcpy(batch->accountKey, accountKey, sizeof(batch->accountKey));
+      strlcpy(batch->sourceMailbox, draftMailbox, sizeof(batch->sourceMailbox));
+      strlcpy(batch->trashMailbox, trashMailbox, sizeof(batch->trashMailbox));
+      batch->items[0].uid = prepare.uid;
+      strlcpy(batch->items[0].mailFile, draftKey, sizeof(batch->items[0].mailFile));
+      if(MoveIMAPMessagesToTrash(server, batch) == TRUE)
+        moved = TRUE;
+      free(batch);
+    }
+  }
+  if(SendIMAPSyncRequest(&prepare, IMAP_SYNC_END) != TRUE)
+    return FALSE;
+  if(moved == FALSE)
+    return FALSE;
+
+  memset(&prepare, 0, sizeof(prepare));
+  prepare.server = server;
+  prepare.mailbox = draftMailbox;
+  prepare.folderID = draftFolderID;
+  strlcpy(prepare.draftCleanupKey, draftKey, sizeof(prepare.draftCleanupKey));
+  beginResult = SendIMAPSyncRequest(&prepare, IMAP_SYNC_BEGIN);
+  if(beginResult == TRUE &&
+     SendIMAPSyncRequest(&prepare, IMAP_SYNC_COMPLETE_DRAFT_SEND_CLEANUP) == TRUE)
+    result = TRUE;
+  if(SendIMAPSyncRequest(&prepare, IMAP_SYNC_END) != TRUE)
+    result = FALSE;
+  return result;
 }
 
 // The caller must retain the mail and keep the server configuration stable.

@@ -49,6 +49,9 @@ struct MailTransferNode
   struct MinNode node;      // required for placing it into "struct TR_ClassData"
   struct Mail *mail;        // pointer to the corresponding mail
   char *uidl;               // an unique identifier (UIDL) in case AvoidDuplicates is used
+  char draftAccountKey[SIZE_PATHFILE];
+  char draftMailbox[SIZE_PATHFILE];
+  char draftFile[SIZE_MFILE];
   ULONG tflags;             // transfer flags
   int position;             // current position of the mail in the GUI NList
   int index;                // the index value of the mail as told by a POP3 server
@@ -64,6 +67,7 @@ struct MailTransferNode
 #define TRF_GOT_DETAILS           (1<<4)  // details of this mail have been obtained
 #define TRF_REMOTE_FILTER_APPLIED (1<<5)  // the remote filters have been applied for this mail already
 #define TRF_IMAP_SENT_UPLOAD      (1<<6)  // upload the successfully sent copy after SMTP disconnects
+#define TRF_IMAP_DRAFT_CLEANUP    (1<<7)  // remove the confirmed server draft after SMTP success
 
 void InitMailTransferList(struct MailTransferList *tlist);
 void ClearMailTransferList(struct MailTransferList *tlist);

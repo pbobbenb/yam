@@ -200,6 +200,75 @@ static void UploadQueuedSentMailsToIMAP(struct TransferContext *tc, struct MailT
   }
 }
 
+static void CaptureIMAPDraftCleanupInfo(struct MailTransferNode *tn, struct Mail *mail,
+                                        struct Folder *outFolder)
+{
+  struct ExtendedMail *email;
+
+  if(tn == NULL || mail == NULL || outFolder == NULL)
+    return;
+  if((email = MA_ExamineMail(outFolder, mail->MailFile, TRUE)) != NULL)
+  {
+    strlcpy(tn->draftAccountKey, email->DraftAccount, sizeof(tn->draftAccountKey));
+    strlcpy(tn->draftMailbox, email->DraftMailbox, sizeof(tn->draftMailbox));
+    strlcpy(tn->draftFile, email->DraftFile, sizeof(tn->draftFile));
+    MA_FreeEMailStruct(email);
+  }
+}
+
+static void CleanupQueuedIMAPDraftsAfterSend(struct MailTransferList *transferList)
+{
+  struct MailTransferNode *tn;
+
+  ForEachMailTransferNode(transferList, tn)
+  {
+    struct MailServerNode *server;
+    struct Folder *draftFolder = NULL;
+    struct Folder *trashFolder = NULL;
+    struct FolderNode *node;
+
+    if(!isFlagSet(tn->tflags, TRF_IMAP_DRAFT_CLEANUP) ||
+       tn->draftAccountKey[0] == '\0' || tn->draftMailbox[0] == '\0' ||
+       tn->draftFile[0] == '\0')
+      continue;
+
+    server = NULL;
+    IterateList(&C->imapServerList, struct MailServerNode *, server)
+    {
+      char accountKey[SIZE_PATHFILE], name[SIZE_NAME];
+      BuildIMAPFolderNames(server, "", accountKey, sizeof(accountKey), name, sizeof(name));
+      if(strcmp(accountKey, tn->draftAccountKey) == 0)
+        break;
+    }
+    if(server == NULL)
+      continue;
+
+    LockFolderListShared(G->folders);
+    ForEachFolderNode(G->folders, node)
+    {
+      struct Folder *folder = node->folder;
+      if(folder != NULL && !isGroupFolder(folder) &&
+         folder->imapAccountKey[0] != '\0' &&
+         strcmp(folder->imapAccountKey, tn->draftAccountKey) == 0)
+      {
+        if(folder->imapIconType == FT_DRAFTS &&
+           strcmp(folder->imapMailbox, tn->draftMailbox) == 0)
+          draftFolder = folder;
+        else if(folder->imapIconType == FT_TRASH)
+          trashFolder = folder;
+      }
+    }
+    UnlockFolderList(G->folders);
+
+    if(draftFolder != NULL && trashFolder != NULL &&
+       RemoveIMAPDraftAfterSend(server, tn->draftMailbox, draftFolder->ID,
+                                tn->draftFile, trashFolder->imapMailbox,
+                                trashFolder->ID, draftFolder->imapDelimiter,
+                                trashFolder->imapDelimiter) == FALSE)
+      W(DBF_NET, "could not remove confirmed server draft after SMTP success");
+  }
+}
+
 /// SendSMTPCommand
 //  Sends a command to the SMTP server and returns the response message
 //  described in (RFC 2821)
@@ -1651,6 +1720,9 @@ BOOL SendMails(struct UserIdentityNode *uin, struct MailList *mailsToSend, enum 
                           case 1:
                           {
                             setStatusToSent(mail);
+                            CaptureIMAPDraftCleanupInfo(tn, mail, tc->outFolder);
+                            if(tn->draftAccountKey[0] != '\0')
+                              setFlag(tn->tflags, TRF_IMAP_DRAFT_CLEANUP);
                             if(PushMethodOnStackWait(G->App, 3, MUIM_YAMApplication_FilterMail, sentMailFilters, mail) == TRUE)
                             {
                               // the filter process did not move the mail, hence we do it now
@@ -1670,6 +1742,9 @@ BOOL SendMails(struct UserIdentityNode *uin, struct MailList *mailsToSend, enum 
                           case 2:
                           {
                             setStatusToSent(mail);
+                            CaptureIMAPDraftCleanupInfo(tn, mail, tc->outFolder);
+                            if(tn->draftAccountKey[0] != '\0')
+                              setFlag(tn->tflags, TRF_IMAP_DRAFT_CLEANUP);
                             if(PushMethodOnStackWait(G->App, 3, MUIM_YAMApplication_FilterMail, sentMailFilters, mail) == TRUE)
                             {
                               // the filter process did not delete the mail, hence we do it now
@@ -1715,6 +1790,7 @@ BOOL SendMails(struct UserIdentityNode *uin, struct MailList *mailsToSend, enum 
 
                 // AmiSSL's socket state is task-local; SMTP must be closed before IMAP opens.
                 UploadQueuedSentMailsToIMAP(tc, transferList);
+                CleanupQueuedIMAPDraftsAfterSend(transferList);
 
                 // if we got an error here, let's throw it
                 switch(err)

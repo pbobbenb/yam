@@ -4249,6 +4249,7 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
 
   comp.Mode = wmData->mode;
   comp.Identity = wmData->identity;
+  comp.DraftMail = wmData->draftMail;
 
   outfolder = FO_GetFolderByType(mode == WRITE_DRAFT ? FT_DRAFTS : FT_OUTGOING, NULL);
   D(DBF_MAIL, "outfolder '%s'", outfolder->Name);
@@ -4494,16 +4495,13 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
               {
                 if(mode == WRITE_SEND || mode == WRITE_QUEUE)
                 {
-                  // Never remove the local draft while its IMAP upload or move is still active.
-                  if(wmData->draftMail == NULL ||
-                     (!IsIMAPMailUploadInProgress(wmData->draftMail) &&
-                      !IsIMAPMailMoveInProgress(wmData->draftMail)))
-                    MA_DeleteSingle(wmData->draftMail, DELF_AT_ONCE);
+                  // The original draft is retained until send success or queue processing confirms its fate.
                 }
-
-                // remember the new mail as draft mail
-                wmData->draftMail = newMail;
-                D(DBF_MAIL, "new draft mail %08lx '%s'", wmData->draftMail, wmData->draftMail->MailFile);
+                else
+                {
+                  wmData->draftMail = newMail;
+                  D(DBF_MAIL, "new draft mail %08lx '%s'", wmData->draftMail, wmData->draftMail->MailFile);
+                }
               }
 
               // add the new mail to our newMailList if

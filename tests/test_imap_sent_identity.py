@@ -10,6 +10,36 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPSentIdentityTest(unittest.TestCase):
+    def test_confirmed_send_cleans_original_draft_after_smtp_disconnect(self):
+        write = (ROOT / "src/mui/WriteWindow.c").read_text()
+        compose = (ROOT / "src/YAM_WR.c").read_text()
+        smtp = (ROOT / "src/tcp/smtp.c").read_text()
+        imap = (ROOT / "src/tcp/imap.c").read_text()
+        transfer = (ROOT / "src/MailTransferList.h").read_text()
+        main_folder = (ROOT / "src/YAM_mainFolder.h").read_text()
+        parser = (ROOT / "src/YAM_MAf.c").read_text(encoding="latin1")
+        self.assertIn("char                     DraftAccount[SIZE_PATHFILE];", main_folder)
+        self.assertIn("char                     DraftMailbox[SIZE_PATHFILE];", main_folder)
+        self.assertIn("char                     DraftFile[SIZE_MFILE];", main_folder)
+        self.assertIn("x-yam-draft-account", parser)
+        self.assertIn("x-yam-draft-mailbox", parser)
+        self.assertIn("x-yam-draft-file", parser)
+        self.assertIn("comp.DraftMail = wmData->draftMail;", write)
+        self.assertIn("The original draft is retained until send success or queue processing confirms its fate.", write)
+        self.assertIn("X-YAM-Draft-Account", compose)
+        self.assertIn("X-YAM-Draft-Mailbox", compose)
+        self.assertIn("X-YAM-Draft-File", compose)
+        self.assertIn("draftFile[17] = '\\0';", compose)
+        self.assertIn("TRF_IMAP_DRAFT_CLEANUP", transfer)
+        self.assertIn("CaptureIMAPDraftCleanupInfo(tn, mail, tc->outFolder);", smtp)
+        self.assertLess(smtp.index("DisconnectFromHost(tc->conn);"),
+                        smtp.index("CleanupQueuedIMAPDraftsAfterSend(transferList);"))
+        self.assertIn("RemoveIMAPDraftAfterSend(server,", smtp)
+        self.assertIn("IMAP_SYNC_PREPARE_DRAFT_SEND_CLEANUP", imap)
+        self.assertIn("IMAP_SYNC_COMPLETE_DRAFT_SEND_CLEANUP", imap)
+        self.assertIn("draftCleanupKey", imap)
+        self.assertIn("MoveIMAPMessagesToTrash(server, batch) == TRUE", imap)
+
     def test_server_draft_double_click_opens_a_confirmed_copy(self):
         source = (ROOT / "src/mui/MainMailList.c").read_text()
         start = source.index("  if(msg->entryNum >= 0)", source.index("DECLARE(DoubleClicked)"))
@@ -443,8 +473,7 @@ int main(void) {
         self.assertIn("QueueIMAPDraftSnapshot(draftFolder, server", write)
         self.assertIn("DoAction(NULL, TA_UploadIMAPDraft", write)
         self.assertIn("IMAP_DRAFT_UPLOADS_ENABLED == FALSE || identity == NULL", write)
-        self.assertIn("!IsIMAPMailUploadInProgress(wmData->draftMail)", write)
-        self.assertIn("!IsIMAPMailMoveInProgress(wmData->draftMail)", write)
+        self.assertIn("The original draft is retained until send success or queue processing confirms its fate.", write)
         self.assertIn("!IsIMAPMailUploadInProgress(data->wmData->draftMail)", write)
         self.assertIn("!IsIMAPMailMoveInProgress(data->wmData->draftMail)", write)
         self.assertNotIn("MoveServerDraftToTrash(", write)
@@ -712,7 +741,8 @@ int main(void) {
     def test_sent_upload_waits_until_smtp_disconnect_and_only_uploads_successes(self):
         source = (ROOT / "src/tcp/smtp.c").read_text()
         start = source.index("static void UploadQueuedSentMailsToIMAP(")
-        code = source[start:source.index("/// SendSMTPCommand", start)]
+        end = source.index("static void CaptureIMAPDraftCleanupInfo(", start)
+        code = source[start:end]
         sending = source[source.index("BOOL SendMails("):]
         self.assertLess(sending.index("DisconnectFromHost(tc->conn);"),
                         sending.index("UploadQueuedSentMailsToIMAP(tc, transferList);"))

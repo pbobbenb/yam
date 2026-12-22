@@ -311,6 +311,11 @@ enum IMAPUploadExecutionStatus UploadIMAPDraftMail(
     const char *snapshotKey, struct IMAPAppendResult *result, BOOL *cleanupSucceeded);
 enum IMAPUploadExecutionStatus ProcessPendingIMAPDraftUploads(
     struct MailServerNode *server, const char *mailbox, int folderID);
+BOOL RemoveIMAPDraftAfterSend(struct MailServerNode *server,
+                              const char *draftMailbox, int draftFolderID,
+                              const char *draftKey,
+                              const char *trashMailbox, int trashFolderID,
+                              char draftDelimiter, char trashDelimiter);
 BOOL DiscoverIMAPMailboxes(struct MailServerNode *msn);
 BOOL SyncIMAPMailboxes(struct MailServerNode *msn);
 int SyncIMAPFolder(struct MailServerNode *msn, const char *mailbox, char delimiter, int folderID);

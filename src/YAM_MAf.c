@@ -2674,6 +2674,18 @@ struct ExtendedMail *MA_ExamineMail(const struct Folder *folder, const char *fil
       {
         strlcpy(mail->MailAccount, value, sizeof(mail->MailAccount));
       }
+      else if(stricmp(field, "x-yam-draft-account") == 0)
+      {
+        strlcpy(email->DraftAccount, value, sizeof(email->DraftAccount));
+      }
+      else if(stricmp(field, "x-yam-draft-mailbox") == 0)
+      {
+        strlcpy(email->DraftMailbox, value, sizeof(email->DraftMailbox));
+      }
+      else if(stricmp(field, "x-yam-draft-file") == 0)
+      {
+        strlcpy(email->DraftFile, value, sizeof(email->DraftFile));
+      }
       else if(deep == TRUE) // and if we end up here we check if we really have to go further
       {
         if(stricmp(field, "x-yam-options") == 0)

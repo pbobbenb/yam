@@ -1330,6 +1330,51 @@ BOOL WriteOutMessage(struct Compose *comp)
     EmitHeader(fh, "X-YAM-MailAccount", buf, comp->codeset);
   }
 
+  if(comp->DraftMail != NULL && comp->DraftMail->Folder != NULL &&
+     comp->DraftMail->Folder->imapMailbox[0] != '\0' &&
+     comp->DraftMail->Folder->imapAccountKey[0] != '\0')
+  {
+    char draftFile[18];
+    strlcpy(draftFile, comp->DraftMail->MailFile, sizeof(draftFile));
+    draftFile[17] = '\0';
+    EmitHeader(fh, "X-YAM-Draft-Account", comp->DraftMail->Folder->imapAccountKey, comp->codeset);
+    EmitHeader(fh, "X-YAM-Draft-Mailbox", comp->DraftMail->Folder->imapMailbox, comp->codeset);
+    EmitHeader(fh, "X-YAM-Draft-File", draftFile, comp->codeset);
+  }
+  else if(comp->DraftMail != NULL && comp->Identity != NULL &&
+          comp->Identity->incomingType == MST_IMAP &&
+          comp->Identity->incomingServerID != 0)
+  {
+    struct MailServerNode *server;
+    char accountKey[SIZE_PATHFILE], name[SIZE_NAME];
+    char draftFile[18];
+
+    strlcpy(draftFile, comp->DraftMail->MailFile, sizeof(draftFile));
+    draftFile[17] = '\0';
+    server = FindMailServer(&C->imapServerList, comp->Identity->incomingServerID);
+    if(server != NULL)
+    {
+      struct FolderNode *node;
+      BuildIMAPFolderNames(server, "", accountKey, sizeof(accountKey), name, sizeof(name));
+      LockFolderListShared(G->folders);
+      ForEachFolderNode(G->folders, node)
+      {
+        struct Folder *folder = node->folder;
+        if(folder != NULL && folder->Type == FT_CUSTOM &&
+           folder->imapIconType == FT_DRAFTS &&
+           strcmp(folder->imapAccountKey, accountKey) == 0 &&
+           folder->imapMailbox[0] != '\0')
+        {
+          EmitHeader(fh, "X-YAM-Draft-Account", accountKey, comp->codeset);
+          EmitHeader(fh, "X-YAM-Draft-Mailbox", folder->imapMailbox, comp->codeset);
+          EmitHeader(fh, "X-YAM-Draft-File", draftFile, comp->codeset);
+          break;
+        }
+      }
+      UnlockFolderList(G->folders);
+    }
+  }
+
   // put the From: header entry into the mail
   if(comp->FromOverride != NULL && strcmp(comp->FromOverride, comp->Identity->address) != 0)
     EmitRcptHeader(fh, "From", BuildAddress(address, sizeof(address), comp->FromOverride, comp->Identity->realname), comp->codeset);
@@ -2049,7 +2094,8 @@ struct WriteMailData *NewEditMailWindow(struct Mail *mail, const int flags)
       setvbuf(out, NULL, _IOFBF, SIZE_FILEBUF);
 
       // set either the draft or the reference mail pointer accordingly
-      if(isDraftsFolder(mail->Folder))
+      if(isDraftsFolder(mail->Folder) == TRUE ||
+         (mail->Folder->Type == FT_CUSTOM && mail->Folder->imapIconType == FT_DRAFTS))
         wmData->draftMail = mail;
       else
         wmData->refMail = mail;

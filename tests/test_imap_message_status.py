@@ -334,6 +334,7 @@ typedef FILE *BPTR;
 #define SFLAG_MARKED 8
 #define FOFL_MODIFY 4
 #define DOSFALSE 0
+#define IMAP_DRAFT_SNAPSHOT_PREFIX ".imd-"
 #define ERROR_OBJECT_NOT_FOUND 205
 #define ACCESS_READ 0
 #define MSG_MA_ConfirmReq "confirm"
@@ -464,6 +465,11 @@ static BOOL LoadIMAPDraftUploadQueue(const struct Folder *f, const struct MailSe
     queue->kind = 1; queue->records = &draftUploadRecord; return TRUE;
   }
   return LoadIMAPUploadQueue(f, s, mailbox, queue);
+}
+static BOOL SaveIMAPUploadQueue(const struct Folder *f, const struct MailServerNode *s,
+                                const struct IMAPUploadQueue *queue) {
+  (void)f; (void)s; (void)queue;
+  return TRUE;
 }
 static BOOL GetIMAPDraftSnapshotPath(const struct Folder *f, const struct MailServerNode *s,
                                      const struct IMAPUploadQueue *q, const char *key,
@@ -647,8 +653,11 @@ static BOOL MA_UpdateMailFile(struct Mail *m) {
   strcpy(m->MailFile, "message.renamed");
   return TRUE;
 }
-static void AddPath(char *out, const char *dir, const char *name, size_t size) {
-  (void)dir; snprintf(out, size, "%s", name);
+static char *AddPath(char *out, const char *dir, const char *name, size_t size) {
+  int length;
+  (void)dir;
+  length = snprintf(out, size, "%s", name);
+  return length >= 0 && (size_t)length < size ? out : NULL;
 }
 static BOOL AddMailToFolder(struct Mail *m, struct Folder *f) {
   if (fail_add) return FALSE;
