@@ -1572,7 +1572,8 @@ SendIMAPSyncRequest(struct IMAPSyncRequest *request, enum IMAPSyncOperation oper
 
 static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
                                           struct IMAPUploadQueue *queue,
-                                          struct IMAPUploadRecord *current);
+                                          struct IMAPUploadRecord *current,
+                                          BOOL previousAbsent);
 
 static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
     struct IMAPSyncRequest *request, struct MailServerNode *server,
@@ -1588,6 +1589,7 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
   int length;
   int commandNumber = 1;
   unsigned long previousUID = 0;
+  BOOL previousAbsent = FALSE;
   enum IMAPDraftUploadReadiness readiness;
   enum IMAPUploadExecutionStatus execution = IMAP_UPLOAD_EXECUTION_ERROR;
 
@@ -1675,7 +1677,10 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
     }
     previousStatus = FindIMAPStatusFetchResult(&previousBatch, previousUID);
     if(previousStatus == NULL)
+    {
       W(DBF_NET, "previous IMAP draft UID no longer exists; uploading the queued revision as a new copy");
+      previousAbsent = TRUE;
+    }
     else if(previousStatus->isDraft == FALSE)
     {
       W(DBF_NET, "previous IMAP draft is no longer marked as a draft");
@@ -1731,7 +1736,7 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
         execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
         goto out;
       }
-      if(PruneConfirmedIMAPDraftHistory(request, &queue, record) == FALSE)
+      if(PruneConfirmedIMAPDraftHistory(request, &queue, record, previousAbsent) == FALSE)
         W(DBF_NET, "could not fully clean up confirmed IMAP draft history");
     }
   }
@@ -2128,7 +2133,8 @@ static BOOL CollectMailbox(const char *line, void *data)
 
 static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
                                           struct IMAPUploadQueue *queue,
-                                          struct IMAPUploadRecord *current)
+                                          struct IMAPUploadRecord *current,
+                                          BOOL previousAbsent)
 {
   struct IMAPUploadRecord *record;
   struct IMAPUploadRecord *dependent;
@@ -2150,6 +2156,9 @@ static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
     if(record == current || strcmp(record->draftKey, current->draftKey) != 0 ||
        record->revision >= current->revision)
       continue;
+    // A newer upload alone does not prove that an older server copy is gone.
+    if(previousAbsent == FALSE || record->revision != current->previousRevision)
+      return TRUE;
     if(record->phase != IMAP_UPLOAD_CONFIRMED || record->uid == 0)
       return TRUE;
 
@@ -2164,6 +2173,8 @@ static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
   oldPreviousRevision = current->previousRevision;
   oldPreviousUidValidity = current->previousUidValidity;
   oldPreviousUid = current->previousUid;
+  if(current->previousUid != 0 && previousAbsent == FALSE)
+    return TRUE;
   if(current->previousRevision != 0 ||
      current->previousUidValidity != 0 || current->previousUid != 0)
   {
@@ -3822,7 +3833,7 @@ enum IMAPUploadExecutionStatus ProcessPendingIMAPDraftUploads(
              newer->revision > record->revision)
             break;
         if(newer == NULL &&
-           PruneConfirmedIMAPDraftHistory(&request, &queue, record) == FALSE)
+           PruneConfirmedIMAPDraftHistory(&request, &queue, record, FALSE) == FALSE)
           W(DBF_NET, "could not retry IMAP draft snapshot cleanup");
       }
 

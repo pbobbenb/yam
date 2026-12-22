@@ -250,7 +250,10 @@ int main(void) {
     syncRequest.lockedFolder = &folder;
     delete_count = 0;
     fail_save = 0;
-    assert(PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current));
+    assert(PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current, FALSE));
+    assert(on_disk("abcdefghijkl.001,") != NULL && current->previousRevision == 1 &&
+           delete_count == 0);
+    assert(PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current, TRUE));
     assert(on_disk("abcdefghijkl.001,") == NULL &&
            on_disk("ABCDEFGHIJKL.003,")->previousRevision == 0 &&
            on_disk("ZYXWVUTSRQPO.004,")->previousRevision == 2);
@@ -280,14 +283,14 @@ int main(void) {
     syncRequest.lockedFolder = &folder;
     delete_count = 0;
     fail_delete = 1;
-    assert(!PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current));
+    assert(!PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current, TRUE));
     assert(on_disk("abcdefghijkl.001,") != NULL &&
            on_disk("ABCDEFGHIJKL.003,")->previousRevision == 0 &&
            delete_count == 1);
     fail_delete = 0;
     delete_count = 0;
-    assert(PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current));
-    assert(on_disk("abcdefghijkl.001,") == NULL && delete_count == 1);
+    assert(PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current, FALSE));
+    assert(on_disk("abcdefghijkl.001,") != NULL && delete_count == 0);
     FreeIMAPUploadQueue(&queue);
   }
 
@@ -312,7 +315,7 @@ int main(void) {
     syncRequest.lockedFolder = &folder;
     deletedBefore = (size_t)delete_count;
     fail_save = saves + 1;
-    assert(!PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current));
+    assert(!PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current, TRUE));
     assert(current->previousRevision == 1);
     assert(on_disk("abcdefghijkl.001,") != NULL);
     assert((size_t)delete_count == deletedBefore);
@@ -341,9 +344,33 @@ int main(void) {
     syncRequest.lockedFolder = &folder;
     savesBefore = saves;
     delete_count = 0;
-    assert(PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current));
+    assert(PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current, TRUE));
     assert(current->previousRevision == 1 && on_disk("abcdefghijkl.001,") != NULL &&
            delete_count == 0 && saves == savesBefore);
+    FreeIMAPUploadQueue(&queue);
+  }
+
+  {
+    struct IMAPUploadRecord *current;
+    struct IMAPSyncRequest syncRequest;
+    initialize(&folder, &server, FALSE);
+    assert(LoadIMAPDraftUploadQueue(&folder, &server, "Drafts", &queue));
+    assert(SetIMAPDraftUploadRecord(&queue, "abcdefghijkl.001,", "mnopqrstuvwx.002,",
+                                   1, 0, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 42));
+    assert(SetIMAPDraftUploadRecord(&queue, "ABCDEFGHIJKL.003,", "mnopqrstuvwx.002,",
+                                   2, 1, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 43));
+    assert(SetIMAPDraftUploadRecord(&queue, "ZYXWVUTSRQPO.004,", "mnopqrstuvwx.002,",
+                                   3, 2, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 44));
+    assert(SaveIMAPUploadQueue(&folder, &server, &queue));
+    for (current = queue.records; current != NULL; current = current->next)
+      if (current->revision == 3) break;
+    assert(current);
+    memset(&syncRequest, 0, sizeof(syncRequest));
+    syncRequest.server = &server; syncRequest.lockedFolder = &folder;
+    delete_count = 0;
+    assert(PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current, TRUE));
+    assert(delete_count == 0 && current->previousRevision == 2 &&
+           on_disk("abcdefghijkl.001,") && on_disk("ABCDEFGHIJKL.003,"));
     FreeIMAPUploadQueue(&queue);
   }
 
@@ -364,12 +391,11 @@ int main(void) {
     delete_count = draft_map_calls = 0;
     assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) ==
            IMAP_UPLOAD_EXECUTION_FINISHED);
-    assert(draft_map_calls == 1 && delete_count == 1 &&
-           !strcmp(deleted_paths[0], "folder/.imd-abcdefghijkl.001,"));
-    assert(on_disk("abcdefghijkl.001,") == NULL &&
+    assert(draft_map_calls == 1 && delete_count == 0);
+    assert(on_disk("abcdefghijkl.001,") != NULL &&
            on_disk("ABCDEFGHIJKL.003,")->phase == IMAP_UPLOAD_CONFIRMED &&
            on_disk("ABCDEFGHIJKL.003,")->uid == 43 &&
-           on_disk("ABCDEFGHIJKL.003,")->previousRevision == 0 &&
+           on_disk("ABCDEFGHIJKL.003,")->previousRevision == 1 &&
            on_disk("ABCDEFGHIJKL.003,")->previousUidValidity == 0 &&
            on_disk("ABCDEFGHIJKL.003,")->previousUid == 0);
     strlcpy(request.draftSnapshotKey, "abcdefghijkl.001,", sizeof(request.draftSnapshotKey));
@@ -388,7 +414,7 @@ int main(void) {
     strlcpy(request.draftSnapshotKey, "ABCDEFGHIJKL.003,", sizeof(request.draftSnapshotKey));
     strlcpy(append_snapshot_key, request.draftSnapshotKey, sizeof(append_snapshot_key));
     response.status = IMAP_APPEND_CONFIRMED; response.uidValidity = 7; response.uid = 43;
-    fetched.isDraft = TRUE; fetch_present = fetch_ok = 1; snapshot_matches = TRUE;
+    fetched.isDraft = TRUE; fetch_present = 0; fetch_ok = 1; snapshot_matches = TRUE;
     delete_count = draft_map_calls = 0;
     fail_delete = 1;
     assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) ==
@@ -400,6 +426,7 @@ int main(void) {
     assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) ==
            IMAP_UPLOAD_ALREADY_RECORDED);
     assert(appends == 1);
+    fetch_present = 1;
     strlcpy(request.draftSnapshotKey, "abcdefghijkl.001,", sizeof(request.draftSnapshotKey));
   }
 

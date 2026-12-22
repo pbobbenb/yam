@@ -58,8 +58,8 @@ struct IMAPSyncRequest {
   char draftSnapshotKey[18];
 };
 static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
-    struct IMAPUploadQueue *queue, struct IMAPUploadRecord *current) {
-  (void)request; (void)queue; (void)current; return TRUE;
+    struct IMAPUploadQueue *queue, struct IMAPUploadRecord *current, BOOL previousAbsent) {
+  (void)request; (void)queue; (void)current; (void)previousAbsent; return TRUE;
 }
 static struct Folder folder;
 static struct TempFile temp;

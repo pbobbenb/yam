@@ -72,9 +72,9 @@ static BOOL LoadIMAPDraftUploadQueue(struct Folder *folderArg, struct MailServer
 }
 static void FreeIMAPUploadQueue(struct IMAPUploadQueue *queue) { queue->records = NULL; }
 static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
-    struct IMAPUploadQueue *queue, struct IMAPUploadRecord *current) {
+    struct IMAPUploadQueue *queue, struct IMAPUploadRecord *current, BOOL previousAbsent) {
   assert(locked && request->lockedFolder == &folder && queue->records &&
-         current->phase == IMAP_UPLOAD_CONFIRMED);
+         current->phase == IMAP_UPLOAD_CONFIRMED && !previousAbsent);
   prune_calls++;
   return !prune_error;
 }
