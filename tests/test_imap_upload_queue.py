@@ -147,38 +147,41 @@ int main(void) {
   {
     struct IMAPUploadQueue selection = {0};
     struct IMAPUploadRecord *first, *second;
-    const struct IMAPUploadRecord *candidate = NULL;
+    const struct IMAPUploadRecord *candidate = NULL, *latest = NULL;
 
     selection.kind = IMAP_UPLOAD_QUEUE_DRAFT;
-    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_NOT_FOUND);
-    assert(candidate == NULL);
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate, &latest) == IMAP_DRAFT_DISCARD_NOT_FOUND);
+    assert(candidate == NULL && latest == NULL);
     assert(SetIMAPDraftUploadRecord(&selection, one, two, 1, 0, 0, 0,
                                     IMAP_UPLOAD_PENDING, 0, 0));
     first = selection.records;
-    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_BLOCKED);
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate, &latest) == IMAP_DRAFT_DISCARD_BLOCKED);
     first->phase = IMAP_UPLOAD_CANCELLED;
-    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_NO_REMOTE);
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate, &latest) == IMAP_DRAFT_DISCARD_NO_REMOTE);
+    assert(candidate == NULL && latest == first);
     first->phase = IMAP_UPLOAD_CONFIRMED;
-    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_BLOCKED);
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate, &latest) == IMAP_DRAFT_DISCARD_BLOCKED);
     first->uidValidity = 7; first->uid = 42;
-    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_CANDIDATE);
-    assert(candidate == first);
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate, &latest) == IMAP_DRAFT_DISCARD_CANDIDATE);
+    assert(candidate == first && latest == first);
     assert(SetIMAPDraftUploadRecord(&selection, three, two, 2, 1, 0, 0,
                                     IMAP_UPLOAD_UNCERTAIN, 0, 0));
     second = selection.records;
-    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_BLOCKED);
-    assert(candidate == NULL);
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate, &latest) == IMAP_DRAFT_DISCARD_BLOCKED);
+    assert(candidate == NULL && latest == NULL);
     second->phase = IMAP_UPLOAD_CANCELLED;
-    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_CANDIDATE);
-    assert(candidate == first);
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate, &latest) == IMAP_DRAFT_DISCARD_CANDIDATE);
+    assert(candidate == first && latest == second);
     second->phase = IMAP_UPLOAD_CONFIRMED; second->uidValidity = 7; second->uid = 43;
-    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_BLOCKED);
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate, &latest) == IMAP_DRAFT_DISCARD_BLOCKED);
     second->phase = IMAP_UPLOAD_CANCELLED; second->uidValidity = second->uid = 0;
     second->revision = 3; second->previousRevision = 2;
-    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_BLOCKED);
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate, &latest) == IMAP_DRAFT_DISCARD_BLOCKED);
     second->previousRevision = 0; second->previousUidValidity = 7; second->previousUid = 99;
-    assert(InspectIMAPDraftDiscard(&selection, two, &candidate) == IMAP_DRAFT_DISCARD_BLOCKED);
-    assert(InspectIMAPDraftDiscard(&selection, two, NULL) == IMAP_DRAFT_DISCARD_BLOCKED);
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate, &latest) == IMAP_DRAFT_DISCARD_BLOCKED);
+    assert(InspectIMAPDraftDiscard(&selection, two, NULL, &latest) == IMAP_DRAFT_DISCARD_BLOCKED);
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate, NULL) == IMAP_DRAFT_DISCARD_BLOCKED);
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate, &candidate) == IMAP_DRAFT_DISCARD_BLOCKED);
     FreeIMAPUploadQueue(&selection);
   }
 

@@ -140,6 +140,7 @@ enum IMAPSyncOperation
   IMAP_SYNC_UPLOAD_MAP,
   IMAP_SYNC_UPLOAD_DRAFT_MAP,
   IMAP_SYNC_PREPARE_DRAFT_COMPARE,
+  IMAP_SYNC_PREPARE_DRAFT_DISCARD,
   IMAP_SYNC_CLEAN_LOCAL_DRAFT_SNAPSHOT,
   IMAP_SYNC_UPLOAD_CONFIRM_RETRY,
   IMAP_SYNC_END
@@ -184,6 +185,7 @@ struct IMAPSyncRequest
   const struct Mail *sentMail;
   struct TempFile *sentFile;
   char draftSnapshotKey[18];
+  char draftDiscardKey[18];
   unsigned int statusFlags;
   BOOL markAsNew;
   BOOL restoreMissing;
@@ -1082,15 +1084,20 @@ BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
 
 enum IMAPDraftDiscardStatus InspectIMAPDraftDiscard(
     const struct IMAPUploadQueue *queue, const char *draftKey,
-    const struct IMAPUploadRecord **candidate)
+    const struct IMAPUploadRecord **candidate,
+    const struct IMAPUploadRecord **latest)
 {
   const struct IMAPUploadRecord *record;
   const struct IMAPUploadRecord *confirmed = NULL;
+  const struct IMAPUploadRecord *newest = NULL;
   BOOL matched = FALSE;
 
-  if(candidate == NULL)
+  if(candidate != NULL)
+    *candidate = NULL;
+  if(latest != NULL)
+    *latest = NULL;
+  if(candidate == NULL || latest == NULL || candidate == latest)
     return IMAP_DRAFT_DISCARD_BLOCKED;
-  *candidate = NULL;
   if(queue == NULL || queue->kind != IMAP_UPLOAD_QUEUE_DRAFT ||
      ValidIMAPDraftUploadDetails(draftKey, 1, 0, 0, 0) == FALSE)
     return IMAP_DRAFT_DISCARD_BLOCKED;
@@ -1102,6 +1109,8 @@ enum IMAPDraftDiscardStatus InspectIMAPDraftDiscard(
     if(strcmp(record->draftKey, draftKey) != 0)
       continue;
     matched = TRUE;
+    if(newest == NULL || record->revision > newest->revision)
+      newest = record;
     if(ValidIMAPUploadRecord(record->filenameKey, record->phase,
                              record->uidValidity, record->uid) == FALSE ||
        ValidIMAPDraftUploadDetails(record->draftKey, record->revision,
@@ -1132,6 +1141,7 @@ enum IMAPDraftDiscardStatus InspectIMAPDraftDiscard(
   }
   if(matched == FALSE)
     return IMAP_DRAFT_DISCARD_NOT_FOUND;
+  *latest = newest;
   if(confirmed == NULL)
     return IMAP_DRAFT_DISCARD_NO_REMOTE;
   *candidate = confirmed;
@@ -1145,6 +1155,7 @@ enum IMAPDraftCancellationResult CancelPendingIMAPDraftUploads(
   struct IMAPUploadQueue queue;
   struct IMAPUploadRecord *record;
   const struct IMAPUploadRecord *candidate;
+  const struct IMAPUploadRecord *latest;
   enum IMAPDraftDiscardStatus inspection;
   char backup[SIZE_PATHFILE];
   BOOL changed = FALSE;
@@ -1170,7 +1181,7 @@ enum IMAPDraftCancellationResult CancelPendingIMAPDraftUploads(
         cancelled = TRUE;
     }
 
-  inspection = InspectIMAPDraftDiscard(&queue, draftKey, &candidate);
+  inspection = InspectIMAPDraftDiscard(&queue, draftKey, &candidate, &latest);
   result = changed == FALSE || SaveIMAPUploadQueue(folder, server, &queue);
   if(result && cancelled)
   {
@@ -3699,6 +3710,56 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     }
     FreeIMAPUploadQueue(&queue);
     return request->sentFile != NULL;
+  }
+
+  if(request->operation == IMAP_SYNC_PREPARE_DRAFT_DISCARD)
+  {
+    struct IMAPUploadQueue queue;
+    const struct IMAPUploadRecord *candidate;
+    const struct IMAPUploadRecord *latest;
+    enum IMAPDraftDiscardStatus inspection;
+    char snapshotPath[SIZE_PATHFILE];
+    int result = FALSE;
+
+    if(request->lockedFolder != folder || folder->imapIconType != FT_DRAFTS ||
+       request->draftDiscardKey[0] == '\0' || request->comparisonFile != NULL ||
+       request->lock->uploadKey[0] != '\0' ||
+       LoadIMAPDraftUploadQueue(folder, request->server, request->mailbox, &queue) == FALSE)
+      return FALSE;
+    request->uid = 0;
+    request->uidValidity = 0;
+    inspection = InspectIMAPDraftDiscard(&queue, request->draftDiscardKey, &candidate, &latest);
+    if(inspection != IMAP_DRAFT_DISCARD_NO_REMOTE &&
+       inspection != IMAP_DRAFT_DISCARD_CANDIDATE)
+      goto discardPrepareDone;
+
+    strlcpy(request->lock->uploadKey, request->draftDiscardKey,
+            sizeof(request->lock->uploadKey));
+    request->lock->draftUpload = TRUE;
+    if(IMAPLocalDraftMatchesSnapshot(folder, request->server, &queue, latest) == FALSE)
+      goto discardPrepareDone;
+    if(inspection == IMAP_DRAFT_DISCARD_NO_REMOTE)
+      result = IMAP_SYNC_DRAFT_DISCARD_NO_REMOTE;
+    else if(GetIMAPDraftSnapshotPath(folder, request->server, &queue,
+                                     candidate->filenameKey, snapshotPath,
+                                     sizeof(snapshotPath)) == TRUE &&
+            (request->comparisonFile = PrepareIMAPDraftSnapshot(folder, snapshotPath)) != NULL)
+    {
+      request->uid = candidate->uid;
+      request->uidValidity = candidate->uidValidity;
+      strlcpy(request->draftSnapshotKey, candidate->filenameKey,
+              sizeof(request->draftSnapshotKey));
+      result = TRUE;
+    }
+
+discardPrepareDone:
+    if(result == FALSE)
+    {
+      request->lock->uploadKey[0] = '\0';
+      request->lock->draftUpload = FALSE;
+    }
+    FreeIMAPUploadQueue(&queue);
+    return result;
   }
 
   if(request->operation == IMAP_SYNC_PREPARE_DRAFT_COMPARE)

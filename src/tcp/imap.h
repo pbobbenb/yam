@@ -271,6 +271,7 @@ enum IMAPIdleWorkerResult
 #define IMAP_DRAFT_UPLOADS_ENABLED FALSE
 #define IMAP_SYNC_BUSY 2
 #define IMAP_SYNC_DRAFT_CANCELLED 3
+#define IMAP_SYNC_DRAFT_DISCARD_NO_REMOTE 4
 
 void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
                           char *path, size_t pathSize, char *name, size_t nameSize);
@@ -300,12 +301,13 @@ BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
 enum IMAPDraftCancellationResult CancelPendingIMAPDraftUploads(
     const struct Folder *folder, const struct MailServerNode *server,
     const char *mailbox, const char *draftKey);
-// The candidate remains owned by the queue. A candidate is not permission to
-// move it: the worker must still verify the selected UIDVALIDITY, draft flag,
-// server content, and association with the local draft while holding locks.
+// Both records remain owned by the queue. Before moving a candidate the worker
+// must verify UIDVALIDITY, draft flag, server content, and the local draft
+// against the latest snapshot while holding locks.
 enum IMAPDraftDiscardStatus InspectIMAPDraftDiscard(
     const struct IMAPUploadQueue *queue, const char *draftKey,
-    const struct IMAPUploadRecord **candidate);
+    const struct IMAPUploadRecord **candidate,
+    const struct IMAPUploadRecord **latest);
 BOOL IsIMAPDraftSnapshotName(const char *filename);
 // Call on the main thread; a busy destination is rejected. Keep the source stable.
 // The source is copied verbatim, including any XPK compression or encryption.

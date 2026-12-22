@@ -419,6 +419,7 @@ typedef FILE *BPTR;
 #define SFLAG_READ 1
 #define IMAP_SYNC_BUSY 2
 #define IMAP_SYNC_DRAFT_CANCELLED 3
+#define IMAP_SYNC_DRAFT_DISCARD_NO_REMOTE 4
 #define SFLAG_NEW 2
 #define SFLAG_REPLIED 4
 #define SFLAG_MARKED 8
@@ -457,6 +458,10 @@ struct IMAPUploadQueue { int kind; struct IMAPUploadRecord *records; };
 struct Mail { unsigned int sflags; int transDate; struct Folder *Folder; char MailFile[64]; };
 struct TempFile { FILE *FP; int unused; };
 enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED, IMAP_UPLOAD_CANCELLED };
+enum IMAPDraftDiscardStatus {
+  IMAP_DRAFT_DISCARD_BLOCKED, IMAP_DRAFT_DISCARD_NOT_FOUND,
+  IMAP_DRAFT_DISCARD_NO_REMOTE, IMAP_DRAFT_DISCARD_CANDIDATE
+};
 struct MailNode { struct Mail *mail; };
 struct IMAPDeleteItem { unsigned long uid; char mailFile[30]; };
 struct IMAPDeleteBatch {
@@ -497,6 +502,7 @@ static struct Folder *localDraftFolder;
 static struct Mail *messageIDMatch;
 static struct IMAPUploadRecord uploadRecord;
 static struct IMAPUploadRecord draftUploadRecord;
+static enum IMAPDraftDiscardStatus discardInspection;
 static struct IMAPUIDMapping uploadMapping;
 static struct TempFile sentFile;
 static struct TempFile localDraftFile;
@@ -564,6 +570,18 @@ static BOOL LoadIMAPDraftUploadQueue(const struct Folder *f, const struct MailSe
     queue->kind = 1; queue->records = &draftUploadRecord; return TRUE;
   }
   return LoadIMAPUploadQueue(f, s, mailbox, queue);
+}
+static enum IMAPDraftDiscardStatus InspectIMAPDraftDiscard(
+    const struct IMAPUploadQueue *queue, const char *key,
+    const struct IMAPUploadRecord **candidate, const struct IMAPUploadRecord **latest) {
+  const struct IMAPUploadRecord *item;
+  *candidate = *latest = NULL;
+  for(item = queue->records; item != NULL; item = item->next)
+    if(strcmp(item->draftKey, key) == 0) {
+      if(*latest == NULL || item->revision > (*latest)->revision) *latest = item;
+      if(item->phase == IMAP_UPLOAD_CONFIRMED) *candidate = item;
+    }
+  return discardInspection;
 }
 static BOOL GetIMAPDraftSnapshotPath(const struct Folder *f, const struct MailServerNode *s,
                                      const struct IMAPUploadQueue *q, const char *key,
@@ -858,6 +876,62 @@ int main(void) {
     localDraftFolder = NULL;
     has_upload_record = 0;
     saves = uid_map_saves = 0;
+    req.operation = IMAP_SYNC_BEGIN;
+    assert(ProcessIMAPSyncRequest(&req));
+  }
+  {
+    struct Folder localDrafts = { .ID = 30, .Type = FT_DRAFTS };
+    struct Mail localDraft = { .Folder = &localDrafts };
+    struct IMAPUploadRecord newer = { 0 };
+    FILE *source;
+
+    strcpy(localDraft.MailFile, "draft-file-key-12");
+    strcpy(uploadRecord.draftKey, localDraft.MailFile);
+    strcpy(uploadRecord.filenameKey, "snapshot-key-1234");
+    uploadRecord.phase = IMAP_UPLOAD_CONFIRMED;
+    uploadRecord.revision = 1;
+    uploadRecord.uidValidity = 7; uploadRecord.uid = 42;
+    newer.phase = IMAP_UPLOAD_CANCELLED; newer.revision = 2;
+    strcpy(newer.draftKey, localDraft.MailFile);
+    strcpy(newer.filenameKey, "newest-key-123456");
+    uploadRecord.next = &newer;
+    has_upload_record = 1;
+    localDraftFolder = &localDrafts;
+    currentMail = &localDraft;
+    folder.imapIconType = FT_DRAFTS;
+    strcpy(req.draftDiscardKey, localDraft.MailFile);
+    req.operation = IMAP_SYNC_PREPARE_DRAFT_DISCARD;
+    source = fopen(localDraft.MailFile, "wb"); assert(source);
+    assert(fputs("local draft", source) >= 0); fclose(source);
+    olderSnapshotContents = "older draft"; snapshotContents = "local draft";
+    discardInspection = IMAP_DRAFT_DISCARD_BLOCKED;
+    req.uid = 99; req.uidValidity = 99;
+    assert(!ProcessIMAPSyncRequest(&req) && !req.comparisonFile);
+    assert(!req.uid && !req.uidValidity && !IsIMAPMailUploadInProgress(&localDraft));
+    discardInspection = IMAP_DRAFT_DISCARD_NO_REMOTE;
+    assert(ProcessIMAPSyncRequest(&req) == IMAP_SYNC_DRAFT_DISCARD_NO_REMOTE);
+    assert(!req.comparisonFile && !req.uid && IsIMAPMailUploadInProgress(&localDraft));
+    req.operation = IMAP_SYNC_END;
+    assert(ProcessIMAPSyncRequest(&req));
+    req.operation = IMAP_SYNC_BEGIN;
+    assert(ProcessIMAPSyncRequest(&req));
+    req.operation = IMAP_SYNC_PREPARE_DRAFT_DISCARD;
+    discardInspection = IMAP_DRAFT_DISCARD_CANDIDATE;
+    draftFilesMatch = FALSE;
+    assert(!ProcessIMAPSyncRequest(&req) && !req.comparisonFile);
+    assert(!IsIMAPMailUploadInProgress(&localDraft));
+    draftFilesMatch = TRUE;
+    assert(ProcessIMAPSyncRequest(&req) == TRUE);
+    assert(req.uid == 42 && req.uidValidity == 7 && req.comparisonFile != NULL);
+    assert(!strcmp(req.draftSnapshotKey, uploadRecord.filenameKey));
+    assert(IsIMAPMailUploadInProgress(&localDraft));
+    req.operation = IMAP_SYNC_END;
+    assert(ProcessIMAPSyncRequest(&req));
+    assert(!IsIMAPMailUploadInProgress(&localDraft));
+    assert(remove(localDraft.MailFile) == 0);
+    currentMail = NULL; localDraftFolder = NULL; has_upload_record = 0;
+    uploadRecord.next = NULL; folder.imapIconType = 0;
+    snapshotContents = olderSnapshotContents = "";
     req.operation = IMAP_SYNC_BEGIN;
     assert(ProcessIMAPSyncRequest(&req));
   }
