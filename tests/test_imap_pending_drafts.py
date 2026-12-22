@@ -30,7 +30,7 @@ enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_C
 enum IMAPUploadExecutionStatus {
   IMAP_UPLOAD_EXECUTION_ERROR, IMAP_UPLOAD_ALREADY_RECORDED, IMAP_UPLOAD_CONNECTION_ERROR,
   IMAP_UPLOAD_EXECUTION_FINISHED, IMAP_UPLOAD_FINAL_STATE_ERROR, IMAP_UPLOAD_FOLDER_BUSY,
-  IMAP_UPLOAD_PREPARATION_ERROR
+  IMAP_UPLOAD_PREPARATION_ERROR, IMAP_UPLOAD_EXECUTION_CANCELLED
 };
 enum IMAPSyncOperation { IMAP_SYNC_BEGIN, IMAP_SYNC_END };
 struct IMAPUploadRecord {
@@ -47,7 +47,7 @@ struct IMAPAppendResult { int unused; };
 static struct Folder folder;
 static struct IMAPUploadRecord records[125];
 static int fail_load, fail_end, fail_alloc, begin_result = TRUE, locked, ends, uploads;
-static int upload_error, cleanup_error, prune_calls, prune_error;
+static int upload_error, upload_cancelled, cleanup_error, prune_calls, prune_error;
 static unsigned long last_revision;
 static void *test_malloc(size_t size) { return fail_alloc ? NULL : malloc(size); }
 #define malloc test_malloc
@@ -88,6 +88,7 @@ static enum IMAPUploadExecutionStatus UploadIMAPDraftMail(
   assert(revision >= last_revision);
   last_revision = revision; uploads++;
   *cleaned = uploads != cleanup_error;
+  if(uploads == upload_cancelled) return IMAP_UPLOAD_EXECUTION_CANCELLED;
   return uploads == upload_error ? IMAP_UPLOAD_CONNECTION_ERROR : IMAP_UPLOAD_EXECUTION_FINISHED;
 }
 '''
@@ -107,7 +108,13 @@ int main(void) {
   assert(ProcessPendingIMAPDraftUploads(&server, "Drafts", 12) == IMAP_UPLOAD_EXECUTION_FINISHED);
   assert(uploads == 123 && last_revision == 125 && ends == 1 && !locked);
 
-  uploads = last_revision = 0; upload_error = 1;
+  uploads = last_revision = 0; upload_cancelled = 1;
+  assert(ProcessPendingIMAPDraftUploads(&server, "Drafts", 12) == IMAP_UPLOAD_EXECUTION_FINISHED);
+  assert(uploads == 123);
+  uploads = last_revision = 0; cleanup_error = 1;
+  assert(ProcessPendingIMAPDraftUploads(&server, "Drafts", 12) == IMAP_UPLOAD_FINAL_STATE_ERROR);
+  assert(uploads == 1);
+  uploads = last_revision = upload_cancelled = cleanup_error = 0; upload_error = 1;
   assert(ProcessPendingIMAPDraftUploads(&server, "Drafts", 12) == IMAP_UPLOAD_CONNECTION_ERROR);
   assert(uploads == 123);
   uploads = last_revision = 0; cleanup_error = 2;

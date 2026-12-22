@@ -216,7 +216,8 @@ static BOOL ShouldWarnIMAPDraftUpload(enum IMAPUploadExecutionStatus execution,
 {
   if(cleanupSucceeded == FALSE)
     return TRUE;
-  if(execution == IMAP_UPLOAD_ALREADY_RECORDED || execution == IMAP_UPLOAD_FOLDER_BUSY)
+  if(execution == IMAP_UPLOAD_ALREADY_RECORDED || execution == IMAP_UPLOAD_FOLDER_BUSY ||
+     execution == IMAP_UPLOAD_EXECUTION_CANCELLED)
     return FALSE;
   if(execution != IMAP_UPLOAD_EXECUTION_FINISHED)
     return TRUE;

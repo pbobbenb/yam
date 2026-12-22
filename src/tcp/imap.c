@@ -3673,10 +3673,14 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     if(LoadIMAPDraftUploadQueue(folder, request->server, request->mailbox, &queue) == FALSE)
       return FALSE;
     for(record = queue.records; record != NULL; record = record->next)
-      if(strcmp(record->filenameKey, request->draftSnapshotKey) == 0 &&
-         record->phase == IMAP_UPLOAD_PENDING)
+      if(strcmp(record->filenameKey, request->draftSnapshotKey) == 0)
         break;
-    if(record == NULL ||
+    if(record != NULL && record->phase == IMAP_UPLOAD_CANCELLED)
+    {
+      FreeIMAPUploadQueue(&queue);
+      return IMAP_SYNC_DRAFT_CANCELLED;
+    }
+    if(record == NULL || record->phase != IMAP_UPLOAD_PENDING ||
        GetIMAPDraftSnapshotPath(folder, request->server, &queue,
                                 request->draftSnapshotKey, snapshotPath,
                                 sizeof(snapshotPath)) == FALSE)
@@ -4353,6 +4357,7 @@ enum IMAPUploadExecutionStatus UploadIMAPDraftMail(
   struct IMAPSyncRequest request;
   enum IMAPUploadExecutionStatus execution = IMAP_UPLOAD_EXECUTION_ERROR;
   IPTR beginResult;
+  IPTR prepareResult;
 
   if(result == NULL || cleanupSucceeded == NULL)
     return execution;
@@ -4384,7 +4389,10 @@ enum IMAPUploadExecutionStatus UploadIMAPDraftMail(
     return execution;
 
   execution = IMAP_UPLOAD_PREPARATION_ERROR;
-  if(SendIMAPSyncRequest(&request, IMAP_SYNC_PREPARE_DRAFT) == TRUE &&
+  prepareResult = SendIMAPSyncRequest(&request, IMAP_SYNC_PREPARE_DRAFT);
+  if(prepareResult == IMAP_SYNC_DRAFT_CANCELLED)
+    execution = IMAP_UPLOAD_EXECUTION_CANCELLED;
+  else if(prepareResult == TRUE &&
      request.lockedFolder != NULL && request.sentFile != NULL)
     execution = ExecuteIMAPDraftUpload(&request, server, mailbox, result);
 
@@ -4514,6 +4522,8 @@ enum IMAPUploadExecutionStatus ProcessPendingIMAPDraftUploads(
       BOOL cleaned = TRUE;
       enum IMAPUploadExecutionStatus current =
           UploadIMAPDraftMail(server, mailbox, folderID, pending[i].key, &result, &cleaned);
+      if(cleaned == TRUE && current == IMAP_UPLOAD_EXECUTION_CANCELLED)
+        continue;
       if(cleaned == FALSE || current != IMAP_UPLOAD_EXECUTION_FINISHED)
         W(DBF_NET, "IMAP draft upload failed or could not be cleaned up");
       if(cleaned == FALSE || current == IMAP_UPLOAD_FINAL_STATE_ERROR)

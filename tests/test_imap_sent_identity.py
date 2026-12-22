@@ -247,7 +247,7 @@ enum IMAPAppendStatus {
 enum IMAPUploadExecutionStatus {
   IMAP_UPLOAD_EXECUTION_ERROR, IMAP_UPLOAD_ALREADY_RECORDED, IMAP_UPLOAD_CONNECTION_ERROR,
   IMAP_UPLOAD_EXECUTION_FINISHED, IMAP_UPLOAD_FINAL_STATE_ERROR, IMAP_UPLOAD_FOLDER_BUSY,
-  IMAP_UPLOAD_PREPARATION_ERROR
+  IMAP_UPLOAD_PREPARATION_ERROR, IMAP_UPLOAD_EXECUTION_CANCELLED
 };
 struct IMAPAppendResult { enum IMAPAppendStatus status; };
 struct MailServerNode { int active; };
@@ -312,6 +312,8 @@ int main(void) {
   execution_value = IMAP_UPLOAD_FOLDER_BUSY;
   assert(!run() && warnings == 4);
   execution_value = IMAP_UPLOAD_ALREADY_RECORDED;
+  assert(!run() && warnings == 4);
+  execution_value = IMAP_UPLOAD_EXECUTION_CANCELLED;
   assert(!run() && warnings == 4);
   cleaned = FALSE;
   assert(!run() && warnings == 5);

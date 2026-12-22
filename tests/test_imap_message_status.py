@@ -413,6 +413,7 @@ typedef FILE *BPTR;
 #define SIZE_USERID 128
 #define SFLAG_READ 1
 #define IMAP_SYNC_BUSY 2
+#define IMAP_SYNC_DRAFT_CANCELLED 3
 #define SFLAG_NEW 2
 #define SFLAG_REPLIED 4
 #define SFLAG_MARKED 8
@@ -450,7 +451,7 @@ struct IMAPUploadRecord {
 struct IMAPUploadQueue { int kind; struct IMAPUploadRecord *records; };
 struct Mail { unsigned int sflags; int transDate; struct Folder *Folder; char MailFile[64]; };
 struct TempFile { FILE *FP; int unused; };
-enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED };
+enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED, IMAP_UPLOAD_CANCELLED };
 struct MailNode { struct Mail *mail; };
 struct IMAPDeleteItem { unsigned long uid; char mailFile[30]; };
 struct IMAPDeleteBatch {
@@ -810,6 +811,10 @@ int main(void) {
     folder.imapDelimiter = '/';
     strcpy(req.draftSnapshotKey, uploadRecord.filenameKey);
     localDraftFolder = &localDrafts;
+    uploadRecord.phase = IMAP_UPLOAD_CANCELLED;
+    assert(ProcessIMAPSyncRequest(&req) == IMAP_SYNC_DRAFT_CANCELLED && !req.sentFile);
+    assert(!IsIMAPMailUploadInProgress(&localDraft));
+    uploadRecord.phase = IMAP_UPLOAD_PENDING;
     assert(!ProcessIMAPSyncRequest(&req) && !req.sentFile);
     currentMail = &localDraft;
     assert(!ProcessIMAPSyncRequest(&req) && !req.sentFile);

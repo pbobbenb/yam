@@ -27,6 +27,7 @@ typedef int BOOL;
 #define TRUE 1
 #define FALSE 0
 #define IMAP_SYNC_BUSY 2
+#define IMAP_SYNC_DRAFT_CANCELLED 3
 #define IMAP_DRAFT_UPLOADS_ENABLED FALSE
 #define W(...) ((void)0)
 enum IMAPAppendStatus { IMAP_APPEND_NOT_ATTEMPTED, IMAP_APPEND_UNKNOWN, IMAP_APPEND_CONFIRMED };
@@ -34,7 +35,7 @@ enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_C
 enum IMAPUploadExecutionStatus {
   IMAP_UPLOAD_EXECUTION_ERROR, IMAP_UPLOAD_ALREADY_RECORDED, IMAP_UPLOAD_CONNECTION_ERROR,
   IMAP_UPLOAD_EXECUTION_FINISHED, IMAP_UPLOAD_FINAL_STATE_ERROR, IMAP_UPLOAD_FOLDER_BUSY,
-  IMAP_UPLOAD_PREPARATION_ERROR
+  IMAP_UPLOAD_PREPARATION_ERROR, IMAP_UPLOAD_EXECUTION_CANCELLED
 };
 enum IMAPSyncOperation { IMAP_SYNC_BEGIN, IMAP_SYNC_PREPARE_SENT, IMAP_SYNC_PREPARE_DRAFT, IMAP_SYNC_END };
 struct IMAPAppendResult { enum IMAPAppendStatus status; unsigned long uidValidity, uid; };
@@ -69,7 +70,7 @@ static size_t strlcpy(char *dst, const char *src, size_t size) {
   return len;
 }
 static struct IMAPUIDMapping mapping;
-static int begin_result, prepare_ok, end_ok, locked, prepares, executions, ends, mapped, expectedRetry, loads;
+static int begin_result, prepare_ok, draft_cancelled, end_ok, locked, prepares, executions, ends, mapped, expectedRetry, loads, draft_executions;
 static int refreshes, refresh_result;
 static enum IMAPUploadExecutionStatus execution_result;
 static enum IMAPAppendStatus append_status;
@@ -95,6 +96,7 @@ static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *r, enum IMAPSyncOperatio
     return TRUE;
   }
   if (op == IMAP_SYNC_PREPARE_DRAFT) {
+    if (draft_cancelled) return IMAP_SYNC_DRAFT_CANCELLED;
     if (!prepare_ok) return FALSE;
     r->delimiter = '/'; r->sentFile = &temp;
     strcpy(r->filenameKey, r->draftSnapshotKey); return TRUE;
@@ -116,6 +118,7 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
     struct IMAPSyncRequest *request, struct MailServerNode *server, const char *mailbox,
     struct IMAPAppendResult *result) {
   (void)request; (void)server; (void)mailbox;
+  draft_executions++;
   result->status = append_status;
   return execution_result;
 }
@@ -195,6 +198,18 @@ int main(void) {
   struct IMAPAppendResult result;
   BOOL cleaned;
   begin_result = TRUE; prepare_ok = TRUE; end_ok = TRUE; refresh_result = TRUE;
+  draft_cancelled = TRUE;
+  assert(UploadIMAPDraftMail(&server, "Drafts", 12, "abcdefghijkl.001,", &result, &cleaned) ==
+         IMAP_UPLOAD_EXECUTION_CANCELLED);
+  assert(cleaned && !locked && !draft_executions && !refreshes &&
+         result.status == IMAP_APPEND_NOT_ATTEMPTED);
+  end_ok = FALSE;
+  assert(UploadIMAPDraftMail(&server, "Drafts", 12, "abcdefghijkl.001,", &result, &cleaned) ==
+         IMAP_UPLOAD_EXECUTION_CANCELLED);
+  assert(!cleaned && !draft_executions && !refreshes &&
+         result.status == IMAP_APPEND_NOT_ATTEMPTED);
+  end_ok = TRUE;
+  draft_cancelled = FALSE;
   execution_result = IMAP_UPLOAD_EXECUTION_FINISHED;
   append_status = IMAP_APPEND_CONFIRMED;
   assert(UploadIMAPDraftMail(&server, "Drafts", 12, "abcdefghijkl.001,", &result, &cleaned) ==

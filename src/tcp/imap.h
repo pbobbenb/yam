@@ -97,7 +97,8 @@ enum IMAPUploadExecutionStatus
   IMAP_UPLOAD_EXECUTION_FINISHED,
   IMAP_UPLOAD_FINAL_STATE_ERROR,
   IMAP_UPLOAD_FOLDER_BUSY,
-  IMAP_UPLOAD_PREPARATION_ERROR
+  IMAP_UPLOAD_PREPARATION_ERROR,
+  IMAP_UPLOAD_EXECUTION_CANCELLED
 };
 
 struct IMAPDeleteItem
@@ -253,6 +254,7 @@ enum IMAPIdleWorkerResult
 #define IMAP_DRAFT_SNAPSHOT_INTENT ".imd-pending"
 #define IMAP_DRAFT_UPLOADS_ENABLED FALSE
 #define IMAP_SYNC_BUSY 2
+#define IMAP_SYNC_DRAFT_CANCELLED 3
 
 void BuildIMAPFolderNames(const struct MailServerNode *msn, const char *mailbox,
                           char *path, size_t pathSize, char *name, size_t nameSize);
