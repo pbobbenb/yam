@@ -13,6 +13,10 @@ class IMAPSentIdentityTest(unittest.TestCase):
     def test_confirmed_send_cleans_original_draft_after_smtp_disconnect(self):
         write = (ROOT / "src/mui/WriteWindow.c").read_text()
         compose = (ROOT / "src/YAM_WR.c").read_text()
+        draft_block_start = compose.index("  if(comp->DraftMail != NULL)",
+                                          compose.index("BOOL WriteOutMessage("))
+        compose_draft = compose[draft_block_start:
+                                compose.index("  // put the From:", draft_block_start)]
         smtp = (ROOT / "src/tcp/smtp.c").read_text()
         imap = (ROOT / "src/tcp/imap.c").read_text()
         transfer = (ROOT / "src/MailTransferList.h").read_text()
@@ -30,6 +34,7 @@ class IMAPSentIdentityTest(unittest.TestCase):
         self.assertIn("X-YAM-Draft-Mailbox", compose)
         self.assertIn("X-YAM-Draft-File", compose)
         self.assertIn("draftFile[17] = '\\0';", compose)
+        self.assertNotIn("BuildIMAPFolderNames", compose_draft)
         self.assertIn("TRF_IMAP_DRAFT_CLEANUP", transfer)
         self.assertIn("CaptureIMAPDraftCleanupInfo(tn, mail, tc->outFolder);", smtp)
         self.assertLess(smtp.index("DisconnectFromHost(tc->conn);"),

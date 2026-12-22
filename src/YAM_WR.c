@@ -1343,38 +1343,6 @@ BOOL WriteOutMessage(struct Compose *comp)
       EmitHeader(fh, "X-YAM-Draft-Account", comp->DraftMail->Folder->imapAccountKey, comp->codeset);
       EmitHeader(fh, "X-YAM-Draft-Mailbox", comp->DraftMail->Folder->imapMailbox, comp->codeset);
     }
-    else if(comp->Identity != NULL &&
-            comp->Identity->incomingType == MST_IMAP &&
-            comp->Identity->incomingServerID != 0)
-  {
-    struct MailServerNode *server;
-    char accountKey[SIZE_PATHFILE], name[SIZE_NAME];
-    char draftFile[18];
-
-    strlcpy(draftFile, comp->DraftMail->MailFile, sizeof(draftFile));
-    draftFile[17] = '\0';
-    server = FindMailServer(&C->imapServerList, comp->Identity->incomingServerID);
-    if(server != NULL)
-    {
-      struct FolderNode *node;
-      BuildIMAPFolderNames(server, "", accountKey, sizeof(accountKey), name, sizeof(name));
-      LockFolderListShared(G->folders);
-      ForEachFolderNode(G->folders, node)
-      {
-        struct Folder *folder = node->folder;
-        if(folder != NULL && folder->Type == FT_CUSTOM &&
-           folder->imapIconType == FT_DRAFTS &&
-           strcmp(folder->imapAccountKey, accountKey) == 0 &&
-           folder->imapMailbox[0] != '\0')
-        {
-          EmitHeader(fh, "X-YAM-Draft-Account", accountKey, comp->codeset);
-          EmitHeader(fh, "X-YAM-Draft-Mailbox", folder->imapMailbox, comp->codeset);
-          EmitHeader(fh, "X-YAM-Draft-File", draftFile, comp->codeset);
-          break;
-        }
-      }
-      UnlockFolderList(G->folders);
-    }
   }
 
   // put the From: header entry into the mail
