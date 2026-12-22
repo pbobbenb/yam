@@ -2146,6 +2146,7 @@ static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
   unsigned long oldPreviousUid;
   BOOL changed = FALSE;
   BOOL cleanupSucceeded = TRUE;
+  BOOL foundPrevious = FALSE;
 
   if(request == NULL || queue == NULL || queue->kind != IMAP_UPLOAD_QUEUE_DRAFT ||
      current == NULL || current->phase != IMAP_UPLOAD_CONFIRMED || current->uid == 0)
@@ -2161,6 +2162,7 @@ static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
       return TRUE;
     if(record->phase != IMAP_UPLOAD_CONFIRMED || record->uid == 0)
       return TRUE;
+    foundPrevious = TRUE;
 
     for(dependent = queue->records; dependent != NULL; dependent = dependent->next)
       if(dependent != current && dependent->revision >= current->revision &&
@@ -2173,6 +2175,11 @@ static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
   oldPreviousRevision = current->previousRevision;
   oldPreviousUidValidity = current->previousUidValidity;
   oldPreviousUid = current->previousUid;
+  if(current->previousRevision != 0 && foundPrevious == FALSE)
+  {
+    W(DBF_NET, "cannot prune IMAP draft history with a missing predecessor");
+    return TRUE;
+  }
   if(current->previousUid != 0 && previousAbsent == FALSE)
     return TRUE;
   if(current->previousRevision != 0 ||
@@ -2239,6 +2246,9 @@ static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
 
   if(failed != NULL)
   {
+    current->previousRevision = oldPreviousRevision;
+    current->previousUidValidity = oldPreviousUidValidity;
+    current->previousUid = oldPreviousUid;
     while(failed != NULL)
     {
       record = failed;
@@ -2250,6 +2260,50 @@ static BOOL PruneConfirmedIMAPDraftHistory(struct IMAPSyncRequest *request,
       W(DBF_NET, "could not retain IMAP draft snapshots after cleanup failure");
   }
   return cleanupSucceeded;
+}
+
+static BOOL RetryAbsentIMAPDraftHistory(struct Connection *conn, int *commandNumber,
+                                        struct IMAPSyncRequest *request,
+                                        unsigned long selectedUidValidity)
+{
+  struct IMAPUploadQueue queue;
+  struct IMAPUploadRecord *current;
+  BOOL success = TRUE;
+
+  if(LoadIMAPDraftUploadQueue(request->lockedFolder, request->server,
+                              request->mailbox, &queue) == FALSE)
+    return FALSE;
+  for(current = queue.records; current != NULL; current = current->next)
+  {
+    struct IMAPUploadRecord *previous;
+    struct IMAPUIDMapping mapping;
+    struct IMAPUIDMapping *mappings[] = { &mapping };
+    struct IMAPStatusFetchBatch batch;
+
+    if(current->phase != IMAP_UPLOAD_CONFIRMED || current->uid == 0 ||
+       current->uidValidity != selectedUidValidity || current->previousRevision == 0)
+      continue;
+    for(previous = queue.records; previous != NULL; previous = previous->next)
+      if(previous->revision == current->previousRevision &&
+         strcmp(previous->draftKey, current->draftKey) == 0)
+        break;
+    if(previous == NULL || previous->phase != IMAP_UPLOAD_CONFIRMED ||
+       previous->uid == 0 || previous->uid == current->uid ||
+       previous->uidValidity != selectedUidValidity)
+      continue;
+    memset(&mapping, 0, sizeof(mapping));
+    mapping.uid = previous->uid;
+    if(FetchIMAPStatusBatch(conn, commandNumber, mappings, 1, &batch) == FALSE)
+    {
+      success = FALSE;
+      break;
+    }
+    if(FindIMAPStatusFetchResult(&batch, previous->uid) == NULL &&
+       PruneConfirmedIMAPDraftHistory(request, &queue, current, TRUE) == FALSE)
+      success = FALSE;
+  }
+  FreeIMAPUploadQueue(&queue);
+  return success;
 }
 
 ///
@@ -4942,6 +4996,11 @@ static int SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode
     if(RemoveVanishedIMAPMessages(&request) == FALSE)
       goto out;
   }
+
+  if(IMAP_DRAFT_UPLOADS_ENABLED == TRUE &&
+     request.lockedFolder->imapIconType == FT_DRAFTS &&
+     RetryAbsentIMAPDraftHistory(conn, commandNumber, &request, selection.uidValidity) == FALSE)
+    W(DBF_NET, "could not retry cleanup of absent IMAP draft revisions");
 
   {
     struct IMAPUploadQueue queue;

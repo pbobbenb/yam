@@ -76,11 +76,13 @@ typedef long IPTR;
 #define IMAP_UID_BATCH_SIZE 100
 #define IMAP_SYNC_BUSY 2
 #define IMAP_MAILBOX_OTHER 5
+#define IMAP_DRAFT_UPLOADS_ENABLED TRUE
+#define FT_DRAFTS 9
 #define W(...) ((void)0)
 enum IMAPSyncOperation { IMAP_SYNC_BEGIN, IMAP_SYNC_SAVE, IMAP_SYNC_DELIVER,
   IMAP_SYNC_RECONCILE, IMAP_SYNC_REMOVE_LOCAL, IMAP_SYNC_SAVE_UID_MAP, IMAP_SYNC_END };
 struct MailServerNode { int unused; };
-struct Folder { int unused; };
+struct Folder { int imapIconType; };
 struct IMAPUploadQueue { int unused; };
 struct Connection { int unused; };
 struct IMAPSelection { unsigned long uidValidity, uidNext; };
@@ -109,7 +111,13 @@ static size_t disk_count;
 static BOOL missing_local, restore_failed, restore_without_literal;
 static int restore_fetches;
 static struct Folder folder;
-static int cleanup_calls;
+static int cleanup_calls, draft_cleanup_calls, draft_cleanup_failure;
+static BOOL RetryAbsentIMAPDraftHistory(struct Connection *conn, int *number,
+                                       struct IMAPSyncRequest *request, unsigned long validity) {
+  assert(conn && number && request->lockedFolder == &folder && validity == 123);
+  draft_cleanup_calls++;
+  return !draft_cleanup_failure;
+}
 static BOOL LoadIMAPUploadQueue(const struct Folder *f, const struct MailServerNode *s,
                                 const char *mailbox, struct IMAPUploadQueue *queue) {
   assert(f == &folder && s && !strcmp(mailbox, "INBOX") && queue);
@@ -365,6 +373,12 @@ int main(void) {
   disk_map_available = TRUE; disk_map_rebuilding = TRUE; disk_count = 1; disk_uids[0] = 2;
   assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
   assert(restore_fetches == 4 && !missing_local && !disk_map_rebuilding);
+  folder.imapIconType = FT_DRAFTS; draft_cleanup_failure = TRUE;
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(draft_cleanup_calls == 1);
+  folder.imapIconType = 0;
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(draft_cleanup_calls == 1);
   return 0;
 }
 '''

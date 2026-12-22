@@ -20,6 +20,8 @@ class IMAPDraftExecutionTest(unittest.TestCase):
                                    source.index("static BOOL PruneConfirmedIMAPDraftHistory(") + 1)
         prune_end = source.index("\n}\n", prune_start) + 3
         prune = source[prune_start:prune_end]
+        retry = source[source.index("static BOOL RetryAbsentIMAPDraftHistory("):
+                       source.index("///\n// read UIDVALIDITY", prune_end)]
         harness = r'''
 #include <assert.h>
 #include <ctype.h>
@@ -71,6 +73,7 @@ struct Connection { int unused; };
 struct TempFile { FILE *FP; };
 struct IMAPSyncRequest {
   struct MailServerNode *server;
+  const char *mailbox;
   struct Folder *lockedFolder;
   struct TempFile *sentFile;
   struct TempFile *comparisonFile;
@@ -285,12 +288,14 @@ int main(void) {
     fail_delete = 1;
     assert(!PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current, TRUE));
     assert(on_disk("abcdefghijkl.001,") != NULL &&
-           on_disk("ABCDEFGHIJKL.003,")->previousRevision == 0 &&
+           on_disk("ABCDEFGHIJKL.003,")->previousRevision == 1 &&
            delete_count == 1);
     fail_delete = 0;
     delete_count = 0;
     assert(PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current, FALSE));
     assert(on_disk("abcdefghijkl.001,") != NULL && delete_count == 0);
+    assert(PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current, TRUE));
+    assert(on_disk("abcdefghijkl.001,") == NULL && delete_count == 1);
     FreeIMAPUploadQueue(&queue);
   }
 
@@ -347,6 +352,29 @@ int main(void) {
     assert(PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current, TRUE));
     assert(current->previousRevision == 1 && on_disk("abcdefghijkl.001,") != NULL &&
            delete_count == 0 && saves == savesBefore);
+    FreeIMAPUploadQueue(&queue);
+  }
+
+  {
+    struct IMAPUploadRecord *current;
+    struct IMAPSyncRequest syncRequest;
+    int savesBefore;
+    initialize(&folder, &server, FALSE);
+    assert(LoadIMAPDraftUploadQueue(&folder, &server, "Drafts", &queue));
+    strcpy(queue.records->draftKey, "xxxxxxxxxxxx.005,");
+    assert(SetIMAPDraftUploadRecord(&queue, "ABCDEFGHIJKL.003,", "mnopqrstuvwx.002,",
+                                   2, 1, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 43));
+    assert(SaveIMAPUploadQueue(&folder, &server, &queue));
+    for (current = queue.records; current != NULL; current = current->next)
+      if (current->revision == 2) break;
+    assert(current);
+    memset(&syncRequest, 0, sizeof(syncRequest));
+    syncRequest.server = &server; syncRequest.lockedFolder = &folder;
+    savesBefore = saves; delete_count = 0;
+    assert(PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current, FALSE));
+    assert(current->previousRevision == 1 && saves == savesBefore && delete_count == 0);
+    assert(PruneConfirmedIMAPDraftHistory(&syncRequest, &queue, current, TRUE));
+    assert(current->previousRevision == 1 && saves == savesBefore && delete_count == 0);
     FreeIMAPUploadQueue(&queue);
   }
 
@@ -518,13 +546,42 @@ int main(void) {
   on_disk(request.draftSnapshotKey)->previousUid = 42;
   assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_EXECUTION_ERROR);
   assert(on_disk(request.draftSnapshotKey)->phase == IMAP_UPLOAD_PENDING && !appends);
+  {
+    int number = 1;
+    initialize(&folder, &server, FALSE);
+    assert(LoadIMAPDraftUploadQueue(&folder, &server, "Drafts", &queue));
+    assert(SetIMAPDraftUploadRecord(&queue, "abcdefghijkl.001,", "mnopqrstuvwx.002,",
+                                   1, 0, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 42));
+    assert(SetIMAPDraftUploadRecord(&queue, "ABCDEFGHIJKL.003,", "mnopqrstuvwx.002,",
+                                   2, 1, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 43));
+    assert(SaveIMAPUploadQueue(&folder, &server, &queue));
+    FreeIMAPUploadQueue(&queue);
+    request.server = &server; request.mailbox = "Drafts";
+    delete_count = 0; fetch_ok = fetch_present = 1;
+    assert(RetryAbsentIMAPDraftHistory(&connection, &number, &request, 8));
+    assert(on_disk("abcdefghijkl.001,") && delete_count == 0);
+    fetch_ok = 0;
+    assert(!RetryAbsentIMAPDraftHistory(&connection, &number, &request, 7));
+    assert(on_disk("abcdefghijkl.001,") && delete_count == 0);
+    fetch_ok = 1;
+    assert(RetryAbsentIMAPDraftHistory(&connection, &number, &request, 7));
+    assert(on_disk("abcdefghijkl.001,") && delete_count == 0);
+    fetch_present = 0; fail_delete = 1;
+    assert(!RetryAbsentIMAPDraftHistory(&connection, &number, &request, 7));
+    assert(on_disk("abcdefghijkl.001,") && delete_count == 1 &&
+           on_disk("ABCDEFGHIJKL.003,")->previousRevision == 1);
+    fail_delete = 0;
+    assert(RetryAbsentIMAPDraftHistory(&connection, &number, &request, 7));
+    assert(!on_disk("abcdefghijkl.001,") && delete_count == 2 &&
+           on_disk("ABCDEFGHIJKL.003,")->previousRevision == 0);
+  }
   fclose(temp.FP); return 0;
 }
 '''
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "test.c"
             executable = pathlib.Path(tmp) / "test"
-            path.write_text(harness + queue + stubs + prune + execute + main)
+            path.write_text(harness + queue + stubs + prune + retry + execute + main)
             subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra",
                             "-Wdeclaration-after-statement", "-Werror",
                             str(path), "-o", str(executable)], check=True)
