@@ -3139,6 +3139,7 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     }
     strlcpy(request->filenameKey, request->draftSnapshotKey, sizeof(request->filenameKey));
     strlcpy(request->lock->uploadKey, record->draftKey, sizeof(request->lock->uploadKey));
+    request->delimiter = (char)folder->imapDelimiter;
     request->sentFile = PrepareIMAPDraftSnapshot(folder, snapshotPath);
     if(request->sentFile == NULL)
       request->lock->uploadKey[0] = '\0';
@@ -3752,6 +3753,10 @@ enum IMAPUploadExecutionStatus UploadIMAPDraftMail(
     execution = ExecuteIMAPDraftUpload(&request, server, mailbox, result);
 
   *cleanupSucceeded = SendIMAPSyncRequest(&request, IMAP_SYNC_END) == TRUE;
+  if(*cleanupSucceeded == TRUE && execution == IMAP_UPLOAD_EXECUTION_FINISHED &&
+     result->status == IMAP_APPEND_CONFIRMED &&
+     SyncIMAPFolder(server, mailbox, request.delimiter, folderID) != TRUE)
+    W(DBF_NET, "could not refresh IMAP drafts after a confirmed upload");
   return execution;
 }
 

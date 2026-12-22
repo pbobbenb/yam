@@ -337,7 +337,7 @@ typedef FILE *BPTR;
 #define tr(message) (message)
 #define W(...) ((void)0)
 struct Folder { int ID, Flags, Total, Unread, New;
-  int imapIconType;
+  int imapIconType; unsigned char imapDelimiter;
   unsigned long imapSyncGeneration;
   BOOL imapEditing;
   void *messages;
@@ -672,8 +672,10 @@ int main(void) {
     uploadRecord.phase = IMAP_UPLOAD_PENDING;
     has_upload_record = 1;
     req.operation = IMAP_SYNC_PREPARE_DRAFT;
+    folder.imapDelimiter = '/';
     strcpy(req.draftSnapshotKey, uploadRecord.filenameKey);
     assert(ProcessIMAPSyncRequest(&req) && req.sentFile == &draftTempFiles[0]);
+    assert(req.delimiter == '/');
     assert(!strcmp(req.filenameKey, uploadRecord.filenameKey));
     assert(IsIMAPMailUploadInProgress(&draft));
     uploadRecord.phase = IMAP_UPLOAD_CONFIRMED;

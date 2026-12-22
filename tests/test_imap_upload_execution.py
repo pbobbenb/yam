@@ -52,7 +52,7 @@ struct IMAPSyncState {
   BOOL uidMapAvailable; unsigned long uidValidity; struct IMAPUIDMapping *uidMappings;
 };
 struct IMAPSyncRequest {
-  struct MailServerNode *server; const char *mailbox; int folderID;
+  struct MailServerNode *server; const char *mailbox; int folderID; char delimiter;
   const struct Mail *sentMail; struct Folder *lockedFolder; struct TempFile *sentFile;
   char filenameKey[18]; BOOL allowRecordedRetry; struct IMAPSyncState state;
   char draftSnapshotKey[18];
@@ -70,6 +70,7 @@ static size_t strlcpy(char *dst, const char *src, size_t size) {
 }
 static struct IMAPUIDMapping mapping;
 static int begin_result, prepare_ok, end_ok, locked, prepares, executions, ends, mapped, expectedRetry, loads;
+static int refreshes, refresh_result;
 static enum IMAPUploadExecutionStatus execution_result;
 static enum IMAPAppendStatus append_status;
 static struct IMAPUIDMapping *FindIMAPFilenameMapping(const struct IMAPSyncState *state,
@@ -78,7 +79,7 @@ static struct IMAPUIDMapping *FindIMAPFilenameMapping(const struct IMAPSyncState
 }
 static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *r, enum IMAPSyncOperation op) {
   if (op == IMAP_SYNC_BEGIN) {
-    assert(!locked && r->server && r->mailbox && r->folderID == 12 && r->sentMail);
+    assert(!locked && r->server && r->mailbox && r->folderID == 12);
     if (begin_result == TRUE) {
       locked = 1; r->lockedFolder = &folder;
       r->state.uidMapAvailable = TRUE; r->state.uidValidity = 7;
@@ -94,7 +95,9 @@ static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *r, enum IMAPSyncOperatio
     return TRUE;
   }
   if (op == IMAP_SYNC_PREPARE_DRAFT) {
-    r->sentFile = &temp; strcpy(r->filenameKey, r->draftSnapshotKey); return TRUE;
+    if (!prepare_ok) return FALSE;
+    r->delimiter = '/'; r->sentFile = &temp;
+    strcpy(r->filenameKey, r->draftSnapshotKey); return TRUE;
   }
   assert(op == IMAP_SYNC_END);
   ends++; locked = 0;
@@ -121,6 +124,11 @@ static BOOL LoadIMAPDraftUploadQueue(struct Folder *folder, struct MailServerNod
   (void)folder; (void)server; (void)mailbox; loads++; queue->records = NULL; return TRUE;
 }
 static void FreeIMAPUploadQueue(struct IMAPUploadQueue *queue) { queue->records = NULL; }
+static int SyncIMAPFolder(struct MailServerNode *server, const char *mailbox, char delimiter, int folderID) {
+  assert(!locked && server && !strcmp(mailbox, "Drafts") && delimiter == '/' && folderID == 12);
+  refreshes++;
+  return refresh_result;
+}
 '''
         main = r'''
 int main(void) {
@@ -177,6 +185,43 @@ int main(void) {
             executable = pathlib.Path(tmp) / "test"
             path.write_text(harness.replace("#define IMAP_DRAFT_UPLOADS_ENABLED FALSE",
                                             draft_switch) + code + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra",
+                            "-Wdeclaration-after-statement", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+            enabled_main = r'''
+int main(void) {
+  struct MailServerNode server = {0};
+  struct IMAPAppendResult result;
+  BOOL cleaned;
+  begin_result = TRUE; prepare_ok = TRUE; end_ok = TRUE; refresh_result = TRUE;
+  execution_result = IMAP_UPLOAD_EXECUTION_FINISHED;
+  append_status = IMAP_APPEND_CONFIRMED;
+  assert(UploadIMAPDraftMail(&server, "Drafts", 12, "abcdefghijkl.001,", &result, &cleaned) ==
+         IMAP_UPLOAD_EXECUTION_FINISHED);
+  assert(cleaned && refreshes == 1 && result.status == IMAP_APPEND_CONFIRMED);
+  append_status = IMAP_APPEND_UNKNOWN;
+  assert(UploadIMAPDraftMail(&server, "Drafts", 12, "abcdefghijkl.001,", &result, &cleaned) ==
+         IMAP_UPLOAD_EXECUTION_FINISHED);
+  assert(refreshes == 1);
+  append_status = IMAP_APPEND_CONFIRMED; end_ok = FALSE;
+  assert(UploadIMAPDraftMail(&server, "Drafts", 12, "abcdefghijkl.001,", &result, &cleaned) ==
+         IMAP_UPLOAD_EXECUTION_FINISHED);
+  assert(!cleaned && refreshes == 1);
+  end_ok = TRUE; execution_result = IMAP_UPLOAD_FINAL_STATE_ERROR;
+  assert(UploadIMAPDraftMail(&server, "Drafts", 12, "abcdefghijkl.001,", &result, &cleaned) ==
+         IMAP_UPLOAD_FINAL_STATE_ERROR);
+  assert(refreshes == 1);
+  execution_result = IMAP_UPLOAD_EXECUTION_FINISHED; refresh_result = FALSE;
+  assert(UploadIMAPDraftMail(&server, "Drafts", 12, "abcdefghijkl.001,", &result, &cleaned) ==
+         IMAP_UPLOAD_EXECUTION_FINISHED);
+  assert(cleaned && refreshes == 2 && result.status == IMAP_APPEND_CONFIRMED);
+  return 0;
+}
+'''
+            path.write_text(harness.replace("#define IMAP_DRAFT_UPLOADS_ENABLED FALSE",
+                                            "#define IMAP_DRAFT_UPLOADS_ENABLED TRUE") +
+                            code + enabled_main)
             subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra",
                             "-Wdeclaration-after-statement", "-Werror",
                             str(path), "-o", str(executable)], check=True)
