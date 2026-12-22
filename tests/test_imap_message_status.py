@@ -48,6 +48,7 @@ typedef int BOOL;
 #define MSG_CO_IMAP_UPLOAD_STATUS_BUSY 3
 #define MSG_CO_IMAP_MOVE_STATUS_BUSY 4
 #define MSG_WR_IMAP_DRAFT_DISCARD_PAUSED 10
+#define MSG_WR_IMAP_DRAFT_DISCARD_FAILED 11
 #define MUIM_Application_PushMethod 5
 #define MUIM_YAMApplication_CleanupWriteMailData 6
 #define WRITE_DRAFT 7
@@ -72,6 +73,9 @@ static int MUI_Request(void *app, void *obj, int flags, void *title, int buttons
 }
 static BOOL IsIMAPMailUploadInProgress(struct Mail *mail) { (void)mail; return uploading; }
 static BOOL IsIMAPMailMoveInProgress(struct Mail *mail) { (void)mail; return moving; }
+static BOOL QueueIMAPDraftDiscard(void *window, struct Mail *mail) {
+  (void)window; (void)mail; return TRUE;
+}
 static void ER_NewError(int message, ...) { error = message; }
 static void MA_DeleteSingle(struct Mail *mail, int flags) {
   assert(mail && flags == DELF_AT_ONCE); deleted++;
@@ -94,7 +98,7 @@ int main(void) {
   assert(error == MSG_CO_IMAP_MOVE_STATUS_BUSY && !deleted && !closed);
   moving = FALSE; error = 0; enabled = TRUE;
   CancelAction(&data, &data);
-  assert(error == MSG_WR_IMAP_DRAFT_DISCARD_PAUSED && !deleted && !closed);
+  assert(!error && !deleted && !closed);
   enabled = FALSE; error = 0;
   CancelAction(&data, &data);
   assert(!error && deleted == 1 && closed == 1);
@@ -570,6 +574,11 @@ static BOOL LoadIMAPDraftUploadQueue(const struct Folder *f, const struct MailSe
     queue->kind = 1; queue->records = &draftUploadRecord; return TRUE;
   }
   return LoadIMAPUploadQueue(f, s, mailbox, queue);
+}
+static BOOL SaveIMAPUploadQueue(const struct Folder *folder,
+                                const struct MailServerNode *server,
+                                const struct IMAPUploadQueue *queue) {
+  (void)folder; (void)server; (void)queue; return TRUE;
 }
 static enum IMAPDraftDiscardStatus InspectIMAPDraftDiscard(
     const struct IMAPUploadQueue *queue, const char *key,

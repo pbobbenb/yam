@@ -3863,6 +3863,68 @@ DECLARE(GetAttachment) // int num, struct Attach *att
   return result;
 }
 
+static BOOL QueueIMAPDraftDiscard(Object *window, const struct Mail *draftMail)
+{
+  struct FolderNode *node;
+  struct MailServerNode *server;
+  struct Folder *draftFolder = NULL, *trashFolder = NULL;
+  char accountKey[SIZE_PATHFILE], name[SIZE_NAME];
+  char draftKey[18];
+
+  if(draftMail == NULL || draftMail->MailFile[0] == '\0')
+    return FALSE;
+  strlcpy(draftKey, draftMail->MailFile, sizeof(draftKey));
+  if(strlen(draftKey) != 17)
+    return FALSE;
+  LockFolderListShared(G->folders);
+  ForEachFolderNode(G->folders, node)
+  {
+    struct Folder *folder = node->folder;
+    if(folder != NULL && !isGroupFolder(folder) &&
+       folder->imapAccountKey[0] != '\0')
+    {
+      if(folder == draftMail->Folder)
+        draftFolder = folder;
+      else if(folder->imapIconType == FT_TRASH &&
+              strcmp(folder->imapAccountKey, draftMail->Folder->imapAccountKey) == 0)
+        trashFolder = folder;
+    }
+  }
+  UnlockFolderList(G->folders);
+  if(draftFolder == NULL || trashFolder == NULL ||
+     draftFolder->imapMailbox[0] == '\0' ||
+     trashFolder->imapMailbox[0] == '\0')
+    return FALSE;
+  server = NULL;
+  {
+    struct MailServerNode *candidate;
+    IterateList(&C->imapServerList, struct MailServerNode *, candidate)
+  {
+      BuildIMAPFolderNames(candidate, "", accountKey, sizeof(accountKey),
+                           name, sizeof(name));
+      if(strcmp(accountKey, draftFolder->imapAccountKey) == 0)
+      {
+        server = candidate;
+        break;
+      }
+    }
+  }
+  if(server == NULL)
+    return FALSE;
+  BuildIMAPFolderNames(server, "", accountKey, sizeof(accountKey),
+                       name, sizeof(name));
+  if(strcmp(accountKey, draftFolder->imapAccountKey) != 0)
+    return FALSE;
+  return DoAction(window, TA_DiscardIMAPDraft,
+                  TT_DiscardIMAPDraft_FolderID, draftFolder->ID,
+                  TT_DiscardIMAPDraft_TrashFolderID, trashFolder->ID,
+                  TT_DiscardIMAPDraft_Mailbox, draftFolder->imapMailbox,
+                  TT_DiscardIMAPDraft_TrashMailbox, trashFolder->imapMailbox,
+                  TT_DiscardIMAPDraft_DraftKey, draftKey,
+                  TT_DiscardIMAPDraft_AccountKey, draftFolder->imapAccountKey,
+                  TAG_DONE) != NULL;
+}
+
 static BOOL QueueLocalDraftSnapshot(const struct UserIdentityNode *identity,
                                     const struct Folder *sourceFolder, const char *draftFile)
 {
@@ -4841,6 +4903,32 @@ DECLARE(DoAutoSave)
 ///
 /// DECLARE(CancelAction)
 // CancelAction - User clicked the close button
+OVERLOAD(MUIM_ThreadFinished)
+{
+  GETDATA;
+  struct MUIP_ThreadFinished *tf = (struct MUIP_ThreadFinished *)msg;
+
+  ENTER();
+  if(tf->action == TA_DiscardIMAPDraft)
+  {
+    if(tf->result == TRUE)
+    {
+      if(data->wmData->draftMail != NULL)
+        MA_DeleteSingle(data->wmData->draftMail, DELF_AT_ONCE);
+      DoMethod(_app(obj), MUIM_Application_PushMethod, _app(obj), 2,
+               MUIM_YAMApplication_CleanupWriteMailData, data->wmData);
+    }
+    else
+    {
+      ER_NewError(tr(MSG_WR_IMAP_DRAFT_DISCARD_FAILED));
+    }
+  }
+  RETURN(0);
+  return 0;
+}
+
+///
+///
 DECLARE(CancelAction)
 {
   GETDATA;
@@ -4895,7 +4983,8 @@ DECLARE(CancelAction)
             }
             else if(IMAP_DRAFT_UPLOADS_ENABLED == TRUE)
             {
-              ER_NewError(tr(MSG_WR_IMAP_DRAFT_DISCARD_PAUSED));
+              if(QueueIMAPDraftDiscard(obj, data->wmData->draftMail) == FALSE)
+                ER_NewError(tr(MSG_WR_IMAP_DRAFT_DISCARD_FAILED));
               closeWindow = FALSE;
             }
             else

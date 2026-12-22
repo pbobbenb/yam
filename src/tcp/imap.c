@@ -142,6 +142,7 @@ enum IMAPSyncOperation
   IMAP_SYNC_PREPARE_DRAFT_COMPARE,
   IMAP_SYNC_PREPARE_DRAFT_DISCARD,
   IMAP_SYNC_LOCK_DISCARD_TRASH,
+  IMAP_SYNC_COMPLETE_DRAFT_DISCARD,
   IMAP_SYNC_CLEAN_LOCAL_DRAFT_SNAPSHOT,
   IMAP_SYNC_UPLOAD_CONFIRM_RETRY,
   IMAP_SYNC_END
@@ -188,6 +189,7 @@ struct IMAPSyncRequest
   char draftSnapshotKey[18];
   char draftDiscardKey[18];
   const char *discardTrashMailbox;
+  char discardTrashDelimiter;
   unsigned int statusFlags;
   BOOL markAsNew;
   BOOL restoreMissing;
@@ -3687,7 +3689,50 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     trashLock->next = imapSyncLocks;
     imapSyncLocks = trashLock;
     request->trashLock = trashLock;
+    request->discardTrashDelimiter = trashFolder->imapDelimiter;
     return TRUE;
+  }
+
+  if(request->operation == IMAP_SYNC_COMPLETE_DRAFT_DISCARD)
+  {
+    struct IMAPUploadQueue queue;
+    struct IMAPUploadRecord **link;
+    char snapshotPath[SIZE_PATHFILE];
+    char name[sizeof(IMAP_DRAFT_SNAPSHOT_PREFIX) + 17];
+    BOOL exists;
+    BOOL changed = FALSE;
+    BOOL result = TRUE;
+
+    if(request->draftDiscardKey[0] == '\0' || request->draftSnapshotKey[0] == '\0' ||
+       LoadIMAPDraftUploadQueue(folder, request->server, request->mailbox, &queue) == FALSE)
+      return FALSE;
+    link = &queue.records;
+    while(*link != NULL)
+    {
+      struct IMAPUploadRecord *record = *link;
+      if(strcmp(record->draftKey, request->draftDiscardKey) == 0)
+      {
+        snprintf(name, sizeof(name), "%s%s", IMAP_DRAFT_SNAPSHOT_PREFIX, record->filenameKey);
+        if(AddPath(snapshotPath, folder->Fullpath, name, sizeof(snapshotPath)) == NULL ||
+           (DeleteFile(snapshotPath) == DOSFALSE &&
+            (IMAPLocalFileExists(snapshotPath, &exists) == FALSE || exists == TRUE)))
+        {
+          result = FALSE;
+          link = &record->next;
+          continue;
+        }
+        *link = record->next;
+        record->next = NULL;
+        free(record);
+        changed = TRUE;
+      }
+      else
+        link = &(*link)->next;
+    }
+    if(changed && SaveIMAPUploadQueue(folder, request->server, &queue) == FALSE)
+      result = FALSE;
+    FreeIMAPUploadQueue(&queue);
+    return result;
   }
 
   if(request->operation == IMAP_SYNC_PREPARE_SENT)
@@ -3783,6 +3828,21 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     request->uid = 0;
     request->uidValidity = 0;
     inspection = InspectIMAPDraftDiscard(&queue, request->draftDiscardKey, &candidate, &latest);
+    if(inspection == IMAP_DRAFT_DISCARD_NOT_FOUND ||
+       inspection == IMAP_DRAFT_DISCARD_NO_REMOTE)
+    {
+      BOOL changed = FALSE;
+      struct IMAPUploadRecord *record;
+      for(record = queue.records; record != NULL; record = record->next)
+        if(strcmp(record->draftKey, request->draftDiscardKey) == 0 &&
+           record->phase == IMAP_UPLOAD_PENDING)
+        {
+          record->phase = IMAP_UPLOAD_CANCELLED;
+          changed = TRUE;
+        }
+      if(changed && SaveIMAPUploadQueue(folder, request->server, &queue) == FALSE)
+        goto discardPrepareDone;
+    }
     if(inspection != IMAP_DRAFT_DISCARD_NO_REMOTE &&
        inspection != IMAP_DRAFT_DISCARD_CANDIDATE)
       goto discardPrepareDone;
@@ -3790,6 +3850,7 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     strlcpy(request->lock->uploadKey, request->draftDiscardKey,
             sizeof(request->lock->uploadKey));
     request->lock->draftUpload = TRUE;
+    request->delimiter = (char)folder->imapDelimiter;
     if(IMAPLocalDraftMatchesSnapshot(folder, request->server, &queue, latest) == FALSE)
       goto discardPrepareDone;
     if(inspection == IMAP_DRAFT_DISCARD_NO_REMOTE)
@@ -4808,6 +4869,121 @@ static BOOL CollectIMAPCapabilities(const char *line, void *data)
   }
 
   return TRUE;
+}
+
+BOOL DiscardIMAPDraftMail(struct MailServerNode *server,
+                          const char *draftMailbox, const char *trashMailbox,
+                          int draftFolderID, int trashFolderID,
+                          const char *draftKey)
+{
+  struct IMAPSyncRequest prepare;
+  struct Connection *conn = NULL;
+  struct IMAPSelection selection = {0, 0};
+  struct IMAPCapabilityData capabilities = {FALSE, FALSE};
+  struct IMAPUIDMapping mapping;
+  struct IMAPStatusFetchBatch fetchBatch;
+  const struct IMAPStatusFetchResult *status;
+  char command[SIZE_PATHFILE + 64];
+  char *cursor;
+  size_t remaining;
+  int length;
+  int commandNumber = 1;
+  BOOL moved = FALSE;
+  IPTR prepared;
+
+  if(server == NULL || draftMailbox == NULL || draftMailbox[0] == '\0' ||
+     trashMailbox == NULL || trashMailbox[0] == '\0' ||
+     draftFolderID == 0 || trashFolderID == 0 ||
+     draftKey == NULL || strlen(draftKey) != 17)
+    return FALSE;
+  memset(&prepare, 0, sizeof(prepare));
+  prepare.server = server;
+  prepare.mailbox = draftMailbox;
+  prepare.folderID = draftFolderID;
+  prepare.trashFolderID = trashFolderID;
+  prepare.discardTrashMailbox = trashMailbox;
+  strlcpy(prepare.draftDiscardKey, draftKey, sizeof(prepare.draftDiscardKey));
+
+  if(SendIMAPSyncRequest(&prepare, IMAP_SYNC_BEGIN) != TRUE)
+    return FALSE;
+  prepared = SendIMAPSyncRequest(&prepare, IMAP_SYNC_PREPARE_DRAFT_DISCARD);
+  if(prepared == FALSE)
+  {
+    SendIMAPSyncRequest(&prepare, IMAP_SYNC_END);
+    return FALSE;
+  }
+  if(prepared == IMAP_SYNC_DRAFT_DISCARD_NO_REMOTE)
+  {
+    SendIMAPSyncRequest(&prepare, IMAP_SYNC_END);
+    return TRUE;
+  }
+  if(SendIMAPSyncRequest(&prepare, IMAP_SYNC_LOCK_DISCARD_TRASH) != TRUE)
+  {
+    SendIMAPSyncRequest(&prepare, IMAP_SYNC_END);
+    return FALSE;
+  }
+
+  conn = ConnectToIMAPServer(server, &commandNumber);
+  if(conn == NULL)
+    goto out;
+  if(SendIMAPCommand(conn, &commandNumber, "CAPABILITY", FALSE,
+                     CollectIMAPCapabilities, &capabilities) == FALSE ||
+     capabilities.moveSupported == FALSE)
+    goto out;
+  length = snprintf(command, sizeof(command), "SELECT ");
+  if(length < 0 || (size_t)length >= sizeof(command))
+    goto out;
+  cursor = command + length;
+  remaining = sizeof(command) - (size_t)length;
+  if(AppendQuotedString(&cursor, &remaining, draftMailbox, FALSE) == FALSE ||
+     SendIMAPCommand(conn, &commandNumber, command, FALSE, ReadSelectionInfo, &selection) == FALSE ||
+     selection.uidValidity == 0 || selection.uidValidity != prepare.uidValidity)
+    goto out;
+  prepare.selectedUidValidity = selection.uidValidity;
+  if(SendIMAPSyncRequest(&prepare, IMAP_SYNC_UPLOAD_SELECTED) != TRUE)
+    goto out;
+
+  memset(&mapping, 0, sizeof(mapping));
+  mapping.uid = prepare.uid;
+  strlcpy(mapping.filenameKey, draftKey, sizeof(mapping.filenameKey));
+  if(FetchIMAPStatusBatch(conn, &commandNumber, &mapping, 1, &fetchBatch) == FALSE)
+    goto out;
+  status = FindIMAPStatusFetchResult(&fetchBatch, prepare.uid);
+  memset(&candidate, 0, sizeof(candidate));
+  candidate.phase = IMAP_UPLOAD_CONFIRMED;
+  candidate.uid = prepare.uid;
+  candidate.uidValidity = prepare.uidValidity;
+  if(VerifyIMAPDraftCandidate(conn, &commandNumber, selection.uidValidity,
+                              &candidate, status, prepare.comparisonFile) == FALSE)
+    goto out;
+
+  length = snprintf(command, sizeof(command), "UID MOVE %lu ", prepare.uid);
+  if(length < 0 || (size_t)length >= sizeof(command))
+    goto out;
+  cursor = command + length;
+  remaining = sizeof(command) - (size_t)length;
+  if(AppendQuotedString(&cursor, &remaining, trashMailbox, FALSE) == FALSE ||
+     SendIMAPCommand(conn, &commandNumber, command, FALSE, NULL, NULL) == FALSE)
+    goto out;
+  if(SendIMAPSyncRequest(&prepare, IMAP_SYNC_COMPLETE_DRAFT_DISCARD) != TRUE)
+    goto out;
+  moved = TRUE;
+
+out:
+  if(conn != NULL)
+  {
+    SendIMAPCommand(conn, &commandNumber, "LOGOUT", FALSE, NULL, NULL);
+    DeleteConnection(conn);
+  }
+  if(moved)
+  {
+    if(SyncIMAPFolder(server, draftMailbox, prepare.delimiter, draftFolderID) != TRUE ||
+       SyncIMAPFolder(server, trashMailbox, prepare.discardTrashDelimiter, trashFolderID) != TRUE)
+      moved = FALSE;
+  }
+  if(SendIMAPSyncRequest(&prepare, IMAP_SYNC_END) != TRUE)
+    moved = FALSE;
+  return moved;
 }
 
 int MoveIMAPMessagesToTrash(struct MailServerNode *msn, struct IMAPDeleteBatch *batch)

@@ -267,6 +267,13 @@ typedef intptr_t IPTR;
 #define TT_UploadIMAPDraft_Mailbox 3
 #define TT_UploadIMAPDraft_SnapshotKey 4
 #define TT_UploadIMAPDraft_AccountKey 5
+#define TA_DiscardIMAPDraft 6
+#define TT_DiscardIMAPDraft_FolderID 7
+#define TT_DiscardIMAPDraft_TrashFolderID 8
+#define TT_DiscardIMAPDraft_Mailbox 9
+#define TT_DiscardIMAPDraft_TrashMailbox 10
+#define TT_DiscardIMAPDraft_DraftKey 11
+#define TT_DiscardIMAPDraft_AccountKey 12
 #define MSG_CO_IMAP_DRAFT_UPLOAD_WARNING 1
 #define W(...) ((void)0)
 #define tr(x) (x)
@@ -296,6 +303,12 @@ static IPTR GetTagData(int tag, IPTR fallback, int tags) {
     case TT_UploadIMAPDraft_Mailbox: return invalid ? 0 : (IPTR)"Drafts";
     case TT_UploadIMAPDraft_SnapshotKey: return (IPTR)"snapshot";
     case TT_UploadIMAPDraft_AccountKey: return (IPTR)"account";
+    case TT_DiscardIMAPDraft_FolderID: return 1;
+    case TT_DiscardIMAPDraft_TrashFolderID: return 2;
+    case TT_DiscardIMAPDraft_Mailbox: return (IPTR)"Drafts";
+    case TT_DiscardIMAPDraft_TrashMailbox: return (IPTR)"Trash";
+    case TT_DiscardIMAPDraft_DraftKey: return (IPTR)"abcdefghijkl.001,";
+    case TT_DiscardIMAPDraft_AccountKey: return (IPTR)"account";
   }
   return 0;
 }
@@ -310,6 +323,12 @@ static enum IMAPUploadExecutionStatus UploadIMAPDraftMail(
   assert(msn && mailbox && folderID && snapshot);
   result->status = append_value; *cleanup = cleaned;
   return execution_value;
+}
+static BOOL DiscardIMAPDraftMail(struct MailServerNode *msn, const char *mailbox,
+                                 const char *trashMailbox, int folderID, int trashFolderID,
+                                 const char *draftKey) {
+  (void)mailbox; (void)trashMailbox; (void)folderID; (void)trashFolderID; (void)draftKey;
+  return msn != NULL;
 }
 static void ER_NewError(int message) {
   assert(message == MSG_CO_IMAP_DRAFT_UPLOAD_WARNING);
@@ -543,7 +562,9 @@ int main(void) {
         self.assertIn("Keep the original draft; send-time cleanup is paused.", write)
         self.assertIn("IsIMAPMailUploadInProgress(data->wmData->draftMail)", write)
         self.assertIn("IsIMAPMailMoveInProgress(data->wmData->draftMail)", write)
-        self.assertIn("MSG_WR_IMAP_DRAFT_DISCARD_PAUSED", write)
+        self.assertIn("QueueIMAPDraftDiscard(obj, data->wmData->draftMail)", write)
+        self.assertIn("TA_DiscardIMAPDraft", threads)
+        self.assertIn("DiscardIMAPDraftMail(msn,", threads)
         self.assertNotIn("MoveConfirmedIMAPDraftCopiesToTrash(", write)
         self.assertNotIn("MoveServerDraftToTrash(", write)
         self.assertIn("case TA_UploadIMAPDraft:", threads)

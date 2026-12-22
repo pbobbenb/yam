@@ -524,6 +524,44 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
     }
     break;
 
+    case TA_DiscardIMAPDraft:
+    {
+      int folderID = GetTagData(TT_DiscardIMAPDraft_FolderID, 0, msg->actionTags);
+      int trashFolderID = GetTagData(TT_DiscardIMAPDraft_TrashFolderID, 0, msg->actionTags);
+      const char *mailbox = (const char *)GetTagData(TT_DiscardIMAPDraft_Mailbox, (IPTR)NULL, msg->actionTags);
+      const char *trashMailbox = (const char *)GetTagData(TT_DiscardIMAPDraft_TrashMailbox, (IPTR)NULL, msg->actionTags);
+      const char *draftKey = (const char *)GetTagData(TT_DiscardIMAPDraft_DraftKey, (IPTR)NULL, msg->actionTags);
+      const char *accountKey = (const char *)GetTagData(TT_DiscardIMAPDraft_AccountKey, (IPTR)NULL, msg->actionTags);
+      struct MailServerNode *msn;
+      BOOL matched = FALSE;
+
+      result = FALSE;
+      if(folderID != 0 && trashFolderID != 0 && mailbox != NULL &&
+         trashMailbox != NULL && draftKey != NULL && accountKey != NULL)
+      {
+        ObtainSemaphoreShared(G->configSemaphore);
+        IterateList(&C->imapServerList, struct MailServerNode *, msn)
+        {
+          if(isServerActive(msn))
+          {
+            char key[SIZE_PATHFILE], name[SIZE_NAME];
+            BuildIMAPFolderNames(msn, "", key, sizeof(key), name, sizeof(name));
+            if(strcmp(key, accountKey) == 0)
+            {
+              matched = TRUE;
+              result = DiscardIMAPDraftMail(msn, mailbox, trashMailbox,
+                                            folderID, trashFolderID, draftKey);
+              break;
+            }
+          }
+        }
+        ReleaseSemaphore(G->configSemaphore);
+        if(matched == FALSE)
+          W(DBF_THREAD, "skipped IMAP draft discard because the account changed or was disabled");
+      }
+    }
+    break;
+
     case TA_RetryIMAPSentUpload:
     {
       struct Mail *mail = (struct Mail *)GetTagData(TT_RetryIMAPSentUpload_Mail, (IPTR)NULL, msg->actionTags);

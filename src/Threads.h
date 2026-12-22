@@ -46,6 +46,7 @@ enum ThreadAction
   TA_MoveIMAPMessagesToTrash,
   TA_RetryIMAPSentUpload,
   TA_UploadIMAPDraft,
+  TA_DiscardIMAPDraft,
   TA_ImportMails,
   TA_ExportMails,
   TA_DownloadURL,
@@ -88,6 +89,12 @@ enum ThreadAction
 #define TT_UploadIMAPDraft_Mailbox  (TAG_STRING | (TAG_USER + 2))
 #define TT_UploadIMAPDraft_SnapshotKey (TAG_STRING | (TAG_USER + 3))
 #define TT_UploadIMAPDraft_AccountKey (TAG_STRING | (TAG_USER + 4))
+#define TT_DiscardIMAPDraft_FolderID              (TAG_USER + 1)
+#define TT_DiscardIMAPDraft_TrashFolderID         (TAG_USER + 2)
+#define TT_DiscardIMAPDraft_Mailbox  (TAG_STRING | (TAG_USER + 3))
+#define TT_DiscardIMAPDraft_TrashMailbox (TAG_STRING | (TAG_USER + 4))
+#define TT_DiscardIMAPDraft_DraftKey (TAG_STRING | (TAG_USER + 5))
+#define TT_DiscardIMAPDraft_AccountKey (TAG_STRING | (TAG_USER + 6))
 
 #define TT_ImportMails_File          (TAG_STRING | (TAG_USER + 1))
 #define TT_ImportMails_Folder                      (TAG_USER + 2)

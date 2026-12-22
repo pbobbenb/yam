@@ -13,8 +13,11 @@ class IMAPRemoteDeleteTest(unittest.TestCase):
     def test_move_requires_capability_matching_uidvalidity_and_server_success(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         start = source.index("struct IMAPCapabilityData\n")
-        end = source.index("struct IMAPFetchData\n", start)
-        implementation = source[start:end]
+        end = source.index("BOOL DiscardIMAPDraftMail(", start)
+        move_start = source.index("int MoveIMAPMessagesToTrash(", start)
+        move_end = source.index("struct IMAPFetchData\n", move_start)
+        implementation = (source[start:source.index("BOOL DiscardIMAPDraftMail(", start)] +
+                          source[move_start:move_end])
         harness = r'''
 #define _GNU_SOURCE
 #include <assert.h>

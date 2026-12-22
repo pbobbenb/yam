@@ -83,7 +83,7 @@ int main(void) {
         common = source[source.index("static BOOL AppendQuotedString("):
                         source.index("static BOOL ValidIMAPUploadRecord(")]
         capabilities = source[source.index("struct IMAPCapabilityData\n"):
-                              source.index("int MoveIMAPMessagesToTrash(")]
+                              source.index("BOOL DiscardIMAPDraftMail(")]
         connect_start = source.index("enum IMAPIdleConnectResult ConnectIMAPIdleInbox(")
         connect = source[connect_start:source.index("static void RestartIMAPIdleTimer", connect_start)]
         connection_source = (ROOT / "src/tcp/Connection.c").read_text()

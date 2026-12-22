@@ -14,8 +14,11 @@ class IMAPDraftExecutionTest(unittest.TestCase):
         source = (ROOT / "src/tcp/imap.c").read_text()
         queue = source[source.index("static BOOL ValidIMAPUploadRecord("):
                        source.index("BOOL RemoveIMAPUploadRecord(")]
-        execute = source[source.index("static BOOL VerifyIMAPDraftCandidate("):
-                         source.index("static enum IMAPUploadExecutionStatus ExecuteIMAPSentUpload(")]
+        candidate_start = source.index("static BOOL VerifyIMAPDraftCandidate(")
+        draft_start = source.index("static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(")
+        draft_end = source.index("static enum IMAPUploadExecutionStatus ExecuteIMAPSentUpload(", draft_start)
+        execute = (source[candidate_start:draft_start] +
+                   source[draft_start:draft_end])
         prune_start = source.index("static BOOL PruneConfirmedIMAPDraftHistory(",
                                    source.index("static BOOL PruneConfirmedIMAPDraftHistory(") + 1)
         prune_end = source.index("\n}\n", prune_start) + 3
@@ -51,7 +54,7 @@ enum IMAPUploadExecutionStatus {
   IMAP_UPLOAD_EXECUTION_FINISHED, IMAP_UPLOAD_FINAL_STATE_ERROR
 };
 enum IMAPSyncOperation {
-  IMAP_SYNC_UPLOAD_SELECTED, IMAP_SYNC_UPLOAD_DRAFT_MAP, IMAP_SYNC_PREPARE_DRAFT_COMPARE
+  IMAP_SYNC_UPLOAD_SELECTED, IMAP_SYNC_UPLOAD_MAP, IMAP_SYNC_UPLOAD_DRAFT_MAP, IMAP_SYNC_PREPARE_DRAFT_COMPARE
 };
 struct IMAPUploadRecord {
   struct IMAPUploadRecord *next;
@@ -79,6 +82,7 @@ struct IMAPSyncRequest {
   struct TempFile *comparisonFile;
   char draftSnapshotKey[18], filenameKey[18];
   unsigned long selectedUidValidity, uidValidity, uid;
+  BOOL allowRecordedRetry;
 };
 static size_t strlcpy(char *dst, const char *src, size_t size) {
   size_t len = strlen(src), n = len < size - 1 ? len : size - 1;

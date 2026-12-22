@@ -10081,6 +10081,10 @@ msgctxt "MSG_WR_IMAP_DRAFT_DISCARD_PAUSED (2627//)"
 msgid "Discarding saved drafts is temporarily unavailable while experimental IMAP draft uploads are enabled. The draft has been kept."
 msgstr "Discarding saved drafts is temporarily unavailable while experimental IMAP draft uploads are enabled. The draft has been kept."
 
+msgctxt "MSG_WR_IMAP_DRAFT_DISCARD_FAILED (2628//)"
+msgid "The saved IMAP draft could not be discarded safely. The draft has been kept."
+msgstr "The saved IMAP draft could not be discarded safely. The draft has been kept."
+
 #. FOLDER
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_WARNING (2598//)"
 msgid "The message was sent, but its copy in the IMAP 'Sent' folder could not be confirmed. Check the server before retrying."

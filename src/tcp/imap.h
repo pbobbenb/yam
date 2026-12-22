@@ -309,6 +309,12 @@ enum IMAPDraftDiscardStatus InspectIMAPDraftDiscard(
     const struct IMAPUploadRecord **candidate,
     const struct IMAPUploadRecord **latest);
 BOOL IsIMAPDraftSnapshotName(const char *filename);
+// Worker-side discard: verifies the local snapshot and candidate server copy,
+// then moves only the server copy to Trash and reports success.
+BOOL DiscardIMAPDraftMail(struct MailServerNode *server,
+                          const char *draftMailbox, const char *trashMailbox,
+                          int draftFolderID, int trashFolderID,
+                          const char *draftKey);
 // Call on the main thread; a busy destination is rejected. Keep the source stable.
 // The source is copied verbatim, including any XPK compression or encryption.
 // Supply a previous UID only when its link to this draft is known and no revision is queued.

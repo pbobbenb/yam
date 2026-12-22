@@ -11703,6 +11703,10 @@ msgctxt "MSG_WR_IMAP_DRAFT_DISCARD_PAUSED (2627//)"
 msgid "Discarding saved drafts is temporarily unavailable while experimental IMAP draft uploads are enabled. The draft has been kept."
 msgstr "Det går tillfälligt inte att kasta sparade utkast när experimentell uppladdning av IMAP-utkast är aktiverad. Utkastet har behållits."
 
+msgctxt "MSG_WR_IMAP_DRAFT_DISCARD_FAILED (2628//)"
+msgid "The saved IMAP draft could not be discarded safely. The draft has been kept."
+msgstr "Det sparade IMAP-utkastet kunde inte tas bort säkert. Utkastet har behållits."
+
 #. FOLDER
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_WARNING (2598//)"
 msgid ""
