@@ -10,6 +10,122 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPSentIdentityTest(unittest.TestCase):
+    def test_draft_worker_reports_upload_failures(self):
+        source = (ROOT / "src/Threads.c").read_text()
+        helper = source[source.index("static BOOL ShouldWarnIMAPDraftUpload("):
+                        source.index("struct IMAPIdleWorkerContext\n")]
+        case = source[source.index("    case TA_UploadIMAPDraft:"):
+                      source.index("    case TA_RetryIMAPSentUpload:")]
+        harness = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <string.h>
+typedef int BOOL;
+typedef intptr_t IPTR;
+#define TRUE 1
+#define FALSE 0
+#define SIZE_PATHFILE 128
+#define SIZE_NAME 128
+#define TA_UploadIMAPDraft 1
+#define TT_UploadIMAPDraft_FolderID 2
+#define TT_UploadIMAPDraft_Mailbox 3
+#define TT_UploadIMAPDraft_SnapshotKey 4
+#define TT_UploadIMAPDraft_AccountKey 5
+#define MSG_CO_IMAP_DRAFT_UPLOAD_WARNING 1
+#define W(...) ((void)0)
+#define tr(x) (x)
+#define ObtainSemaphoreShared(x) ((void)0)
+#define ReleaseSemaphore(x) ((void)0)
+enum IMAPAppendStatus {
+  IMAP_APPEND_NOT_ATTEMPTED, IMAP_APPEND_REJECTED, IMAP_APPEND_UNKNOWN, IMAP_APPEND_CONFIRMED
+};
+enum IMAPUploadExecutionStatus {
+  IMAP_UPLOAD_EXECUTION_ERROR, IMAP_UPLOAD_ALREADY_RECORDED, IMAP_UPLOAD_CONNECTION_ERROR,
+  IMAP_UPLOAD_EXECUTION_FINISHED, IMAP_UPLOAD_FINAL_STATE_ERROR, IMAP_UPLOAD_FOLDER_BUSY,
+  IMAP_UPLOAD_PREPARATION_ERROR
+};
+struct IMAPAppendResult { enum IMAPAppendStatus status; };
+struct MailServerNode { int active; };
+struct ThreadMessage { int actionTags; };
+static struct MailServerNode server = { TRUE };
+static enum IMAPUploadExecutionStatus execution_value;
+static enum IMAPAppendStatus append_value;
+static int cleaned, warnings, invalid, mismatch;
+#define IterateList(list, type, var) for ((var) = &server; (var) != NULL; (var) = NULL)
+#define isServerActive(msn) ((msn)->active)
+static IPTR GetTagData(int tag, IPTR fallback, int tags) {
+  (void)fallback; (void)tags;
+  switch (tag) {
+    case TT_UploadIMAPDraft_FolderID: return 1;
+    case TT_UploadIMAPDraft_Mailbox: return invalid ? 0 : (IPTR)"Drafts";
+    case TT_UploadIMAPDraft_SnapshotKey: return (IPTR)"snapshot";
+    case TT_UploadIMAPDraft_AccountKey: return (IPTR)"account";
+  }
+  return 0;
+}
+static void BuildIMAPFolderNames(struct MailServerNode *msn, const char *mailbox,
+                                 char *key, int keysize, char *name, int namesize) {
+  (void)msn; (void)mailbox; (void)keysize; (void)name; (void)namesize;
+  strcpy(key, mismatch ? "other" : "account");
+}
+static enum IMAPUploadExecutionStatus UploadIMAPDraftMail(
+    struct MailServerNode *msn, const char *mailbox, int folderID, const char *snapshot,
+    struct IMAPAppendResult *result, BOOL *cleanup) {
+  assert(msn && mailbox && folderID && snapshot);
+  result->status = append_value; *cleanup = cleaned;
+  return execution_value;
+}
+static void ER_NewError(int message) {
+  assert(message == MSG_CO_IMAP_DRAFT_UPLOAD_WARNING);
+  warnings++;
+}
+'''
+        main = r'''
+static int run(void) {
+  struct ThreadMessage message = { 0 }, *msg = &message;
+  int result = -1;
+  switch (TA_UploadIMAPDraft) {
+'''
+        main += case + r'''
+  }
+  return result;
+}
+int main(void) {
+  cleaned = TRUE; execution_value = IMAP_UPLOAD_EXECUTION_FINISHED;
+  append_value = IMAP_APPEND_CONFIRMED;
+  assert(run() && warnings == 0);
+  append_value = IMAP_APPEND_NOT_ATTEMPTED;
+  assert(!run() && warnings == 0);
+  append_value = IMAP_APPEND_UNKNOWN;
+  assert(!run() && warnings == 1);
+  append_value = IMAP_APPEND_REJECTED;
+  assert(!run() && warnings == 2);
+  execution_value = IMAP_UPLOAD_EXECUTION_ERROR; append_value = IMAP_APPEND_NOT_ATTEMPTED;
+  assert(!run() && warnings == 3);
+  execution_value = IMAP_UPLOAD_CONNECTION_ERROR;
+  assert(!run() && warnings == 4);
+  execution_value = IMAP_UPLOAD_FOLDER_BUSY;
+  assert(!run() && warnings == 4);
+  execution_value = IMAP_UPLOAD_ALREADY_RECORDED;
+  assert(!run() && warnings == 4);
+  cleaned = FALSE;
+  assert(!run() && warnings == 5);
+  cleaned = TRUE; mismatch = TRUE;
+  assert(!run() && warnings == 6);
+  mismatch = FALSE; invalid = TRUE;
+  assert(!run() && warnings == 7);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "draft-worker-result.c"
+            executable = pathlib.Path(tmp) / "draft-worker-result"
+            path.write_text(harness + helper + main)
+            subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                            "-Wdeclaration-after-statement",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_draft_worker_start_failure_is_reported_without_window_callback(self):
         source = (ROOT / "src/mui/WriteWindow.c").read_text()
         start = source.index("  if(DoAction(NULL, TA_UploadIMAPDraft,")

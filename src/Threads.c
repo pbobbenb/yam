@@ -210,6 +210,19 @@ static struct TagItem *CloneThreadTags(const struct TagItem *tags)
   return clone;
 }
 
+static BOOL ShouldWarnIMAPDraftUpload(enum IMAPUploadExecutionStatus execution,
+                                      enum IMAPAppendStatus appendStatus,
+                                      BOOL cleanupSucceeded)
+{
+  if(cleanupSucceeded == FALSE)
+    return TRUE;
+  if(execution == IMAP_UPLOAD_ALREADY_RECORDED || execution == IMAP_UPLOAD_FOLDER_BUSY)
+    return FALSE;
+  if(execution != IMAP_UPLOAD_EXECUTION_FINISHED)
+    return TRUE;
+  return appendStatus == IMAP_APPEND_UNKNOWN || appendStatus == IMAP_APPEND_REJECTED;
+}
+
 struct IMAPIdleWorkerContext
 {
   int serverID;
@@ -485,13 +498,27 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
                                               &appendResult, &cleanupSucceeded);
               result = execution == IMAP_UPLOAD_EXECUTION_FINISHED &&
                        appendResult.status == IMAP_APPEND_CONFIRMED && cleanupSucceeded;
+              if(ShouldWarnIMAPDraftUpload(execution, appendResult.status, cleanupSucceeded))
+              {
+                W(DBF_THREAD, "IMAP draft upload did not complete (execution %ld, append %ld, cleanup %ld)",
+                  (long)execution, (long)appendResult.status, (long)cleanupSucceeded);
+                ER_NewError(tr(MSG_CO_IMAP_DRAFT_UPLOAD_WARNING));
+              }
               break;
             }
           }
         }
         ReleaseSemaphore(G->configSemaphore);
         if(matched == FALSE)
+        {
           W(DBF_THREAD, "skipped IMAP draft upload because the account changed or was disabled");
+          ER_NewError(tr(MSG_CO_IMAP_DRAFT_UPLOAD_WARNING));
+        }
+      }
+      else
+      {
+        W(DBF_THREAD, "skipped IMAP draft upload because its parameters are invalid");
+        ER_NewError(tr(MSG_CO_IMAP_DRAFT_UPLOAD_WARNING));
       }
     }
     break;

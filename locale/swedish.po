@@ -11683,6 +11683,10 @@ msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_PAUSED (2622//)"
 msgid "Server draft uploads are temporarily unavailable. This draft was saved locally only."
 msgstr "Uppladdning av utkast till servern är tillfälligt otillgänglig. Utkastet sparades endast lokalt."
 
+msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_WARNING (2623//)"
+msgid "YAM could not confirm the server draft upload. Check the server before retrying."
+msgstr "YAM kunde inte bekräfta uppladdningen av utkastet till servern. Kontrollera servern innan du försöker igen."
+
 #. FOLDER
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_WARNING (2598//)"
 msgid ""

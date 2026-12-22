@@ -497,7 +497,7 @@ int main(void) {
   strcpy(request.draftSnapshotKey, "abcdefghijkl.001,");
   initialize(&folder, &server, FALSE);
   response.status = IMAP_APPEND_NOT_ATTEMPTED; response.uidValidity = response.uid = 0;
-  assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_EXECUTION_FINISHED);
+  assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_EXECUTION_ERROR);
   assert(on_disk(request.draftSnapshotKey)->phase == IMAP_UPLOAD_PENDING && appends == 1);
 
   initialize(&folder, &server, FALSE);

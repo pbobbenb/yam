@@ -1754,6 +1754,8 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
       execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
       goto out;
     }
+    if(result->status == IMAP_APPEND_NOT_ATTEMPTED)
+      goto out;
   }
   if(execution == IMAP_UPLOAD_EXECUTION_ERROR)
     execution = IMAP_UPLOAD_EXECUTION_FINISHED;
