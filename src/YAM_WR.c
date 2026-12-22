@@ -2064,8 +2064,7 @@ struct WriteMailData *NewEditMailWindow(struct Mail *mail, const int flags)
       setvbuf(out, NULL, _IOFBF, SIZE_FILEBUF);
 
       // set either the draft or the reference mail pointer accordingly
-      if(isDraftsFolder(mail->Folder) == TRUE ||
-         (mail->Folder->Type == FT_CUSTOM && mail->Folder->imapIconType == FT_DRAFTS))
+      if(isDraftsFolder(mail->Folder) == TRUE)
         wmData->draftMail = mail;
       else
         wmData->refMail = mail;

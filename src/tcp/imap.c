@@ -430,7 +430,7 @@ static BOOL ValidIMAPUploadRecord(const char *key, enum IMAPUploadPhase phase,
   if(key == NULL || strlen(key) != 17 || key[12] != '.' || key[16] != ',' ||
      !isdigit((unsigned char)key[13]) ||
      (phase != IMAP_UPLOAD_PENDING && phase != IMAP_UPLOAD_UNCERTAIN &&
-      phase != IMAP_UPLOAD_CONFIRMED) ||
+      phase != IMAP_UPLOAD_CONFIRMED && phase != IMAP_UPLOAD_CANCELLED) ||
      validity > 0xffffffffUL || uid > 0xffffffffUL ||
      ((validity == 0) != (uid == 0)) ||
      (phase != IMAP_UPLOAD_CONFIRMED && (validity != 0 || uid != 0)))
@@ -461,7 +461,7 @@ BOOL SetIMAPUploadRecord(struct IMAPUploadQueue *queue, const char *filenameKey,
 {
   struct IMAPUploadRecord *record;
 
-  if(queue == NULL || queue->kind != IMAP_UPLOAD_QUEUE_SENT ||
+  if(queue == NULL || queue->kind != IMAP_UPLOAD_QUEUE_SENT || phase == IMAP_UPLOAD_CANCELLED ||
      ValidIMAPUploadRecord(filenameKey, phase, uidValidity, uid) == FALSE)
     return FALSE;
   for(record = queue->records; record != NULL; record = record->next)
@@ -520,7 +520,9 @@ BOOL SetIMAPDraftUploadRecord(struct IMAPUploadQueue *queue, const char *snapsho
        existing->previousUidValidity != previousUidValidity || existing->previousUid != previousUid ||
        (existing->phase == IMAP_UPLOAD_CONFIRMED &&
         (phase != IMAP_UPLOAD_CONFIRMED || existing->uidValidity != uidValidity || existing->uid != uid)) ||
-       (existing->phase == IMAP_UPLOAD_UNCERTAIN && phase == IMAP_UPLOAD_PENDING))
+       (existing->phase == IMAP_UPLOAD_UNCERTAIN &&
+        (phase == IMAP_UPLOAD_PENDING || phase == IMAP_UPLOAD_CANCELLED)) ||
+       (existing->phase == IMAP_UPLOAD_CANCELLED && phase != IMAP_UPLOAD_CANCELLED))
       return FALSE;
   }
   else
@@ -568,11 +570,15 @@ enum IMAPDraftUploadReadiness GetIMAPDraftUploadReadiness(const struct IMAPUploa
     return IMAP_DRAFT_UPLOAD_UNCERTAIN;
   if(record->phase == IMAP_UPLOAD_CONFIRMED)
     return IMAP_DRAFT_UPLOAD_ALREADY_CONFIRMED;
+  if(record->phase == IMAP_UPLOAD_CANCELLED)
+    return IMAP_DRAFT_UPLOAD_INVALID;
 
   for(candidate = queue->records; candidate != NULL; candidate = candidate->next)
   {
     if(candidate == record || strcmp(candidate->draftKey, record->draftKey) != 0)
       continue;
+    if(candidate->phase == IMAP_UPLOAD_CANCELLED)
+      return IMAP_DRAFT_UPLOAD_INVALID;
     if(candidate->revision == record->revision)
       return IMAP_DRAFT_UPLOAD_INVALID;
     if(candidate->revision > record->revision && candidate->phase != IMAP_UPLOAD_PENDING)
@@ -854,6 +860,7 @@ static BOOL LoadIMAPUploadQueueKind(const struct Folder *folder, const struct Ma
     if(*cursor == 'P') phase = IMAP_UPLOAD_PENDING;
     else if(*cursor == 'U') phase = IMAP_UPLOAD_UNCERTAIN;
     else if(*cursor == 'C') phase = IMAP_UPLOAD_CONFIRMED;
+    else if(*cursor == 'X' && kind == IMAP_UPLOAD_QUEUE_DRAFT) phase = IMAP_UPLOAD_CANCELLED;
     else { valid = FALSE; break; }
     cursor++;
     if(strncmp(cursor, ",UIDValidity=", 13) != 0)
@@ -1017,6 +1024,7 @@ BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
     const struct IMAPUploadRecord *other;
 
     if(ValidIMAPUploadRecord(record->filenameKey, record->phase, record->uidValidity, record->uid) == FALSE ||
+       (queue->kind == IMAP_UPLOAD_QUEUE_SENT && record->phase == IMAP_UPLOAD_CANCELLED) ||
        (queue->kind == IMAP_UPLOAD_QUEUE_DRAFT &&
         ValidIMAPDraftUploadDetails(record->draftKey, record->revision, record->previousRevision, record->previousUidValidity,
                                     record->previousUid) == FALSE))
@@ -1046,7 +1054,8 @@ BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
     WriteIMAPUploadHex(fh, record->filenameKey);
     fprintf(fh, ",State=%c,UIDValidity=%lu,UID=%lu",
             record->phase == IMAP_UPLOAD_PENDING ? 'P' :
-            record->phase == IMAP_UPLOAD_UNCERTAIN ? 'U' : 'C',
+            record->phase == IMAP_UPLOAD_UNCERTAIN ? 'U' :
+            record->phase == IMAP_UPLOAD_CANCELLED ? 'X' : 'C',
             record->uidValidity, record->uid);
     if(queue->kind == IMAP_UPLOAD_QUEUE_DRAFT)
     {
@@ -1072,6 +1081,52 @@ BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
   }
   remove(temporary);
   return FALSE;
+}
+
+BOOL CancelPendingIMAPDraftUploads(const struct Folder *folder,
+                                   const struct MailServerNode *server,
+                                   const char *mailbox, const char *draftKey)
+{
+  struct IMAPUploadQueue queue;
+  struct IMAPUploadRecord *record;
+  char backup[SIZE_PATHFILE];
+  BOOL changed = FALSE;
+  BOOL cancelled = FALSE;
+  BOOL backupExists;
+  BOOL result = FALSE;
+
+  if(IsMainThread() == FALSE || folder == NULL || folder->imapEditing ||
+     IsIMAPFolderSyncing(folder) ||
+     ValidIMAPDraftUploadDetails(draftKey, 1, 0, 0, 0) == FALSE ||
+     LoadIMAPDraftUploadQueue(folder, server, mailbox, &queue) == FALSE)
+    return FALSE;
+
+  for(record = queue.records; record != NULL; record = record->next)
+    if(strcmp(record->draftKey, draftKey) == 0)
+    {
+      if(record->phase == IMAP_UPLOAD_PENDING)
+      {
+        record->phase = IMAP_UPLOAD_CANCELLED;
+        changed = TRUE;
+      }
+      if(record->phase == IMAP_UPLOAD_CANCELLED)
+        cancelled = TRUE;
+    }
+
+  result = changed == FALSE || SaveIMAPUploadQueue(folder, server, &queue);
+  if(result && cancelled)
+  {
+    // A previous backup must not resurrect pending records after a successful discard.
+    if(AddPath(backup, folder->Fullpath, IMAP_DRAFT_UPLOAD_BACKUP, sizeof(backup)) == NULL ||
+       IMAPLocalFileExists(backup, &backupExists) == FALSE ||
+       (backupExists && DeleteFile(backup) == DOSFALSE))
+    {
+      W(DBF_NET, "could not remove the previous IMAP draft upload journal backup");
+      result = FALSE;
+    }
+  }
+  FreeIMAPUploadQueue(&queue);
+  return result;
 }
 
 BOOL IsIMAPDraftSnapshotName(const char *filename)
@@ -1139,8 +1194,16 @@ BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServer
 
   existingRecords = queue.records != NULL;
   for(record = queue.records; record != NULL; record = record->next)
-    if(strcmp(record->draftKey, draftKey) == 0 && record->revision > revision)
-      revision = record->revision;
+    if(strcmp(record->draftKey, draftKey) == 0)
+    {
+      if(record->phase == IMAP_UPLOAD_CANCELLED)
+      {
+        W(DBF_NET, "cannot queue an IMAP draft with a cancelled upload");
+        goto out;
+      }
+      if(record->revision > revision)
+        revision = record->revision;
+    }
 
   if(revision == 0xffffffffUL || (revision != 0 && previousUid != 0) ||
      AddPath(temporary, folder->Fullpath, IMAP_DRAFT_SNAPSHOT_TEMP, sizeof(temporary)) == NULL ||

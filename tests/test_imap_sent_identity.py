@@ -67,6 +67,9 @@ class IMAPSentIdentityTest(unittest.TestCase):
         start = writer.index("      if(isDraftsFolder(folder) == TRUE)",
                              writer.index("struct WriteMailData *NewEditMailWindow("))
         mode = writer[start:writer.index("      if((wmData = CreateWriteWindow", start)]
+        start = writer.index("      // set either the draft or the reference mail pointer accordingly",
+                             writer.index("struct WriteMailData *NewEditMailWindow("))
+        assignment = writer[start:writer.index("      msglen = dstrlen(cmsg);", start)]
         harness = r'''
 #include <assert.h>
 #include <stdarg.h>
@@ -91,6 +94,7 @@ typedef int BOOL;
 enum NewMailMode { NMM_REDIRECT, NMM_EDIT, NMM_EDITASNEW };
 struct Folder { int Type, imapIconType; char imapMailbox[32], imapAccountKey[32]; };
 struct Mail { struct Folder *Folder; };
+struct WriteMailData { struct Mail *draftMail, *refMail; };
 struct ExtendedMail { BOOL Redirect; };
 struct Message { int entryNum; };
 #define isDraftsFolder(folder) ((folder) != NULL && (folder)->Type == FT_DRAFTS)
@@ -151,6 +155,10 @@ static int mode_for(struct Folder *folder, struct ExtendedMail *email) {
         main = r'''
   return newMailMode;
 }
+static void assign_draft_ref(struct WriteMailData *wmData, struct Mail *mail) {
+'''
+        main += assignment + r'''
+}
 static void double_clicked(int index) {
   struct Message message = { index }, *msg = &message;
 '''
@@ -162,7 +170,14 @@ int main(void) {
   struct Folder normal = { FT_INCOMING, FT_INCOMING, "", "" };
   struct Folder custom = { FT_CUSTOM, FT_DRAFTS, "", "" };
   struct Mail mail = { &remote };
+  struct WriteMailData wm = { NULL, NULL };
   struct ExtendedMail email = { FALSE };
+  assign_draft_ref(&wm, &mail);
+  assert(wm.draftMail == NULL && wm.refMail == &mail);
+  wm.refMail = NULL; mail.Folder = &local;
+  assign_draft_ref(&wm, &mail);
+  assert(wm.draftMail == &mail && wm.refMail == NULL);
+  mail.Folder = &remote;
   assert(mode_for(&remote, &email) == NMM_EDITASNEW);
   assert(mode_for(&local, &email) == NMM_EDIT);
   email.Redirect = TRUE;

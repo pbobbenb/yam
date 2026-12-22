@@ -44,7 +44,8 @@ enum IMAPUploadPhase
 {
   IMAP_UPLOAD_PENDING,
   IMAP_UPLOAD_UNCERTAIN,
-  IMAP_UPLOAD_CONFIRMED
+  IMAP_UPLOAD_CONFIRMED,
+  IMAP_UPLOAD_CANCELLED
 };
 
 enum IMAPUploadQueueKind
@@ -273,6 +274,11 @@ BOOL LoadIMAPDraftUploadQueue(const struct Folder *folder, const struct MailServ
                               const char *mailbox, struct IMAPUploadQueue *queue);
 BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
                          const struct IMAPUploadQueue *queue);
+// Main thread only. Refuses a busy folder; uncertain and confirmed uploads and
+// all snapshots are retained. FALSE can still leave records cancelled on disk.
+BOOL CancelPendingIMAPDraftUploads(const struct Folder *folder,
+                                   const struct MailServerNode *server,
+                                   const char *mailbox, const char *draftKey);
 BOOL IsIMAPDraftSnapshotName(const char *filename);
 // Call on the main thread; a busy destination is rejected. Keep the source stable.
 // The source is copied verbatim, including any XPK compression or encryption.

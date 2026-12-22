@@ -41,7 +41,7 @@ typedef int BOOL;
 #define IMAP_DRAFT_SNAPSHOT_MARKER ".imd-present"
 #define IMAP_DRAFT_SNAPSHOT_INTENT ".imd-pending"
 #define W(...) ((void)0)
-enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED };
+enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED, IMAP_UPLOAD_CANCELLED };
 enum IMAPUploadQueueKind { IMAP_UPLOAD_QUEUE_SENT, IMAP_UPLOAD_QUEUE_DRAFT };
 enum IMAPDraftUploadReadiness {
   IMAP_DRAFT_UPLOAD_INVALID, IMAP_DRAFT_UPLOAD_READY, IMAP_DRAFT_UPLOAD_WAIT_PREDECESSOR,
@@ -76,7 +76,7 @@ struct IMAPSyncState {
 struct IMAPSyncRequest {
   struct Folder *lockedFolder; const struct MailServerNode *server; struct IMAPSyncState state;
 };
-static int fail_install, fail_restore, fail_snapshot_rename, folder_syncing, not_main_thread, fail_marker_check, fail_intent_delete;
+static int fail_install, fail_restore, fail_snapshot_rename, folder_syncing, not_main_thread, fail_marker_check, fail_intent_delete, fail_backup_delete;
 BOOL GetIMAPDraftSnapshotPath(const struct Folder *folder, const struct MailServerNode *server,
                               const struct IMAPUploadQueue *queue, const char *snapshotKey,
                               char *path, size_t pathSize);
@@ -113,6 +113,7 @@ static int Rename(const char *old, const char *new) {
 }
 static int DeleteFile(const char *path) {
   if (fail_intent_delete && strstr(path, ".imd-pending")) return FALSE;
+  if (fail_backup_delete && strstr(path, ".imap-draft-upload.bak")) return FALSE;
   return remove(path) == 0;
 }
 static void BuildIMAPFolderNames(const struct MailServerNode *server, const char *mailbox,
@@ -134,6 +135,59 @@ int main(void) {
   int count, saw_one, saw_two, saw_three, saw_four;
   unsigned long previousUid;
   FILE *fh;
+
+  {
+    struct Folder cancelled = {"cancelstore", "17:imap.example:alice", "Drafts", FALSE};
+    struct IMAPUploadQueue initial, reloaded;
+    struct IMAPUploadRecord *item;
+    FILE *source = tmpfile();
+    char snapshotKey[18];
+    int pending = 0, uncertain = 0, confirmed = 0, cancelledCount = 0;
+
+    assert(source && !mkdir("cancelstore", 0700));
+    assert(LoadIMAPDraftUploadQueue(&cancelled, &server, "Drafts", &initial));
+    assert(SetIMAPDraftUploadRecord(&initial, one, two, 1, 0, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
+    assert(SetIMAPDraftUploadRecord(&initial, three, two, 2, 1, 0, 0, IMAP_UPLOAD_UNCERTAIN, 0, 0));
+    assert(SetIMAPDraftUploadRecord(&initial, four, one, 1, 0, 0, 0, IMAP_UPLOAD_CONFIRMED, 7, 42));
+    assert(SaveIMAPUploadQueue(&cancelled, &server, &initial));
+    FreeIMAPUploadQueue(&initial);
+    fh = fopen("cancelstore/.imd-present", "wb"); assert(fh); fclose(fh);
+
+    folder_syncing = 1;
+    assert(!CancelPendingIMAPDraftUploads(&cancelled, &server, "Drafts", two));
+    folder_syncing = 0; not_main_thread = 1;
+    assert(!CancelPendingIMAPDraftUploads(&cancelled, &server, "Drafts", two));
+    not_main_thread = 0; fail_install = 1;
+    assert(!CancelPendingIMAPDraftUploads(&cancelled, &server, "Drafts", two));
+    fail_install = 0;
+    assert(LoadIMAPDraftUploadQueue(&cancelled, &server, "Drafts", &reloaded));
+    for(item = reloaded.records; item; item = item->next)
+      if(item->phase == IMAP_UPLOAD_PENDING) pending++;
+    assert(pending == 1);
+    FreeIMAPUploadQueue(&reloaded);
+
+    fail_backup_delete = 1;
+    assert(!CancelPendingIMAPDraftUploads(&cancelled, &server, "Drafts", two));
+    fail_backup_delete = 0;
+    assert(CancelPendingIMAPDraftUploads(&cancelled, &server, "Drafts", two));
+    assert(!FileExists("cancelstore/.imap-draft-upload.bak"));
+    assert(CancelPendingIMAPDraftUploads(&cancelled, &server, "Drafts", two));
+    assert(LoadIMAPDraftUploadQueue(&cancelled, &server, "Drafts", &reloaded));
+    for(item = reloaded.records; item; item = item->next) {
+      if(item->phase == IMAP_UPLOAD_CANCELLED) cancelledCount++;
+      if(item->phase == IMAP_UPLOAD_UNCERTAIN) uncertain++;
+      if(item->phase == IMAP_UPLOAD_CONFIRMED) confirmed++;
+    }
+    assert(cancelledCount == 1 && uncertain == 1 && confirmed == 1);
+    assert(!SetIMAPDraftUploadRecord(&reloaded, one, two, 1, 0, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
+    assert(GetIMAPDraftUploadReadiness(&reloaded, one, 7, &previousUid) == IMAP_DRAFT_UPLOAD_INVALID);
+    FreeIMAPUploadQueue(&reloaded);
+    assert(Rename("cancelstore/.imap-draft-upload", "cancelstore/saved-journal"));
+    assert(!LoadIMAPDraftUploadQueue(&cancelled, &server, "Drafts", &reloaded));
+    assert(Rename("cancelstore/saved-journal", "cancelstore/.imap-draft-upload"));
+    assert(!QueueIMAPDraftSnapshot(&cancelled, &server, "Drafts", two, 0, 0, source, snapshotKey));
+    fclose(source);
+  }
 
   {
     struct Folder draftsFolder = {"draftstore", "17:imap.example:alice", "Drafts", FALSE};
