@@ -70,24 +70,8 @@ struct Folder {
   const char *Fullpath;
   char imapAccountKey[80], imapMailbox[SIZE_PATHFILE];
   BOOL imapEditing;
-  int ID;
-  char imapDelimiter;
 };
 struct MailServerNode { int id; char hostname[SIZE_HOST], username[SIZE_USERID]; };
-struct IMAPDeleteItem { unsigned long uid; char mailFile[18]; };
-struct IMAPDeleteBatch {
-  struct IMAPDeleteBatch *nextActive;
-  int serverID, sourceFolderID, trashFolderID;
-  BOOL manualMove;
-  char sourceDelimiter, destinationDelimiter;
-  size_t count;
-  char accountKey[40], sourceMailbox[SIZE_PATHFILE], trashMailbox[SIZE_PATHFILE];
-  struct IMAPDeleteItem items[1];
-};
-static BOOL MoveIMAPMessagesToTrash(struct MailServerNode *server,
-                                    struct IMAPDeleteBatch *batch) {
-  (void)server; assert(batch && batch->count == 1); return TRUE;
-}
 struct IMAPUIDMapping { struct IMAPUIDMapping *next; unsigned long uid; char filenameKey[18]; };
 struct IMAPSyncState {
   struct IMAPUIDMapping *uidMappings; unsigned long uidValidity;
@@ -217,7 +201,6 @@ int main(void) {
 
   {
     struct Folder pendingFolder = {"pendingstore", "17:imap.example:alice", "Drafts", FALSE};
-    struct Folder trashFolder = {"trashstore", "17:imap.example:alice", "Trash", FALSE};
     struct IMAPUploadQueue initial, reloaded;
     assert(!mkdir("pendingstore", 0700));
     assert(LoadIMAPDraftUploadQueue(&pendingFolder, &server, "Drafts", &initial));
@@ -236,16 +219,13 @@ int main(void) {
     assert(SetIMAPDraftUploadRecord(&reloaded, three, four, 1, 0, 7, 42,
                                     IMAP_UPLOAD_PENDING, 0, 0));
     assert(SetIMAPDraftUploadRecord(&reloaded, four, one, 2, 1, 0, 0,
-                                    IMAP_UPLOAD_CONFIRMED, 7, 42));
+                                    IMAP_UPLOAD_PENDING, 0, 0));
     assert(SaveIMAPUploadQueue(&pendingFolder, &server, &reloaded));
     FreeIMAPUploadQueue(&reloaded);
     assert(CancelPendingIMAPDraftUploads(&pendingFolder, &server, "Drafts", four) ==
            IMAP_DRAFT_CANCEL_REMOTE_REMAINS);
     assert(CancelPendingIMAPDraftUploads(&pendingFolder, &server, "Drafts", one) ==
            IMAP_DRAFT_CANCEL_REMOTE_REMAINS);
-    assert(MoveConfirmedIMAPDraftCopiesToTrash(
-             &pendingFolder, &server, "Drafts", one,
-             &trashFolder, "Trash"));
   }
 
   {
@@ -614,7 +594,6 @@ int main(void) {
             executable = pathlib.Path(tmp) / "test"
             path.write_text(harness + code + main)
             subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra",
-                            "-Wno-missing-field-initializers",
                             "-Wdeclaration-after-statement", "-Werror",
                             str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], cwd=tmp, check=True)

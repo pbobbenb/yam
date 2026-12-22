@@ -1147,77 +1147,6 @@ enum IMAPDraftCancellationResult CancelPendingIMAPDraftUploads(
   return remoteRemains ? IMAP_DRAFT_CANCEL_REMOTE_REMAINS : IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE;
 }
 
-BOOL MoveConfirmedIMAPDraftCopiesToTrash(
-    const struct Folder *draftFolder, const struct MailServerNode *server,
-    const char *draftMailbox, const char *draftKey,
-    const struct Folder *trashFolder, const char *trashMailbox)
-{
-  struct IMAPUploadQueue queue;
-  struct IMAPUploadRecord *record;
-  struct IMAPUploadRecord *latest = NULL;
-  struct IMAPDeleteBatch *batch;
-  char accountKey[SIZE_PATHFILE], name[SIZE_NAME];
-  char latestKey[18];
-  size_t size;
-  BOOL moved;
-
-  if(draftFolder == NULL || server == NULL || draftMailbox == NULL ||
-     draftMailbox[0] == '\0' || draftKey == NULL || strlen(draftKey) != 17 ||
-     trashFolder == NULL || trashMailbox == NULL || trashMailbox[0] == '\0')
-    return FALSE;
-  if(LoadIMAPDraftUploadQueue((struct Folder *)draftFolder, server,
-                              draftMailbox, &queue) == FALSE)
-    return FALSE;
-  for(record = queue.records; record != NULL; record = record->next)
-    if(strcmp(record->draftKey, draftKey) == 0 &&
-       record->phase == IMAP_UPLOAD_CONFIRMED && record->uid != 0 &&
-       (latest == NULL || record->revision > latest->revision))
-      latest = record;
-  if(latest == NULL)
-  {
-    FreeIMAPUploadQueue(&queue);
-    return FALSE;
-  }
-  size = sizeof(*batch) + (size_t)0 * sizeof(batch->items[0]);
-  if((batch = calloc(1, size)) == NULL)
-  {
-    FreeIMAPUploadQueue(&queue);
-    return FALSE;
-  }
-  BuildIMAPFolderNames(server, "", accountKey, sizeof(accountKey), name, sizeof(name));
-  batch->serverID = server->id;
-  batch->sourceFolderID = draftFolder->ID;
-  batch->trashFolderID = trashFolder->ID;
-  batch->manualMove = TRUE;
-  batch->sourceDelimiter = draftFolder->imapDelimiter;
-  batch->destinationDelimiter = trashFolder->imapDelimiter;
-  strlcpy(batch->accountKey, accountKey, sizeof(batch->accountKey));
-  strlcpy(batch->sourceMailbox, draftMailbox, sizeof(batch->sourceMailbox));
-  strlcpy(batch->trashMailbox, trashMailbox, sizeof(batch->trashMailbox));
-  batch->count = 1;
-  batch->items[0].uid = latest->uid;
-  strlcpy(batch->items[0].mailFile, draftKey, sizeof(batch->items[0].mailFile));
-  strlcpy(latestKey, latest->filenameKey, sizeof(latestKey));
-  moved = MoveIMAPMessagesToTrash((struct MailServerNode *)server, batch) == TRUE;
-  if(moved)
-  {
-    BOOL exists;
-    char name[sizeof(IMAP_DRAFT_SNAPSHOT_PREFIX) + 17];
-    char path[SIZE_PATHFILE];
-    snprintf(name, sizeof(name), "%s%s", IMAP_DRAFT_SNAPSHOT_PREFIX, latestKey);
-    if(AddPath(path, draftFolder->Fullpath, name, sizeof(path)) != NULL &&
-       (DeleteFile(path) == DOSFALSE &&
-        (IMAPLocalFileExists(path, &exists) == FALSE || exists == TRUE)))
-      W(DBF_NET, "could not remove confirmed IMAP draft snapshot after discard");
-    if(RemoveIMAPUploadRecord(&queue, latestKey) == FALSE ||
-       SaveIMAPUploadQueue((struct Folder *)draftFolder, server, &queue) == FALSE)
-      W(DBF_NET, "could not update the IMAP draft journal after discard");
-  }
-  free(batch);
-  FreeIMAPUploadQueue(&queue);
-  return moved;
-}
-
 BOOL IsIMAPDraftSnapshotName(const char *filename)
 {
   size_t i;
@@ -4742,6 +4671,11 @@ int MoveIMAPMessagesToTrash(struct MailServerNode *msn, struct IMAPDeleteBatch *
   if(msn == NULL || batch == NULL || batch->count == 0 ||
      batch->sourceMailbox[0] == '\0' || batch->trashMailbox[0] == '\0')
     return FALSE;
+  if(IsMainThread() == TRUE)
+  {
+    W(DBF_NET, "IMAP moves must run on a worker thread");
+    return FALSE;
+  }
 
   memset(&request, 0, sizeof(request));
   request.server = msn;

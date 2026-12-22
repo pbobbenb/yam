@@ -36,6 +36,7 @@ typedef long IPTR;
 #define IMAP_SYNC_MOVE_END 7
 #define SIZE_PATHFILE 512
 #define strnicmp strncasecmp
+#define W(...) ((void)0)
 struct MailServerNode { int unused; };
 struct Connection { int unused; };
 struct IMAPUIDMapping { unsigned long uid; };
@@ -64,7 +65,7 @@ struct IMAPStatusFetchBatch { int unused; };
 struct IMAPStatusFetchResult { unsigned long uid; unsigned int statusFlags; };
 typedef BOOL (*IMAPResponseHandler)(const char *, void *);
 static struct Connection connection;
-static int commandNumber, moves, completions, ends, reconciliations, syncs, saves;
+static int commandNumber, moves, completions, ends, reconciliations, syncs, saves, connections, mainThread;
 static int activeMove, moveEnds;
 static int moveSucceeds = 1, fetchSucceeds = 1, selectedUIDValidity = 7;
 static int reconcileSucceeds = 1, syncSucceeds = 1, saveSucceeds = 1, localFound = 1;
@@ -105,8 +106,9 @@ static int SyncIMAPFolder(struct MailServerNode *server, const char *mailbox,
   return syncSucceeds;
 }
 static struct Connection *ConnectToIMAPServer(struct MailServerNode *server, int *number) {
-  (void)server; commandNumber = *number; return &connection;
+  (void)server; connections++; commandNumber = *number; return &connection;
 }
+static BOOL IsMainThread(void) { return mainThread; }
 static BOOL AppendQuotedString(char **cursor, size_t *remaining, const char *value, BOOL utf8) {
   int n;
   (void)utf8;
@@ -175,6 +177,10 @@ int main(void) {
   strcpy(batch.trashMailbox, "Trash");
   batch.items[0].uid = 42;
 
+  mainThread = 1;
+  assert(!MoveIMAPMessagesToTrash(&server, &batch));
+  assert(!connections && !moves && !ends);
+  mainThread = 0;
   capabilityLine = "* CAPABILITY IMAP4rev1 UIDPLUS";
   assert(!MoveIMAPMessagesToTrash(&server, &batch));
   assert(moves == 0 && completions == 0 && ends == 1);

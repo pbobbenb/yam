@@ -292,10 +292,6 @@ BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
 enum IMAPDraftCancellationResult CancelPendingIMAPDraftUploads(
     const struct Folder *folder, const struct MailServerNode *server,
     const char *mailbox, const char *draftKey);
-BOOL MoveConfirmedIMAPDraftCopiesToTrash(
-    const struct Folder *draftFolder, const struct MailServerNode *server,
-    const char *draftMailbox, const char *draftKey,
-    const struct Folder *trashFolder, const char *trashMailbox);
 BOOL IsIMAPDraftSnapshotName(const char *filename);
 // Call on the main thread; a busy destination is rejected. Keep the source stable.
 // The source is copied verbatim, including any XPK compression or encryption.

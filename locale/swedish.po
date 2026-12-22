@@ -11699,6 +11699,10 @@ msgctxt "MSG_WR_DRAFT_CLEANUP_PAUSED (2626//)"
 msgid "Messages were sent, but their original drafts were kept because automatic cleanup is temporarily unavailable."
 msgstr "Breven skickades, men de ursprungliga utkasten behölls eftersom automatisk borttagning tillfälligt inte är tillgänglig."
 
+msgctxt "MSG_WR_IMAP_DRAFT_DISCARD_PAUSED (2627//)"
+msgid "Discarding saved drafts is temporarily unavailable while experimental IMAP draft uploads are enabled. The draft has been kept."
+msgstr "Det går tillfälligt inte att kasta sparade utkast när experimentell uppladdning av IMAP-utkast är aktiverad. Utkastet har behållits."
+
 #. FOLDER
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_WARNING (2598//)"
 msgid ""
