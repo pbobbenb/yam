@@ -39,6 +39,15 @@ class IMAPSentIdentityTest(unittest.TestCase):
         self.assertIn("CaptureIMAPDraftCleanupInfo(tn, mail, tc->outFolder);", smtp)
         self.assertLess(smtp.index("DisconnectFromHost(tc->conn);"),
                         smtp.index("CleanupQueuedIMAPDraftsAfterSend(transferList);"))
+        delete_local = smtp[smtp.index("static BOOL DeleteLocalDraftAfterSend("):
+                            smtp.index("static void CleanupQueuedIMAPDraftsAfterSend(", smtp.index("static BOOL DeleteLocalDraftAfterSend("))]
+        cleanup = smtp[smtp.index("static void CleanupQueuedIMAPDraftsAfterSend("):
+                       smtp.index("/// SendSMTPCommand", smtp.index("static void CleanupQueuedIMAPDraftsAfterSend("))]
+        self.assertLess(smtp.index("static BOOL DeleteLocalDraftAfterSend("),
+                        smtp.index("static void CleanupQueuedIMAPDraftsAfterSend("))
+        self.assertIn("UnlockFolderList(G->folders);", delete_local)
+        self.assertIn("UnlockFolderList(G->folders);", cleanup)
+        self.assertIn("DeleteLocalDraftAfterSend(tn->draftFile)", cleanup)
         self.assertIn("RemoveIMAPDraftAfterSend(server,", smtp)
         self.assertIn("IMAP_SYNC_PREPARE_DRAFT_SEND_CLEANUP", imap)
         self.assertIn("IMAP_SYNC_COMPLETE_DRAFT_SEND_CLEANUP", imap)

@@ -216,6 +216,52 @@ static void CaptureIMAPDraftCleanupInfo(struct MailTransferNode *tn, struct Mail
   }
 }
 
+static BOOL DeleteLocalDraftAfterSend(const char *draftFile)
+{
+  struct FolderNode *node;
+  struct Mail *mail = NULL;
+  BOOL deleted = FALSE;
+
+  if(draftFile == NULL || draftFile[0] == '\0')
+    return FALSE;
+
+  LockFolderListShared(G->folders);
+  ForEachFolderNode(G->folders, node)
+  {
+    struct Folder *folder = node->folder;
+    struct MailNode *mailNode;
+    unsigned int matches = 0;
+
+    if(folder == NULL || (!isDraftsFolder(folder) &&
+       !(folder->Type == FT_CUSTOM && folder->imapIconType == FT_DRAFTS)))
+      continue;
+    LockMailListShared(folder->messages);
+    ForEachMailNode(folder->messages, mailNode)
+      if(strncmp(mailNode->mail->MailFile, draftFile, 17) == 0)
+      {
+        mail = mailNode->mail;
+        matches++;
+      }
+    if(matches == 1)
+      ReferenceMail(mail);
+    else
+      mail = NULL;
+    UnlockMailList(folder->messages);
+    if(mail != NULL)
+      break;
+  }
+  UnlockFolderList(G->folders);
+
+  if(mail != NULL)
+  {
+    if(PushMethodOnStackWait(G->App, 3, MUIM_YAMApplication_DeleteMail,
+                             mail, DELF_AT_ONCE) == TRUE)
+      deleted = TRUE;
+    DereferenceMail(mail);
+  }
+  return deleted;
+}
+
 static void CleanupQueuedIMAPDraftsAfterSend(struct MailTransferList *transferList)
 {
   struct MailTransferNode *tn;
@@ -264,51 +310,6 @@ static void CleanupQueuedIMAPDraftsAfterSend(struct MailTransferList *transferLi
       }
     }
 
-    static BOOL DeleteLocalDraftAfterSend(const char *draftFile)
-    {
-      struct FolderNode *node;
-      struct Mail *mail = NULL;
-      BOOL deleted = FALSE;
-
-      if(draftFile == NULL || draftFile[0] == '\0')
-        return FALSE;
-
-      LockFolderListShared(G->folders);
-      ForEachFolderNode(G->folders, node)
-      {
-        struct Folder *folder = node->folder;
-        struct MailNode *mailNode;
-        struct Mail *mail = NULL;
-        unsigned int matches = 0;
-
-        if(folder == NULL || (!isDraftsFolder(folder) &&
-           !(folder->Type == FT_CUSTOM && folder->imapIconType == FT_DRAFTS)))
-          continue;
-        LockMailListShared(folder->messages);
-        ForEachMailNode(folder->messages, mailNode)
-          if(strncmp(mailNode->mail->MailFile, draftFile, 17) == 0)
-          {
-            mail = mailNode->mail;
-            matches++;
-          }
-        if(matches == 1)
-          ReferenceMail(mail);
-        else
-          mail = NULL;
-        UnlockMailList(folder->messages);
-        if(mail != NULL)
-          break;
-      }
-      UnlockFolderList(G->folders);
-      if(mail != NULL)
-      {
-        if(PushMethodOnStackWait(G->App, 3, MUIM_YAMApplication_DeleteMail,
-                                 mail, DELF_AT_ONCE) == TRUE)
-          deleted = TRUE;
-        DereferenceMail(mail);
-      }
-      return deleted;
-    }
     UnlockFolderList(G->folders);
 
     if(draftFolder != NULL && trashFolder != NULL &&
