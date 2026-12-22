@@ -3863,7 +3863,7 @@ DECLARE(GetAttachment) // int num, struct Attach *att
   return result;
 }
 
-static BOOL QueueLocalDraftSnapshot(Object *obj, const struct UserIdentityNode *identity,
+static BOOL QueueLocalDraftSnapshot(const struct UserIdentityNode *identity,
                                     const struct Folder *sourceFolder, const char *draftFile)
 {
   struct MailServerNode *server;
@@ -3945,12 +3945,16 @@ static BOOL QueueLocalDraftSnapshot(Object *obj, const struct UserIdentityNode *
     return FALSE;
   }
 
-  DoAction(obj, TA_UploadIMAPDraft,
-           TT_UploadIMAPDraft_FolderID, draftFolder->ID,
-           TT_UploadIMAPDraft_Mailbox, draftFolder->imapMailbox,
-           TT_UploadIMAPDraft_SnapshotKey, snapshotKey,
-           TT_UploadIMAPDraft_AccountKey, draftFolder->imapAccountKey,
-           TAG_DONE);
+  if(DoAction(NULL, TA_UploadIMAPDraft,
+              TT_UploadIMAPDraft_FolderID, draftFolder->ID,
+              TT_UploadIMAPDraft_Mailbox, draftFolder->imapMailbox,
+              TT_UploadIMAPDraft_SnapshotKey, snapshotKey,
+              TT_UploadIMAPDraft_AccountKey, draftFolder->imapAccountKey,
+              TAG_DONE) == NULL)
+  {
+    W(DBF_NET, "cannot start IMAP draft upload; snapshot remains queued");
+    return FALSE;
+  }
   return TRUE;
 }
 
@@ -4363,7 +4367,7 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
           if(mode == WRITE_DRAFT && IMAP_DRAFT_UPLOADS_ENABLED == TRUE &&
              wmData->identity != NULL && wmData->identity->incomingType == MST_IMAP &&
              wmData->identity->uploadDraftMail == TRUE &&
-             QueueLocalDraftSnapshot(obj, wmData->identity, outfolder, newMailFile) == FALSE)
+             QueueLocalDraftSnapshot(wmData->identity, outfolder, newMailFile) == FALSE)
             ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), wmData->identity != NULL ?
                         wmData->identity->description : outfolder->Name);
 

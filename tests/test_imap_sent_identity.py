@@ -10,6 +10,50 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPSentIdentityTest(unittest.TestCase):
+    def test_draft_worker_start_failure_is_reported_without_window_callback(self):
+        source = (ROOT / "src/mui/WriteWindow.c").read_text()
+        start = source.index("  if(DoAction(NULL, TA_UploadIMAPDraft,")
+        end = source.index("\n}", start)
+        code = source[start:end]
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+#define FALSE 0
+#define TRUE 1
+#define TA_UploadIMAPDraft 1
+#define TT_UploadIMAPDraft_FolderID 2
+#define TT_UploadIMAPDraft_Mailbox 3
+#define TT_UploadIMAPDraft_SnapshotKey 4
+#define TT_UploadIMAPDraft_AccountKey 5
+#define TAG_DONE 0
+#define W(...) ((void)0)
+struct Folder { int ID; char *imapMailbox, *imapAccountKey; };
+static int started;
+static void *DoAction(void *target, int action, ...) {
+  assert(target == NULL && action == TA_UploadIMAPDraft);
+  return started ? &started : NULL;
+}
+static int start_upload(struct Folder *draftFolder, const char *snapshotKey) {
+  (void)draftFolder; (void)snapshotKey;
+'''
+        main = r'''
+}
+int main(void) {
+  struct Folder folder = {1, "Drafts", "account"};
+  assert(!start_upload(&folder, "snapshot"));
+  started = 1;
+  assert(start_upload(&folder, "snapshot"));
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "draft-worker.c"
+            executable = pathlib.Path(tmp) / "draft-worker"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_draft_key_excludes_mail_status_suffix(self):
         source = (ROOT / "src/mui/WriteWindow.c").read_text()
         start = source.index("  strlcpy(draftKey, FilePart((char *)draftFile), sizeof(draftKey));")
@@ -72,13 +116,13 @@ int main(void) {
 struct Identity { int incomingType, uploadDraftMail; };
 struct WriteData { struct Identity *identity; };
 static int calls;
-static int QueueLocalDraftSnapshot(void *obj, struct Identity *identity,
+static int QueueLocalDraftSnapshot(struct Identity *identity,
                                    void *folder, const char *file) {
-  (void)obj; (void)identity; (void)folder; (void)file;
+  (void)identity; (void)folder; (void)file;
   calls++; return FALSE;
 }
 static int should_report(int mode, int enabled, struct WriteData *wmData) {
-  void *obj = 0, *outfolder = 0;
+  void *outfolder = 0;
   const char *newMailFile = "draft";
   int reported = 0;
 #define IMAP_DRAFT_UPLOADS_ENABLED enabled
@@ -140,7 +184,7 @@ int main(void) {
         self.assertIn("IMAP_DRAFT_UPLOADS_ENABLED == TRUE &&", write)
         self.assertIn("StartUnpack(draftFile, unpacked, sourceFolder)", write)
         self.assertIn("QueueIMAPDraftSnapshot(draftFolder, server", write)
-        self.assertIn("DoAction(obj, TA_UploadIMAPDraft", write)
+        self.assertIn("DoAction(NULL, TA_UploadIMAPDraft", write)
         self.assertIn("IMAP_DRAFT_UPLOADS_ENABLED == FALSE || identity == NULL", write)
         self.assertIn("!IsIMAPMailUploadInProgress(wmData->draftMail)", write)
         self.assertIn("!IsIMAPMailMoveInProgress(wmData->draftMail)", write)
