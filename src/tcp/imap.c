@@ -153,6 +153,7 @@ struct IMAPSyncLock
   int folderID;
   unsigned long generation;
   char uploadKey[18];
+  BOOL draftUpload;
 };
 
 struct IMAPSyncRequest
@@ -221,9 +222,11 @@ BOOL IsIMAPMailUploadInProgress(const struct Mail *mail)
   if(mail == NULL || mail->Folder == NULL)
     return FALSE;
   for(lock = imapSyncLocks; lock != NULL; lock = lock->next)
+    // Draft snapshots are uploaded under the server folder's lock, not the local drafts folder.
     if(lock->uploadKey[0] != '\0' &&
-       lock->folderID == mail->Folder->ID &&
-       lock->generation == mail->Folder->imapSyncGeneration &&
+       ((lock->folderID == mail->Folder->ID &&
+         lock->generation == mail->Folder->imapSyncGeneration) ||
+        (lock->draftUpload && isDraftsFolder(mail->Folder))) &&
        strncmp(lock->uploadKey, mail->MailFile, 17) == 0)
       return TRUE;
   return FALSE;
@@ -3519,6 +3522,7 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     if(ValidIMAPUploadRecord(request->filenameKey, IMAP_UPLOAD_PENDING, 0, 0) == FALSE)
       return FALSE;
     strlcpy(request->lock->uploadKey, request->filenameKey, sizeof(request->lock->uploadKey));
+    request->lock->draftUpload = FALSE;
     request->sentFile = PrepareIMAPSentMailFile(request->sentMail);
     if(request->sentFile != NULL &&
        (request->sentMail->Folder != folder ||
@@ -3556,10 +3560,14 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     }
     strlcpy(request->filenameKey, request->draftSnapshotKey, sizeof(request->filenameKey));
     strlcpy(request->lock->uploadKey, record->draftKey, sizeof(request->lock->uploadKey));
+    request->lock->draftUpload = TRUE;
     request->delimiter = (char)folder->imapDelimiter;
     request->sentFile = PrepareIMAPDraftSnapshot(folder, snapshotPath);
     if(request->sentFile == NULL)
+    {
       request->lock->uploadKey[0] = '\0';
+      request->lock->draftUpload = FALSE;
+    }
     FreeIMAPUploadQueue(&queue);
     return request->sentFile != NULL;
   }

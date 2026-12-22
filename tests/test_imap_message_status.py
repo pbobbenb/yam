@@ -27,6 +27,86 @@ class IMAPMessageStatusTest(unittest.TestCase):
         self.assertIn("IsIMAPMailUploadInProgress(wmData->draftMail)", guard)
         self.assertIn("goto out;", guard)
 
+    def test_discard_keeps_window_open_when_draft_is_busy(self):
+        source = (ROOT / "src/mui/WriteWindow.c").read_text()
+        start = source.index("\nDECLARE(CancelAction)\n") + 1
+        end = source.index("\n///\n/// DECLARE(MailFileModified)", start)
+        code = source[start:end]
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+#define NMM_NEW 0
+#define NMM_EDIT 1
+#define NMM_REDIRECT 2
+#define MUIF_NONE 0
+#define MUIA_TextEditor_HasChanged 0
+#define MSG_WR_DISCARDCHANGES_GADGET 1
+#define MSG_WR_DiscardChanges 2
+#define MSG_CO_IMAP_UPLOAD_STATUS_BUSY 3
+#define MSG_CO_IMAP_MOVE_STATUS_BUSY 4
+#define MUIM_Application_PushMethod 5
+#define MUIM_YAMApplication_CleanupWriteMailData 6
+#define WRITE_DRAFT 7
+#define DELF_AT_ONCE 8
+#define METHOD(x) 9
+#define tr(x) (x)
+#define _app(x) (x)
+#define GETDATA
+#define ENTER() ((void)0)
+#define RETURN(x) ((void)0)
+#define D(...) ((void)0)
+#define DECLARE(name) static long name(void *obj, struct Data *data)
+struct Folder { const char *Name; };
+struct Mail { struct Folder *Folder; };
+struct WriteMailData { int quietMode, mode; struct Mail *draftMail; };
+struct Data { struct WriteMailData *wmData; int mailModified, autoSaved; void *TE_EDIT; };
+static int choice, uploading, moving, deleted, closed, error;
+static int xget(void *obj, int attr) { (void)obj; (void)attr; return 0; }
+static int MUI_Request(void *app, void *obj, int flags, void *title, int buttons, int text) {
+  (void)app; (void)obj; (void)flags; (void)title; (void)buttons; (void)text; return choice;
+}
+static BOOL IsIMAPMailUploadInProgress(struct Mail *mail) { (void)mail; return uploading; }
+static BOOL IsIMAPMailMoveInProgress(struct Mail *mail) { (void)mail; return moving; }
+static void ER_NewError(int message, const char *name) { assert(name); error = message; }
+static void MA_DeleteSingle(struct Mail *mail, int flags) {
+  assert(mail && flags == DELF_AT_ONCE); deleted++;
+}
+static int DoMethod(void *obj, int method, ...) {
+  (void)obj; if(method == MUIM_Application_PushMethod) closed++; return 0;
+}
+'''
+        main = r'''
+int main(void) {
+  struct Folder folder = { "Drafts" };
+  struct Mail mail = { &folder };
+  struct WriteMailData wm = { FALSE, NMM_NEW, &mail };
+  struct Data data = { &wm, TRUE, FALSE, NULL };
+  choice = 2; uploading = TRUE;
+  CancelAction(&data, &data);
+  assert(error == MSG_CO_IMAP_UPLOAD_STATUS_BUSY && !deleted && !closed);
+  uploading = FALSE; moving = TRUE; error = 0;
+  CancelAction(&data, &data);
+  assert(error == MSG_CO_IMAP_MOVE_STATUS_BUSY && !deleted && !closed);
+  moving = FALSE; error = 0;
+  CancelAction(&data, &data);
+  assert(!error && deleted == 1 && closed == 1);
+  wm.mode = NMM_EDIT; uploading = TRUE;
+  CancelAction(&data, &data);
+  assert(!error && deleted == 1 && closed == 2);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.c"
+            executable = pathlib.Path(tmp) / "test"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_move_delete_and_imap_batch_respect_message_reservation(self):
         source = (ROOT / "src/YAM_MA.c").read_text()
         delete = source.index("void MA_DeleteSingle(")
@@ -348,7 +428,7 @@ typedef FILE *BPTR;
 #define setFlag(flags, flag) ((flags) |= (flag))
 #define tr(message) (message)
 #define W(...) ((void)0)
-struct Folder { int ID, Flags, Total, Unread, New;
+struct Folder { int ID, Flags, Total, Unread, New, Type;
   int imapIconType; unsigned char imapDelimiter;
   unsigned long imapSyncGeneration;
   BOOL imapEditing;
@@ -378,6 +458,8 @@ struct IMAPDeleteBatch {
   struct IMAPDeleteItem items[1];
 };
 #define FT_TRASH 1
+#define FT_DRAFTS 2
+#define isDraftsFolder(folder) ((folder) != NULL && (folder)->Type == FT_DRAFTS)
 #define MVCPF_CLOSE_WINDOWS 2
 #define MVCPF_CHECK_CONNECTIONS 4
 #define ForEachMailNode(list, node) \
@@ -691,7 +773,15 @@ int main(void) {
   req.lockedFolder = &folder;
   {
     struct Mail draft = { .sflags = SFLAG_READ | SFLAG_MARKED, .Folder = &folder };
+    struct Folder localDrafts = { .ID = 30, .Type = FT_DRAFTS };
+    struct Folder otherFolder = { .ID = 31 };
+    struct Mail localDraft = { .Folder = &localDrafts };
+    struct Mail unrelated = { .Folder = &localDrafts };
+    struct Mail otherMail = { .Folder = &otherFolder };
     strcpy(draft.MailFile, "draft-file-key-12");
+    strcpy(localDraft.MailFile, draft.MailFile);
+    strcpy(unrelated.MailFile, "different-key-123");
+    strcpy(otherMail.MailFile, draft.MailFile);
     strcpy(uploadRecord.filenameKey, "snapshot-key-1234");
     strcpy(uploadRecord.draftKey, draft.MailFile);
     uploadRecord.phase = IMAP_UPLOAD_PENDING;
@@ -703,6 +793,9 @@ int main(void) {
     assert(req.delimiter == '/');
     assert(!strcmp(req.filenameKey, uploadRecord.filenameKey));
     assert(IsIMAPMailUploadInProgress(&draft));
+    assert(IsIMAPMailUploadInProgress(&localDraft));
+    assert(!IsIMAPMailUploadInProgress(&unrelated));
+    assert(!IsIMAPMailUploadInProgress(&otherMail));
     uploadRecord.phase = IMAP_UPLOAD_CONFIRMED;
     uploadRecord.uidValidity = 7; uploadRecord.uid = 42;
     req.selectedUidValidity = 7; req.uidValidity = 7; req.uid = 42;
@@ -719,6 +812,7 @@ int main(void) {
     req.operation = IMAP_SYNC_END;
     assert(ProcessIMAPSyncRequest(&req));
     assert(!IsIMAPMailUploadInProgress(&draft));
+    assert(!IsIMAPMailUploadInProgress(&localDraft));
     has_upload_record = 0;
     saves = uid_map_saves = 0;
     req.operation = IMAP_SYNC_BEGIN;
@@ -726,6 +820,8 @@ int main(void) {
   }
   {
     struct Mail sent = { .Folder = &folder, .sflags = SFLAG_READ };
+    struct Folder localDrafts = { .ID = 30, .Type = FT_DRAFTS };
+    struct Mail localDraft = { .Folder = &localDrafts };
     req.operation = IMAP_SYNC_PREPARE_SENT; req.sentMail = &sent;
     strcpy(sent.MailFile, "bad");
     assert(!ProcessIMAPSyncRequest(&req) && !req.sentFile);
@@ -740,6 +836,8 @@ int main(void) {
     assert(ProcessIMAPSyncRequest(&req) && req.sentFile == &sentFile);
     assert(!strcmp(req.filenameKey, "abcdefghijkl.001,"));
     assert(IsIMAPMailUploadInProgress(&sent));
+    strcpy(localDraft.MailFile, sent.MailFile);
+    assert(!IsIMAPMailUploadInProgress(&localDraft));
     strcpy(sent.MailFile, "abcdefghijkl.001,XX");
     assert(IsIMAPMailUploadInProgress(&sent));
     strcpy(sent.MailFile, "mnopqrstuvwx.002,SU");

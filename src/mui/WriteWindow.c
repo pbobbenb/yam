@@ -4881,10 +4881,21 @@ DECLARE(CancelAction)
           // remove a previously saved draft mail from the drafts folder, but only if the
           // draft mail was not the one being edited a second time
           D(DBF_MAIL, "about to discard mail %08lx in mode %08lx", data->wmData->draftMail, data->wmData->mode);
-          if(data->wmData->mode != NMM_EDIT && data->wmData->draftMail != NULL &&
-             !IsIMAPMailUploadInProgress(data->wmData->draftMail) &&
-             !IsIMAPMailMoveInProgress(data->wmData->draftMail))
-            MA_DeleteSingle(data->wmData->draftMail, DELF_AT_ONCE);
+          if(data->wmData->mode != NMM_EDIT && data->wmData->draftMail != NULL)
+          {
+            if(IsIMAPMailUploadInProgress(data->wmData->draftMail))
+            {
+              ER_NewError(tr(MSG_CO_IMAP_UPLOAD_STATUS_BUSY), data->wmData->draftMail->Folder->Name);
+              closeWindow = FALSE;
+            }
+            else if(IsIMAPMailMoveInProgress(data->wmData->draftMail))
+            {
+              ER_NewError(tr(MSG_CO_IMAP_MOVE_STATUS_BUSY), data->wmData->draftMail->Folder->Name);
+              closeWindow = FALSE;
+            }
+            else
+              MA_DeleteSingle(data->wmData->draftMail, DELF_AT_ONCE);
+          }
         }
         break;
       }
