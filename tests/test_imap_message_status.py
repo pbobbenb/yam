@@ -47,6 +47,7 @@ typedef int BOOL;
 #define MSG_WR_DiscardChanges 2
 #define MSG_CO_IMAP_UPLOAD_STATUS_BUSY 3
 #define MSG_CO_IMAP_MOVE_STATUS_BUSY 4
+#define MSG_CO_IMAP_SYNC_FAILURE 5
 #define MUIM_Application_PushMethod 5
 #define MUIM_YAMApplication_CleanupWriteMailData 6
 #define WRITE_DRAFT 7
@@ -61,7 +62,8 @@ typedef int BOOL;
 #define DECLARE(name) static long name(void *obj, struct Data *data)
 struct Folder { const char *Name; };
 struct Mail { struct Folder *Folder; };
-struct WriteMailData { int quietMode, mode; struct Mail *draftMail; };
+struct UserIdentityNode { const char *description; };
+struct WriteMailData { int quietMode, mode; struct Mail *draftMail; struct UserIdentityNode *identity; };
 struct Data { struct WriteMailData *wmData; int mailModified, autoSaved; void *TE_EDIT; };
 static int choice, uploading, moving, deleted, closed, error;
 static int xget(void *obj, int attr) { (void)obj; (void)attr; return 0; }
@@ -70,6 +72,9 @@ static int MUI_Request(void *app, void *obj, int flags, void *title, int buttons
 }
 static BOOL IsIMAPMailUploadInProgress(struct Mail *mail) { (void)mail; return uploading; }
 static BOOL IsIMAPMailMoveInProgress(struct Mail *mail) { (void)mail; return moving; }
+static BOOL DiscardLocalDraftWithIMAP(struct UserIdentityNode *identity, struct Mail *mail) {
+  (void)identity; (void)mail; return TRUE;
+}
 static void ER_NewError(int message, const char *name) { assert(name); error = message; }
 static void MA_DeleteSingle(struct Mail *mail, int flags) {
   assert(mail && flags == DELF_AT_ONCE); deleted++;
@@ -82,7 +87,7 @@ static int DoMethod(void *obj, int method, ...) {
 int main(void) {
   struct Folder folder = { "Drafts" };
   struct Mail mail = { &folder };
-  struct WriteMailData wm = { FALSE, NMM_NEW, &mail };
+  struct WriteMailData wm = { FALSE, NMM_NEW, &mail, NULL };
   struct Data data = { &wm, TRUE, FALSE, NULL };
   choice = 2; uploading = TRUE;
   CancelAction(&data, &data);

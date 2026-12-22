@@ -59,7 +59,7 @@ int main(void) {
         code = section(source, "static int SynchronizeIMAPMailbox(",
                        "///\n// discover or synchronize all selectable")
         reconcile_start = source.index("static BOOL ReconcileIMAPStatus(")
-        reconcile_end = source.index("static BOOL VerifyIMAPDraftServerCopy(", reconcile_start)
+        reconcile_end = source.index("struct IMAPDraftVerificationFetch", reconcile_start)
         reconcile = source[reconcile_start:reconcile_end]
         remove_vanished = section(source, "static BOOL RemoveVanishedIMAPMessages(",
                                   "static int SynchronizeIMAPMailbox(")

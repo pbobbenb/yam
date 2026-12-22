@@ -3863,6 +3863,59 @@ DECLARE(GetAttachment) // int num, struct Attach *att
   return result;
 }
 
+static BOOL DiscardLocalDraftWithIMAP(const struct UserIdentityNode *identity,
+                                      const struct Mail *draftMail)
+{
+  struct MailServerNode *server;
+  struct FolderNode *node;
+  struct Folder *draftFolder = NULL;
+  struct Folder *trashFolder = NULL;
+  char accountKey[SIZE_PATHFILE], name[SIZE_NAME];
+  char draftKey[18];
+  enum IMAPDraftCancellationResult cancellation;
+
+  if(IMAP_DRAFT_UPLOADS_ENABLED == FALSE || identity == NULL ||
+     identity->incomingType != MST_IMAP || identity->uploadDraftMail == FALSE ||
+     draftMail == NULL)
+    return TRUE;
+  server = FindMailServer(&C->imapServerList, identity->incomingServerID);
+  if(server == NULL || isServerActive(server) == FALSE)
+    return FALSE;
+  BuildIMAPFolderNames(server, "", accountKey, sizeof(accountKey), name, sizeof(name));
+
+  LockFolderListShared(G->folders);
+  ForEachFolderNode(G->folders, node)
+  {
+    struct Folder *folder = node->folder;
+    if(folder != NULL && !isGroupFolder(folder) &&
+       strcmp(folder->imapAccountKey, accountKey) == 0)
+    {
+      if(folder->imapIconType == FT_DRAFTS)
+        draftFolder = folder;
+      else if(folder->imapIconType == FT_TRASH)
+        trashFolder = folder;
+    }
+  }
+  UnlockFolderList(G->folders);
+  if(draftFolder == NULL || draftFolder->imapMailbox[0] == '\0' ||
+     trashFolder == NULL || trashFolder->imapMailbox[0] == '\0')
+    return FALSE;
+
+  strlcpy(draftKey, draftMail->MailFile, sizeof(draftKey));
+  if(strlen(draftKey) != 17)
+    return FALSE;
+  cancellation = CancelPendingIMAPDraftUploads(draftFolder, server,
+                                               draftFolder->imapMailbox, draftKey);
+  if(cancellation == IMAP_DRAFT_CANCEL_ERROR)
+    return FALSE;
+  if(cancellation == IMAP_DRAFT_CANCEL_REMOTE_REMAINS &&
+     MoveConfirmedIMAPDraftCopiesToTrash(draftFolder, server,
+                                         draftFolder->imapMailbox, draftKey,
+                                         trashFolder, trashFolder->imapMailbox) == FALSE)
+    return FALSE;
+  return TRUE;
+}
+
 static BOOL QueueLocalDraftSnapshot(const struct UserIdentityNode *identity,
                                     const struct Folder *sourceFolder, const char *draftFile)
 {
@@ -4891,6 +4944,15 @@ DECLARE(CancelAction)
             else if(IsIMAPMailMoveInProgress(data->wmData->draftMail))
             {
               ER_NewError(tr(MSG_CO_IMAP_MOVE_STATUS_BUSY), data->wmData->draftMail->Folder->Name);
+              closeWindow = FALSE;
+            }
+            else if(DiscardLocalDraftWithIMAP(data->wmData->identity,
+                                              data->wmData->draftMail) == FALSE)
+            {
+              ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE),
+                          data->wmData->identity != NULL ?
+                          data->wmData->identity->description :
+                          data->wmData->draftMail->Folder->Name);
               closeWindow = FALSE;
             }
             else

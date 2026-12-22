@@ -1147,6 +1147,77 @@ enum IMAPDraftCancellationResult CancelPendingIMAPDraftUploads(
   return remoteRemains ? IMAP_DRAFT_CANCEL_REMOTE_REMAINS : IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE;
 }
 
+BOOL MoveConfirmedIMAPDraftCopiesToTrash(
+    const struct Folder *draftFolder, const struct MailServerNode *server,
+    const char *draftMailbox, const char *draftKey,
+    const struct Folder *trashFolder, const char *trashMailbox)
+{
+  struct IMAPUploadQueue queue;
+  struct IMAPUploadRecord *record;
+  struct IMAPUploadRecord *latest = NULL;
+  struct IMAPDeleteBatch *batch;
+  char accountKey[SIZE_PATHFILE], name[SIZE_NAME];
+  char latestKey[18];
+  size_t size;
+  BOOL moved;
+
+  if(draftFolder == NULL || server == NULL || draftMailbox == NULL ||
+     draftMailbox[0] == '\0' || draftKey == NULL || strlen(draftKey) != 17 ||
+     trashFolder == NULL || trashMailbox == NULL || trashMailbox[0] == '\0')
+    return FALSE;
+  if(LoadIMAPDraftUploadQueue((struct Folder *)draftFolder, server,
+                              draftMailbox, &queue) == FALSE)
+    return FALSE;
+  for(record = queue.records; record != NULL; record = record->next)
+    if(strcmp(record->draftKey, draftKey) == 0 &&
+       record->phase == IMAP_UPLOAD_CONFIRMED && record->uid != 0 &&
+       (latest == NULL || record->revision > latest->revision))
+      latest = record;
+  if(latest == NULL)
+  {
+    FreeIMAPUploadQueue(&queue);
+    return FALSE;
+  }
+  size = sizeof(*batch) + (size_t)0 * sizeof(batch->items[0]);
+  if((batch = calloc(1, size)) == NULL)
+  {
+    FreeIMAPUploadQueue(&queue);
+    return FALSE;
+  }
+  BuildIMAPFolderNames(server, "", accountKey, sizeof(accountKey), name, sizeof(name));
+  batch->serverID = server->id;
+  batch->sourceFolderID = draftFolder->ID;
+  batch->trashFolderID = trashFolder->ID;
+  batch->manualMove = TRUE;
+  batch->sourceDelimiter = draftFolder->imapDelimiter;
+  batch->destinationDelimiter = trashFolder->imapDelimiter;
+  strlcpy(batch->accountKey, accountKey, sizeof(batch->accountKey));
+  strlcpy(batch->sourceMailbox, draftMailbox, sizeof(batch->sourceMailbox));
+  strlcpy(batch->trashMailbox, trashMailbox, sizeof(batch->trashMailbox));
+  batch->count = 1;
+  batch->items[0].uid = latest->uid;
+  strlcpy(batch->items[0].mailFile, draftKey, sizeof(batch->items[0].mailFile));
+  strlcpy(latestKey, latest->filenameKey, sizeof(latestKey));
+  moved = MoveIMAPMessagesToTrash((struct MailServerNode *)server, batch) == TRUE;
+  if(moved)
+  {
+    BOOL exists;
+    char name[sizeof(IMAP_DRAFT_SNAPSHOT_PREFIX) + 17];
+    char path[SIZE_PATHFILE];
+    snprintf(name, sizeof(name), "%s%s", IMAP_DRAFT_SNAPSHOT_PREFIX, latestKey);
+    if(AddPath(path, draftFolder->Fullpath, name, sizeof(path)) != NULL &&
+       (DeleteFile(path) == DOSFALSE &&
+        (IMAPLocalFileExists(path, &exists) == FALSE || exists == TRUE)))
+      W(DBF_NET, "could not remove confirmed IMAP draft snapshot after discard");
+    if(RemoveIMAPUploadRecord(&queue, latestKey) == FALSE ||
+       SaveIMAPUploadQueue((struct Folder *)draftFolder, server, &queue) == FALSE)
+      W(DBF_NET, "could not update the IMAP draft journal after discard");
+  }
+  free(batch);
+  FreeIMAPUploadQueue(&queue);
+  return moved;
+}
+
 BOOL IsIMAPDraftSnapshotName(const char *filename)
 {
   size_t i;
@@ -5193,10 +5264,104 @@ static BOOL ReconcileIMAPStatus(struct Connection *conn, int *commandNumber,
   return TRUE;
 }
 
+struct IMAPDraftVerificationFetch
+{
+  struct IMAPFetchData fetch;
+  unsigned long expectedUID;
+  BOOL invalid;
+};
+
+static BOOL StoreIMAPDraftVerificationLiteral(const char *line, void *data)
+{
+  struct IMAPDraftVerificationFetch *verification = data;
+  struct IMAPFetchData fetch;
+  const char *cursor, *open, *bodyEnd;
+  char *end;
+  unsigned long uid = 0;
+  int depth = 1, brackets = 0;
+  BOOL quoted = FALSE, escaped = FALSE, foundUID = FALSE, valid = TRUE;
+  BOOL result;
+
+  if(line[0] != '*' || (cursor = strcasestr(line, " FETCH ")) == NULL ||
+     (open = strrchr(cursor, '{')) == NULL)
+    return TRUE;
+  cursor += 7;
+  if(*cursor++ != '(')
+    valid = FALSE;
+  while(cursor < open && valid == TRUE)
+  {
+    if(quoted == TRUE)
+    {
+      if(escaped == TRUE)
+        escaped = FALSE;
+      else if(*cursor == '\\')
+        escaped = TRUE;
+      else if(*cursor == '"')
+        quoted = FALSE;
+    }
+    else if(*cursor == '"')
+      quoted = TRUE;
+    else if(*cursor == '[')
+      brackets++;
+    else if(*cursor == ']' && brackets > 0)
+      brackets--;
+    else if(brackets == 0 && *cursor == '(')
+      depth++;
+    else if(brackets == 0 && *cursor == ')')
+      depth--;
+    else if(brackets == 0 && depth == 1 &&
+            (cursor[-1] == '(' || isspace((unsigned char)cursor[-1])) &&
+            strnicmp(cursor, "UID ", 4) == 0)
+    {
+      if(foundUID == TRUE || !isdigit((unsigned char)cursor[4]))
+      {
+        valid = FALSE;
+        break;
+      }
+      errno = 0;
+      uid = strtoul(cursor + 4, &end, 10);
+      if(errno == ERANGE || uid == 0 || (uid & ~0xffffffffUL) != 0 ||
+         end > open || !isspace((unsigned char)*end))
+      {
+        valid = FALSE;
+        break;
+      }
+      foundUID = TRUE;
+    }
+    if(depth < 1)
+      valid = FALSE;
+    cursor++;
+  }
+  bodyEnd = open;
+  while(bodyEnd > line && isspace((unsigned char)bodyEnd[-1]))
+    bodyEnd--;
+  if(quoted || brackets != 0 || depth != 1 || foundUID == FALSE ||
+     uid != verification->expectedUID || bodyEnd - line < 6 ||
+     strnicmp(bodyEnd - 6, "BODY[]", 6) != 0 ||
+     (bodyEnd - line > 6 && bodyEnd[-7] != '(' &&
+      !isspace((unsigned char)bodyEnd[-7])))
+    valid = FALSE;
+
+  memset(&fetch, 0, sizeof(fetch));
+  fetch.connection = verification->fetch.connection;
+  fetch.writeSuccess = TRUE;
+  result = StoreIMAPFetchLiteral(line, &fetch);
+  if(result == FALSE || fetch.foundLiteral == FALSE || fetch.writeSuccess == FALSE ||
+     valid == FALSE || verification->fetch.foundLiteral == TRUE)
+  {
+    verification->invalid = TRUE;
+    if(fetch.temp != NULL)
+      CloseTempFile(fetch.temp);
+  }
+  else
+    verification->fetch = fetch;
+  return result;
+}
+
 static BOOL VerifyIMAPDraftServerCopy(struct Connection *conn, int *commandNumber,
                                       const unsigned long uid, struct TempFile *expected)
 {
-  struct IMAPFetchData fetch;
+  struct IMAPDraftVerificationFetch verification;
   FILE *serverFile = NULL;
   char tag[16];
   char command[128];
@@ -5208,27 +5373,28 @@ static BOOL VerifyIMAPDraftServerCopy(struct Connection *conn, int *commandNumbe
      expected->FP == NULL)
     return FALSE;
 
-  memset(&fetch, 0, sizeof(fetch));
-  fetch.connection = conn;
-  fetch.writeSuccess = TRUE;
+  memset(&verification, 0, sizeof(verification));
+  verification.fetch.connection = conn;
+  verification.expectedUID = uid;
   snprintf(tag, sizeof(tag), "A%03d", *commandNumber);
   (*commandNumber)++;
-  length = snprintf(command, sizeof(command), "%s UID FETCH %lu (BODY.PEEK[])\r\n", tag, uid);
+  length = snprintf(command, sizeof(command), "%s UID FETCH %lu (UID BODY.PEEK[])\r\n", tag, uid);
   if(length < 0 || (size_t)length >= sizeof(command) || SendLineToHost(conn, command) <= 0)
     goto out;
 
-  responseSuccess = ReadIMAPResponse(conn, tag, StoreIMAPFetchLiteral, &fetch);
-  if(fetch.temp != NULL)
+  responseSuccess = ReadIMAPResponse(conn, tag, StoreIMAPDraftVerificationLiteral, &verification);
+  if(verification.fetch.temp != NULL)
   {
-    if(fclose(fetch.temp->FP) != 0)
-      fetch.writeSuccess = FALSE;
-    fetch.temp->FP = NULL;
-    if(fetch.writeSuccess == TRUE &&
-       (serverFile = fopen(fetch.temp->Filename, "rb")) == NULL)
-      fetch.writeSuccess = FALSE;
+    if(fclose(verification.fetch.temp->FP) != 0)
+      verification.fetch.writeSuccess = FALSE;
+    verification.fetch.temp->FP = NULL;
+    if(verification.fetch.writeSuccess == TRUE &&
+       (serverFile = fopen(verification.fetch.temp->Filename, "rb")) == NULL)
+      verification.fetch.writeSuccess = FALSE;
   }
-  if(responseSuccess == TRUE && fetch.foundLiteral == TRUE && fetch.writeSuccess == TRUE &&
-     fetch.temp != NULL &&
+  if(responseSuccess == TRUE && verification.invalid == FALSE &&
+     verification.fetch.foundLiteral == TRUE && verification.fetch.writeSuccess == TRUE &&
+     verification.fetch.temp != NULL &&
      serverFile != NULL)
   {
     matches = IMAPFilesMatch(expected->FP, serverFile);
@@ -5239,8 +5405,8 @@ static BOOL VerifyIMAPDraftServerCopy(struct Connection *conn, int *commandNumbe
 out:
   if(serverFile != NULL && fclose(serverFile) != 0)
     matches = FALSE;
-  if(fetch.temp != NULL)
-    CloseTempFile(fetch.temp);
+  if(verification.fetch.temp != NULL)
+    CloseTempFile(verification.fetch.temp);
   return matches;
 }
 

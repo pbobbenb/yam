@@ -13,20 +13,25 @@ class IMAPDraftConflictTest(unittest.TestCase):
     def test_server_copy_must_match_immutable_snapshot(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         reconcile = source.index("static BOOL ReconcileIMAPStatus(")
-        start = source.index("static BOOL VerifyIMAPDraftServerCopy(", reconcile)
+        start = source.index("struct IMAPDraftVerificationFetch", reconcile)
         end = source.index("static BOOL RemoveVanishedIMAPMessages(", start)
         implementation = source[start:end]
         harness = r'''
+#define _GNU_SOURCE
 #include <assert.h>
+#include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 typedef int BOOL;
 #define TRUE 1
 #define FALSE 0
 #define SIZE_PATHFILE 256
 #define DBF_NET 1
 #define W(...) ((void)0)
+#define strnicmp strncasecmp
 struct Connection { int unused; };
 struct TempFile { FILE *FP; char Filename[SIZE_PATHFILE]; };
 struct IMAPFetchData {
@@ -39,8 +44,10 @@ typedef BOOL (*IMAPResponseHandler)(const char *, void *);
 static BOOL IMAPFilesMatch(FILE *first, FILE *second);
 static unsigned char remoteBytes[10000];
 static size_t remoteSize;
-static int nextTemp, commandCount;
+static int nextTemp, commandCount, literalCount;
 static BOOL responseSuccess = TRUE, literalFound = TRUE;
+static const char *responseLine = "* 1 FETCH (UID 42 BODY[] {8193}";
+static const char *extraLine;
 static char lastCommand[128];
 static struct TempFile *OpenTempFile(const char *mode) {
   struct TempFile *temp = calloc(1, sizeof(*temp)); assert(temp);
@@ -64,6 +71,7 @@ static BOOL StoreIMAPFetchLiteral(const char *line, void *data) {
   struct IMAPFetchData *fetch = data;
   (void)line;
   if (!literalFound) return TRUE;
+  literalCount++;
   fetch->temp = OpenTempFile("wb");
   assert(fwrite(remoteBytes, 1, remoteSize, fetch->temp->FP) == remoteSize);
   fetch->foundLiteral = TRUE;
@@ -71,9 +79,11 @@ static BOOL StoreIMAPFetchLiteral(const char *line, void *data) {
 }
 static BOOL ReadIMAPResponse(struct Connection *conn, const char *tag,
                              IMAPResponseHandler handler, void *data) {
+  BOOL ok;
   (void)conn; (void)tag;
-  assert(handler("* 1 FETCH (UID 42 BODY[] {8193})", data));
-  return responseSuccess;
+  ok = handler(responseLine, data);
+  if (extraLine != NULL && !handler(extraLine, data)) ok = FALSE;
+  return responseSuccess && ok;
 }
 '''
         main = r'''
@@ -90,7 +100,12 @@ int main(void) {
   assert(fflush(expected.FP) == 0 && fseek(expected.FP, 0, SEEK_SET) == 0);
   remoteSize = sizeof(expectedBytes);
   assert(VerifyIMAPDraftServerCopy(&connection, &number, 42, &expected));
-  assert(!strcmp(lastCommand, "A001 UID FETCH 42 (BODY.PEEK[])\r\n"));
+  assert(!strcmp(lastCommand, "A001 UID FETCH 42 (UID BODY.PEEK[])\r\n"));
+  responseLine = "* 1 FETCH (FLAGS (\\Draft \\Seen) uid 42 body[] {8193}";
+  extraLine = "* 2 FETCH (FLAGS (\\Seen))";
+  assert(VerifyIMAPDraftServerCopy(&connection, &number, 42, &expected));
+  responseLine = "* 1 FETCH (UID 42 BODY[] {8193}";
+  extraLine = NULL;
 
   remoteBytes[8000] ^= 0xff;
   assert(!VerifyIMAPDraftServerCopy(&connection, &number, 42, &expected));
@@ -102,7 +117,21 @@ int main(void) {
   assert(!VerifyIMAPDraftServerCopy(&connection, &number, 42, &expected));
   literalFound = TRUE; responseSuccess = FALSE;
   assert(!VerifyIMAPDraftServerCopy(&connection, &number, 42, &expected));
-  assert(commandCount == 5);
+  responseSuccess = TRUE;
+  responseLine = "* 1 FETCH (UID 41 BODY[] {8193}";
+  assert(!VerifyIMAPDraftServerCopy(&connection, &number, 42, &expected));
+  responseLine = "* 1 FETCH (BODY[] {8193}";
+  assert(!VerifyIMAPDraftServerCopy(&connection, &number, 42, &expected));
+  responseLine = "* 1 FETCH (UID 42 BODY[HEADER] {8193}";
+  assert(!VerifyIMAPDraftServerCopy(&connection, &number, 42, &expected));
+  responseLine = "* 1 FETCH (UID 42 UID 42 BODY[] {8193}";
+  assert(!VerifyIMAPDraftServerCopy(&connection, &number, 42, &expected));
+  responseLine = "* 1 FETCH (X \"UID 42\" BODY[] {8193}";
+  assert(!VerifyIMAPDraftServerCopy(&connection, &number, 42, &expected));
+  responseLine = "* 1 FETCH (UID 42 BODY[] {8193}";
+  extraLine = "* 2 FETCH (UID 41 BODY[] {8193}";
+  assert(!VerifyIMAPDraftServerCopy(&connection, &number, 42, &expected));
+  assert(commandCount == 12 && literalCount == 12);
   fclose(expected.FP);
   return 0;
 }
