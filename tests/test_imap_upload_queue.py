@@ -43,7 +43,8 @@ typedef int BOOL;
 #define W(...) ((void)0)
 enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED, IMAP_UPLOAD_CANCELLED };
 enum IMAPDraftCancellationResult {
-  IMAP_DRAFT_CANCEL_ERROR, IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE, IMAP_DRAFT_CANCEL_REMOTE_REMAINS
+  IMAP_DRAFT_CANCEL_ERROR, IMAP_DRAFT_CANCEL_NOT_FOUND,
+  IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE, IMAP_DRAFT_CANCEL_REMOTE_REMAINS
 };
 enum IMAPUploadQueueKind { IMAP_UPLOAD_QUEUE_SENT, IMAP_UPLOAD_QUEUE_DRAFT };
 enum IMAPDraftUploadReadiness {
@@ -180,7 +181,7 @@ int main(void) {
     assert(CancelPendingIMAPDraftUploads(&cancelled, &server, "Drafts", one) ==
            IMAP_DRAFT_CANCEL_REMOTE_REMAINS);
     assert(CancelPendingIMAPDraftUploads(&cancelled, &server, "Drafts", three) ==
-           IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE);
+           IMAP_DRAFT_CANCEL_NOT_FOUND);
     assert(LoadIMAPDraftUploadQueue(&cancelled, &server, "Drafts", &reloaded));
     for(item = reloaded.records; item; item = item->next) {
       if(item->phase == IMAP_UPLOAD_CANCELLED) cancelledCount++;
@@ -204,6 +205,8 @@ int main(void) {
     assert(!mkdir("pendingstore", 0700));
     assert(LoadIMAPDraftUploadQueue(&pendingFolder, &server, "Drafts", &initial));
     assert(SetIMAPDraftUploadRecord(&initial, one, two, 1, 0, 0, 0, IMAP_UPLOAD_PENDING, 0, 0));
+    assert(SetIMAPDraftUploadRecord(&initial, "ZZZZZZZZZZZZ.005,", two, 2, 1, 0, 0,
+                                    IMAP_UPLOAD_PENDING, 0, 0));
     assert(SaveIMAPUploadQueue(&pendingFolder, &server, &initial));
     FreeIMAPUploadQueue(&initial);
     assert(CancelPendingIMAPDraftUploads(&pendingFolder, &server, "Drafts", two) ==
@@ -211,7 +214,8 @@ int main(void) {
     assert(CancelPendingIMAPDraftUploads(&pendingFolder, &server, "Drafts", two) ==
            IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE);
     assert(LoadIMAPDraftUploadQueue(&pendingFolder, &server, "Drafts", &reloaded));
-    assert(reloaded.records && reloaded.records->phase == IMAP_UPLOAD_CANCELLED);
+    assert(reloaded.records && reloaded.records->phase == IMAP_UPLOAD_CANCELLED &&
+           reloaded.records->next && reloaded.records->next->phase == IMAP_UPLOAD_CANCELLED);
     assert(SetIMAPDraftUploadRecord(&reloaded, three, four, 1, 0, 7, 42,
                                     IMAP_UPLOAD_PENDING, 0, 0));
     assert(SetIMAPDraftUploadRecord(&reloaded, four, one, 2, 1, 0, 0,

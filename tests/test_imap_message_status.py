@@ -560,11 +560,6 @@ static BOOL LoadIMAPDraftUploadQueue(const struct Folder *f, const struct MailSe
   }
   return LoadIMAPUploadQueue(f, s, mailbox, queue);
 }
-static BOOL SaveIMAPUploadQueue(const struct Folder *f, const struct MailServerNode *s,
-                                const struct IMAPUploadQueue *queue) {
-  (void)f; (void)s; (void)queue;
-  return TRUE;
-}
 static BOOL GetIMAPDraftSnapshotPath(const struct Folder *f, const struct MailServerNode *s,
                                      const struct IMAPUploadQueue *q, const char *key,
                                      char *path, size_t size) {

@@ -216,110 +216,18 @@ static void CaptureIMAPDraftCleanupInfo(struct MailTransferNode *tn, struct Mail
   }
 }
 
-static BOOL DeleteLocalDraftAfterSend(const char *draftFile)
-{
-  struct FolderNode *node;
-  struct Mail *mail = NULL;
-  BOOL deleted = FALSE;
-
-  if(draftFile == NULL || draftFile[0] == '\0')
-    return FALSE;
-
-  LockFolderListShared(G->folders);
-  ForEachFolderNode(G->folders, node)
-  {
-    struct Folder *folder = node->folder;
-    struct MailNode *mailNode;
-    unsigned int matches = 0;
-
-    if(folder == NULL || (!isDraftsFolder(folder) &&
-       !(folder->Type == FT_CUSTOM && folder->imapIconType == FT_DRAFTS)))
-      continue;
-    LockMailListShared(folder->messages);
-    ForEachMailNode(folder->messages, mailNode)
-      if(strncmp(mailNode->mail->MailFile, draftFile, 17) == 0)
-      {
-        mail = mailNode->mail;
-        matches++;
-      }
-    if(matches == 1)
-      ReferenceMail(mail);
-    else
-      mail = NULL;
-    UnlockMailList(folder->messages);
-    if(mail != NULL)
-      break;
-  }
-  UnlockFolderList(G->folders);
-
-  if(mail != NULL)
-  {
-    if(PushMethodOnStackWait(G->App, 3, MUIM_YAMApplication_DeleteMail,
-                             mail, DELF_AT_ONCE) == TRUE)
-      deleted = TRUE;
-    DereferenceMail(mail);
-  }
-  return deleted;
-}
-
-static void CleanupQueuedIMAPDraftsAfterSend(struct MailTransferList *transferList)
+static void WarnRetainedDraftsAfterSend(struct MailTransferList *transferList)
 {
   struct MailTransferNode *tn;
 
   ForEachMailTransferNode(transferList, tn)
   {
-    struct MailServerNode *server;
-    struct Folder *draftFolder = NULL;
-    struct Folder *trashFolder = NULL;
-    struct FolderNode *node;
-
-    if(!isFlagSet(tn->tflags, TRF_IMAP_DRAFT_CLEANUP) ||
-       tn->draftFile[0] == '\0')
-      continue;
-
-    if(tn->draftAccountKey[0] == '\0' || tn->draftMailbox[0] == '\0')
+    if(isFlagSet(tn->tflags, TRF_IMAP_DRAFT_CLEANUP) && tn->draftFile[0] != '\0')
     {
-      DeleteLocalDraftAfterSend(tn->draftFile);
-      continue;
+      W(DBF_NET, "automatic draft cleanup after send is paused; original drafts retained");
+      ER_NewError(tr(MSG_WR_DRAFT_CLEANUP_PAUSED));
+      break;
     }
-
-    server = NULL;
-    IterateList(&C->imapServerList, struct MailServerNode *, server)
-    {
-      char accountKey[SIZE_PATHFILE], name[SIZE_NAME];
-      BuildIMAPFolderNames(server, "", accountKey, sizeof(accountKey), name, sizeof(name));
-      if(strcmp(accountKey, tn->draftAccountKey) == 0)
-        break;
-    }
-    if(server == NULL)
-      continue;
-
-    LockFolderListShared(G->folders);
-    ForEachFolderNode(G->folders, node)
-    {
-      struct Folder *folder = node->folder;
-      if(folder != NULL && !isGroupFolder(folder) &&
-         folder->imapAccountKey[0] != '\0' &&
-         strcmp(folder->imapAccountKey, tn->draftAccountKey) == 0)
-      {
-        if(folder->imapIconType == FT_DRAFTS &&
-           strcmp(folder->imapMailbox, tn->draftMailbox) == 0)
-          draftFolder = folder;
-        else if(folder->imapIconType == FT_TRASH)
-          trashFolder = folder;
-      }
-    }
-
-    UnlockFolderList(G->folders);
-
-    if(draftFolder != NULL && trashFolder != NULL &&
-       RemoveIMAPDraftAfterSend(server, tn->draftMailbox, draftFolder->ID,
-                                tn->draftFile, trashFolder->imapMailbox,
-                                trashFolder->ID, draftFolder->imapDelimiter,
-                                trashFolder->imapDelimiter) == TRUE)
-      DeleteLocalDraftAfterSend(tn->draftFile);
-    else
-      W(DBF_NET, "could not remove confirmed server draft after SMTP success");
   }
 }
 
@@ -1844,7 +1752,7 @@ BOOL SendMails(struct UserIdentityNode *uin, struct MailList *mailsToSend, enum 
 
                 // AmiSSL's socket state is task-local; SMTP must be closed before IMAP opens.
                 UploadQueuedSentMailsToIMAP(tc, transferList);
-                CleanupQueuedIMAPDraftsAfterSend(transferList);
+                WarnRetainedDraftsAfterSend(transferList);
 
                 // if we got an error here, let's throw it
                 switch(err)

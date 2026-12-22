@@ -4495,7 +4495,7 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
               {
                 if(mode == WRITE_SEND || mode == WRITE_QUEUE)
                 {
-                  // The original draft is retained until send success or queue processing confirms its fate.
+                  // Keep the original draft; send-time cleanup is paused.
                 }
                 else
                 {

@@ -11695,6 +11695,10 @@ msgctxt "MSG_CO_IMAP_DRAFT_EDIT_UNAVAILABLE (2625//)"
 msgid "The selected server draft is no longer available in the current folder. Try again."
 msgstr "Det valda serverutkastet är inte längre tillgängligt i den aktuella mappen. Försök igen."
 
+msgctxt "MSG_WR_DRAFT_CLEANUP_PAUSED (2626//)"
+msgid "Messages were sent, but their original drafts were kept because automatic cleanup is temporarily unavailable."
+msgstr "Breven skickades, men de ursprungliga utkasten behölls eftersom automatisk borttagning tillfälligt inte är tillgänglig."
+
 #. FOLDER
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_WARNING (2598//)"
 msgid ""

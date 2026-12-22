@@ -104,6 +104,7 @@ enum IMAPUploadExecutionStatus
 enum IMAPDraftCancellationResult
 {
   IMAP_DRAFT_CANCEL_ERROR,
+  IMAP_DRAFT_CANCEL_NOT_FOUND,
   IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE,
   IMAP_DRAFT_CANCEL_REMOTE_REMAINS
 };
@@ -286,7 +287,8 @@ BOOL SaveIMAPUploadQueue(const struct Folder *folder, const struct MailServerNod
 // Main thread only. The caller must establish the draft's identity and check
 // every relevant journal. A busy folder is refused. Uncertain and confirmed
 // uploads, predecessor UIDs and all snapshots are retained; ERROR can still persist cancellation.
-// NO_KNOWN_REMOTE applies only to this journal, not to unrecorded server copies.
+// NOT_FOUND and NO_KNOWN_REMOTE apply only to this journal; neither proves
+// that no unrecorded server copy exists.
 enum IMAPDraftCancellationResult CancelPendingIMAPDraftUploads(
     const struct Folder *folder, const struct MailServerNode *server,
     const char *mailbox, const char *draftKey);
@@ -328,11 +330,6 @@ enum IMAPUploadExecutionStatus UploadIMAPDraftMail(
     const char *snapshotKey, struct IMAPAppendResult *result, BOOL *cleanupSucceeded);
 enum IMAPUploadExecutionStatus ProcessPendingIMAPDraftUploads(
     struct MailServerNode *server, const char *mailbox, int folderID);
-BOOL RemoveIMAPDraftAfterSend(struct MailServerNode *server,
-                              const char *draftMailbox, int draftFolderID,
-                              const char *draftKey,
-                              const char *trashMailbox, int trashFolderID,
-                              char draftDelimiter, char trashDelimiter);
 BOOL DiscoverIMAPMailboxes(struct MailServerNode *msn);
 BOOL SyncIMAPMailboxes(struct MailServerNode *msn);
 int SyncIMAPFolder(struct MailServerNode *msn, const char *mailbox, char delimiter, int folderID);

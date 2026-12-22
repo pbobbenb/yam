@@ -10,7 +10,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPSentIdentityTest(unittest.TestCase):
-    def test_confirmed_send_cleans_original_draft_after_smtp_disconnect(self):
+    def test_confirmed_send_retains_original_draft_after_smtp_disconnect(self):
         write = (ROOT / "src/mui/WriteWindow.c").read_text()
         compose = (ROOT / "src/YAM_WR.c").read_text()
         draft_block_start = compose.index("  if(comp->DraftMail != NULL)",
@@ -18,7 +18,6 @@ class IMAPSentIdentityTest(unittest.TestCase):
         compose_draft = compose[draft_block_start:
                                 compose.index("  // put the From:", draft_block_start)]
         smtp = (ROOT / "src/tcp/smtp.c").read_text()
-        imap = (ROOT / "src/tcp/imap.c").read_text()
         transfer = (ROOT / "src/MailTransferList.h").read_text()
         main_folder = (ROOT / "src/YAM_mainFolder.h").read_text()
         parser = (ROOT / "src/YAM_MAf.c").read_text(encoding="latin1")
@@ -29,7 +28,7 @@ class IMAPSentIdentityTest(unittest.TestCase):
         self.assertIn("x-yam-draft-mailbox", parser)
         self.assertIn("x-yam-draft-file", parser)
         self.assertIn("comp.DraftMail = wmData->draftMail;", write)
-        self.assertIn("The original draft is retained until send success or queue processing confirms its fate.", write)
+        self.assertIn("Keep the original draft; send-time cleanup is paused.", write)
         self.assertIn("X-YAM-Draft-Account", compose)
         self.assertIn("X-YAM-Draft-Mailbox", compose)
         self.assertIn("X-YAM-Draft-File", compose)
@@ -38,26 +37,58 @@ class IMAPSentIdentityTest(unittest.TestCase):
         self.assertIn("TRF_IMAP_DRAFT_CLEANUP", transfer)
         self.assertIn("CaptureIMAPDraftCleanupInfo(tn, mail, tc->outFolder);", smtp)
         self.assertLess(smtp.index("DisconnectFromHost(tc->conn);"),
-                        smtp.index("CleanupQueuedIMAPDraftsAfterSend(transferList);"))
-        delete_local = smtp[smtp.index("static BOOL DeleteLocalDraftAfterSend("):
-                            smtp.index("static void CleanupQueuedIMAPDraftsAfterSend(", smtp.index("static BOOL DeleteLocalDraftAfterSend("))]
-        cleanup = smtp[smtp.index("static void CleanupQueuedIMAPDraftsAfterSend("):
-                       smtp.index("/// SendSMTPCommand", smtp.index("static void CleanupQueuedIMAPDraftsAfterSend("))]
-        self.assertLess(smtp.index("static BOOL DeleteLocalDraftAfterSend("),
-                        smtp.index("static void CleanupQueuedIMAPDraftsAfterSend("))
-        self.assertIn("UnlockFolderList(G->folders);", delete_local)
-        self.assertIn("UnlockFolderList(G->folders);", cleanup)
-        self.assertIn("DeleteLocalDraftAfterSend(tn->draftFile)", cleanup)
-        self.assertIn("RemoveIMAPDraftAfterSend(server,", smtp)
-        self.assertIn("IMAP_SYNC_PREPARE_DRAFT_SEND_CLEANUP", imap)
-        self.assertIn("IMAP_SYNC_COMPLETE_DRAFT_SEND_CLEANUP", imap)
-        self.assertIn("draftCleanupKey", imap)
-        self.assertIn("MoveIMAPMessagesToTrash(server, batch) == TRUE", imap)
-        self.assertIn("DeleteLocalDraftAfterSend(tn->draftFile)", smtp)
-        send_cleanup = imap[imap.index("BOOL RemoveIMAPDraftAfterSend("):
-                           imap.index("// The caller must retain the mail", imap.index("BOOL RemoveIMAPDraftAfterSend("))]
-        self.assertLess(send_cleanup.index("IMAP_SYNC_END"),
-                        send_cleanup.index("MoveIMAPMessagesToTrash(server, batch)"))
+                        smtp.index("WarnRetainedDraftsAfterSend(transferList);"))
+        self.assertNotIn("DeleteLocalDraftAfterSend(", smtp)
+        self.assertNotIn("RemoveIMAPDraftAfterSend(", smtp)
+
+    def test_retained_drafts_warn_once_only_for_successful_sends(self):
+        source = (ROOT / "src/tcp/smtp.c").read_text()
+        start = source.index("static void WarnRetainedDraftsAfterSend(")
+        code = source[start:source.index("/// SendSMTPCommand", start)]
+        harness = r'''
+#include <assert.h>
+#define TRF_IMAP_DRAFT_CLEANUP 1
+#define MSG_WR_DRAFT_CLEANUP_PAUSED 1
+#define W(...) ((void)0)
+#define tr(x) (x)
+#define isFlagSet(flags, flag) ((flags) & (flag))
+struct MailTransferNode {
+  struct MailTransferNode *next;
+  unsigned int tflags;
+  char draftFile[18];
+};
+struct MailTransferList { struct MailTransferNode *first; };
+#define ForEachMailTransferNode(list, node) \
+  for ((node) = (list)->first; (node) != 0; (node) = (node)->next)
+static int warnings;
+static void ER_NewError(int message) {
+  assert(message == MSG_WR_DRAFT_CLEANUP_PAUSED);
+  warnings++;
+}
+'''
+        main = r'''
+int main(void) {
+  struct MailTransferNode third = {0, 0, "draft"};
+  struct MailTransferNode second = {&third, TRF_IMAP_DRAFT_CLEANUP, ""};
+  struct MailTransferNode first = {&second, 0, "draft"};
+  struct MailTransferList list = {&first};
+  WarnRetainedDraftsAfterSend(&list);
+  assert(warnings == 0);
+  first.tflags = TRF_IMAP_DRAFT_CLEANUP;
+  third.tflags = TRF_IMAP_DRAFT_CLEANUP;
+  WarnRetainedDraftsAfterSend(&list);
+  assert(warnings == 1);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "retained-drafts.c"
+            executable = pathlib.Path(tmp) / "retained-drafts"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                            "-Wdeclaration-after-statement",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
 
     def test_server_draft_double_click_opens_a_confirmed_copy(self):
         source = (ROOT / "src/mui/MainMailList.c").read_text()
@@ -509,7 +540,7 @@ int main(void) {
         self.assertIn("QueueIMAPDraftSnapshot(draftFolder, server", write)
         self.assertIn("DoAction(NULL, TA_UploadIMAPDraft", write)
         self.assertIn("IMAP_DRAFT_UPLOADS_ENABLED == FALSE || identity == NULL", write)
-        self.assertIn("The original draft is retained until send success or queue processing confirms its fate.", write)
+        self.assertIn("Keep the original draft; send-time cleanup is paused.", write)
         self.assertIn("IsIMAPMailUploadInProgress(data->wmData->draftMail)", write)
         self.assertIn("IsIMAPMailMoveInProgress(data->wmData->draftMail)", write)
         self.assertNotIn("MoveServerDraftToTrash(", write)
