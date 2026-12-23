@@ -3944,6 +3944,7 @@ static enum LocalDraftDiscardResult PrepareLocalDraftDiscard(
       {
         struct IMAPUploadQueue queue;
         struct IMAPUploadRecord *record;
+        BOOL confirmed = FALSE;
 
         if(folder->imapEditing || IsIMAPFolderSyncing(folder) ||
            LoadIMAPDraftUploadQueue(folder, matched, folder->imapMailbox, &queue) == FALSE)
@@ -3959,30 +3960,15 @@ static enum LocalDraftDiscardResult PrepareLocalDraftDiscard(
                record->previousUid != 0 ||
                (record->phase == IMAP_UPLOAD_CONFIRMED && record->uid == 0))
               safe = FALSE;
+            if(record->phase == IMAP_UPLOAD_CONFIRMED)
+              confirmed = TRUE;
           }
         FreeIMAPUploadQueue(&queue);
-      }
-      else
-      {
-        struct IMAPUploadQueue queue;
-        const struct IMAPUploadRecord *candidate, *latest;
-        enum IMAPDraftDiscardStatus inspection;
-        enum IMAPDraftCancellationResult result;
-
-        result = CancelPendingIMAPDraftUploads(folder, matched, folder->imapMailbox, draftKey);
-        if(result == IMAP_DRAFT_CANCEL_ERROR ||
-           LoadIMAPDraftUploadQueue(folder, matched, folder->imapMailbox, &queue) == FALSE)
-        {
-          safe = FALSE;
-          continue;
-        }
-        inspection = InspectIMAPDraftDiscard(&queue, draftKey, &candidate, &latest);
-        if(inspection == IMAP_DRAFT_DISCARD_BLOCKED)
-          safe = FALSE;
-        else if(inspection == IMAP_DRAFT_DISCARD_CANDIDATE)
+        if(confirmed)
         {
           struct FolderNode *trashNode;
           struct Folder *trashFolder = NULL;
+          unsigned int trashCount = 0;
 
           ForEachFolderNode(G->folders, trashNode)
           {
@@ -3992,10 +3978,10 @@ static enum LocalDraftDiscardResult PrepareLocalDraftDiscard(
                trash->imapMailbox[0] != '\0')
             {
               trashFolder = trash;
-              break;
+              trashCount++;
             }
           }
-          if(folder->imapIconType != FT_DRAFTS || trashFolder == NULL ||
+          if(folder->imapIconType != FT_DRAFTS || trashCount != 1 ||
              isServerActive(matched) == FALSE)
             safe = FALSE;
           else if(remote == FALSE)
@@ -4008,6 +3994,23 @@ static enum LocalDraftDiscardResult PrepareLocalDraftDiscard(
             remote = TRUE;
           }
         }
+      }
+      else
+      {
+        struct IMAPUploadQueue queue;
+        const struct IMAPUploadRecord *candidate, *latest;
+        enum IMAPDraftCancellationResult result;
+
+        result = CancelPendingIMAPDraftUploads(folder, matched, folder->imapMailbox, draftKey);
+        if(result == IMAP_DRAFT_CANCEL_ERROR ||
+           LoadIMAPDraftUploadQueue(folder, matched, folder->imapMailbox, &queue) == FALSE)
+        {
+          safe = FALSE;
+          continue;
+        }
+        if(InspectIMAPDraftDiscard(&queue, draftKey, &candidate, &latest) ==
+           IMAP_DRAFT_DISCARD_BLOCKED)
+          safe = FALSE;
         FreeIMAPUploadQueue(&queue);
       }
     }

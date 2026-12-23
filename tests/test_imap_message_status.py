@@ -115,6 +115,8 @@ int main(void) {
   struct Folder b = { .ID = 2, .imapIconType = FT_DRAFTS, .imapAccountKey = "b", .imapMailbox = "Drafts", .records = &second };
   struct Folder trash = { .ID = 3, .imapIconType = FT_TRASH, .imapAccountKey = "b", .imapMailbox = "Trash" };
   struct Folder trashA = { .ID = 4, .imapIconType = FT_TRASH, .imapAccountKey = "a", .imapMailbox = "Trash" };
+  struct Folder duplicateTrash = { .ID = 5, .imapIconType = FT_TRASH, .imapAccountKey = "b", .imapMailbox = "OtherTrash" };
+  struct FolderNode duplicateNode = { NULL, &duplicateTrash };
   struct FolderNode ta = { NULL, &trashA }, tn = { &ta, &trash }, bn = { &tn, &b }, an = { &bn, &a };
   struct MailServerNode bs = { NULL, "b" }, as = { &bs, "a" };
   struct Mail mail = { "abcdefghijkl.001,DR" };
@@ -141,6 +143,10 @@ int main(void) {
   assert(PrepareLocalDraftDiscard(&mail, &target) == LOCAL_DRAFT_DISCARD_ERROR && !cancellations);
   C->imapServerList = &as;
   second.phase = IMAP_UPLOAD_CONFIRMED; second.uid = 42;
+  ta.next = &duplicateNode;
+  assert(PrepareLocalDraftDiscard(&mail, &target) == LOCAL_DRAFT_DISCARD_ERROR);
+  assert(first.phase == IMAP_UPLOAD_PENDING);
+  ta.next = NULL;
   assert(PrepareLocalDraftDiscard(&mail, &target) == LOCAL_DRAFT_DISCARD_REMOTE);
   assert(target.folderID == 2 && target.trashFolderID == 3 &&
          !strcmp(target.mailbox, "Drafts") && !strcmp(target.accountKey, "b"));
