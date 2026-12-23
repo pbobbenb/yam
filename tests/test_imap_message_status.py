@@ -10,6 +10,16 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPMessageStatusTest(unittest.TestCase):
+    def test_batch_draft_delete_is_separated_from_normal_imap_delete(self):
+        source = (ROOT / "src/YAM_MA.c").read_text()
+        start = source.index("        if(folder != NULL && folder->imapMailbox[0] != '\\0')")
+        end = source.index("        D(DBF_MAIL, \"going to delete", start)
+        route = source[start:end]
+        self.assertIn("isDraftsFolder(folder)", route)
+        self.assertIn("MA_DiscardIMAPDraftList(mlist)", route)
+        self.assertLess(route.index("MA_DiscardIMAPDraftList"),
+                        route.index("MA_QueueIMAPDelete"))
+
     def test_local_draft_list_delete_uses_discard_workflow(self):
         source = (ROOT / "src/YAM_MA.c").read_text()
         helper = source[source.index("static void MA_DiscardIMAPDraftList("):
