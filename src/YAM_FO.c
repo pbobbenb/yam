@@ -965,9 +965,11 @@ enum LoadTreeResult FO_LoadTree(void)
   struct MUI_NListtree_TreeNode *tn_root = MUIV_NListtree_Insert_ListNode_Root;
   struct FolderNode *fnode_root = NULL; // NULL == root
   BOOL saveTree = FALSE;
+  BOOL accountLayout = FALSE;
 
   ENTER();
 
+  G->AccountFolderLayout = FALSE;
   CreateFilename(".folders", dotFoldersPath, sizeof(dotFoldersPath));
   D(DBF_FOLDER, "load folder tree from file '%s'", dotFoldersPath);
 
@@ -1276,6 +1278,10 @@ enum LoadTreeResult FO_LoadTree(void)
               nested++;
             }
           }
+          else if(strcmp(buffer, "@ACCOUNTLAYOUT 1") == 0 && nested == 0)
+          {
+            accountLayout = TRUE;
+          }
           else if(strncmp(buffer, "@IMAPACCOUNT ", 13) == 0 && fnode_root != NULL)
           {
             strlcpy(fnode_root->folder->imapAccountKey, Trim(&buffer[13]),
@@ -1332,6 +1338,7 @@ failure:
       if(result == LTR_Success && saveTree == TRUE)
       {
         D(DBF_FOLDER, "save V%ld folder tree file", LATEST_FOLDER_VERSION);
+        G->AccountFolderLayout = accountLayout;
         FO_SaveTree();
       }
     }
@@ -1351,8 +1358,39 @@ failure:
     result = LTR_Failure;
   }
 
+  G->AccountFolderLayout = result == LTR_Success && accountLayout;
   RETURN(result);
   return result;
+}
+
+static BOOL FO_LayoutFileMissing(const char *path)
+{
+  BPTR lock = Lock(path, ACCESS_READ);
+
+  if(lock != 0)
+  {
+    UnLock(lock);
+    return FALSE;
+  }
+  if(IoErr() == ERROR_OBJECT_NOT_FOUND)
+    return TRUE;
+  W(DBF_FOLDER, "could not check folder layout file '%s'", path);
+  return FALSE;
+}
+
+BOOL FO_IsNewAccountConfig(int configResult, const char *configFile)
+{
+  return configResult == -1 && configFile != NULL && FO_LayoutFileMissing(configFile);
+}
+
+void FO_SelectNewAccountLayout(BOOL newConfig, enum LoadTreeResult treeResult)
+{
+  char path[SIZE_PATHFILE];
+
+  if(newConfig && treeResult == LTR_Failure &&
+     AddPath(path, G->MA_MailDir, ".folders", sizeof(path)) != NULL &&
+     FO_LayoutFileMissing(path))
+    G->AccountFolderLayout = TRUE;
 }
 
 ///
@@ -1508,6 +1546,8 @@ BOOL FO_SaveTree(void)
     setvbuf(fh, NULL, _IOFBF, SIZE_FILEBUF);
 
     fprintf(fh, "YFO%d - YAM Folders\n", LATEST_FOLDER_VERSION);
+    if(G->AccountFolderLayout)
+      fputs("@ACCOUNTLAYOUT 1\n", fh);
 
     success = FO_SaveSubTree(fh, MUIV_NListtree_GetEntry_ListNode_Root);
     if(FO_SaveHiddenFolders(fh) == FALSE || ferror(fh) != 0)

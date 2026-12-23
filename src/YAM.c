@@ -1446,10 +1446,12 @@ static void InitAfterLogin(void)
 {
   struct FolderNode *fnode;
   BOOL newfolders;
+  BOOL newConfig;
   BOOL splashWasActive;
   char pubScreenName[MAXPUBSCREENNAME + 1];
   struct Screen *pubScreen;
   int res;
+  enum LoadTreeResult treeResult;
 
   ENTER();
 
@@ -1459,6 +1461,7 @@ static void InitAfterLogin(void)
   SplashProgress(tr(MSG_LoadingConfig), 20);
 
   res = LoadConfig(C, G->CO_PrefsFile);
+  newConfig = FO_IsNewAccountConfig(res, G->CO_PrefsFile);
   if(res == 0)
     Abort(NULL); // user requested to abort because newer config file found
   else if(res == -1)
@@ -1502,12 +1505,14 @@ static void InitAfterLogin(void)
 
   SplashProgress(tr(MSG_LoadingFolders), 50);
 
-  if(FO_LoadTree() == LTR_QuitYAM)
+  treeResult = FO_LoadTree();
+  if(treeResult == LTR_QuitYAM)
   {
     // do a hard termination
     Abort(NULL);
   }
 
+  FO_SelectNewAccountLayout(newConfig, treeResult);
   newfolders = FALSE;
 
   if(FO_GetFolderByType(FT_INCOMING, NULL) == NULL)

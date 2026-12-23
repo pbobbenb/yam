@@ -10,6 +10,146 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class FolderTreePersistenceTest(unittest.TestCase):
+    def test_account_layout_marker_is_written_only_when_enabled(self):
+        source = (ROOT / "src/YAM_FO.c").read_text(encoding="latin-1")
+        start = source.index("BOOL FO_SaveTree(void)")
+        end = source.index("/// FO_SetFolderImage", start)
+        code = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+#define SIZE_PATHFILE 128
+#define SIZE_FILEBUF 1024
+#define LATEST_FOLDER_VERSION 3
+#define MUIV_NListtree_GetEntry_ListNode_Root NULL
+#define ENTER() ((void)0)
+#define RETURN(x) ((void)0)
+#define E(...) ((void)0)
+#define MSG_ER_CantCreateFile 1
+#define tr(x) (x)
+static int errors, fail_tree;
+static struct { int AccountFolderLayout; } globals, *G=&globals;
+static void ER_NewError(int message, const char *path) {
+  assert(message==1 && !strcmp(path,".folders")); errors++;
+}
+static void CreateFilename(const char *name, char *out, size_t size) {
+  assert(snprintf(out,size,"%s",name)<(int)size);
+}
+static BOOL FO_SaveSubTree(FILE *fh, void *root) {
+  (void)root;
+  assert(fputs("@FOLDER Drafts\ndrafts\n0000002a\n@ENDFOLDER\n",fh)>=0);
+  return !fail_tree;
+}
+static BOOL FO_SaveHiddenFolders(FILE *fh) { (void)fh; return TRUE; }
+''' + source[start:end] + r'''
+int main(void) {
+  char text[256];
+  size_t size;
+  FILE *fh;
+  assert(FO_SaveTree());
+  fh=fopen(".folders","r"); assert(fh);
+  size=fread(text,1,sizeof(text)-1,fh); text[size]='\0'; fclose(fh);
+  assert(!strcmp(text,"YFO3 - YAM Folders\n"
+                "@FOLDER Drafts\ndrafts\n0000002a\n@ENDFOLDER\n"));
+  G->AccountFolderLayout=TRUE;
+  assert(FO_SaveTree());
+  fh=fopen(".folders","r"); assert(fh);
+  size=fread(text,1,sizeof(text)-1,fh); text[size]='\0'; fclose(fh);
+  assert(!strcmp(text,"YFO3 - YAM Folders\n@ACCOUNTLAYOUT 1\n"
+                "@FOLDER Drafts\ndrafts\n0000002a\n@ENDFOLDER\n"));
+  fail_tree=1;
+  assert(!FO_SaveTree() && errors==1);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            cfile = pathlib.Path(tmp) / "check.c"
+            executable = pathlib.Path(tmp) / "check"
+            cfile.write_text(code)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(cfile), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True, cwd=tmp)
+
+    def test_new_layout_is_selected_only_for_a_new_configuration_and_tree(self):
+        source = (ROOT / "src/YAM_FO.c").read_text(encoding="latin-1")
+        start = source.index("static BOOL FO_LayoutFileMissing(")
+        end = source.index("/// FO_SaveFolder", start)
+        marker_start = source.index('else if(strcmp(buffer, "@ACCOUNTLAYOUT 1")')
+        marker_end = source.index('else if(strncmp(buffer, "@IMAPACCOUNT "', marker_start)
+        marker = source[marker_start:marker_end].replace("else if", "if", 1)
+        code = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+typedef int BOOL;
+typedef int BPTR;
+#define TRUE 1
+#define FALSE 0
+#define ACCESS_READ 0
+#define ERROR_OBJECT_NOT_FOUND 205
+#define SIZE_PATHFILE 128
+#define W(...) ((void)0)
+enum LoadTreeResult { LTR_Failure, LTR_QuitYAM, LTR_Success };
+static struct { const char *MA_MailDir; int AccountFolderLayout; }
+  globals = {"mail", 0}, *G = &globals;
+static int config_present, tree_present, error;
+static BPTR Lock(const char *path, int mode) {
+  int present;
+  (void)mode;
+  present=!strcmp(path,"config") ? config_present : tree_present;
+  if(present) return 1;
+  return 0;
+}
+static void UnLock(BPTR lock) { assert(lock); }
+static int IoErr(void) { return error; }
+static char *AddPath(char *out, const char *dir, const char *name, size_t size) {
+  int n=snprintf(out,size,"%s/%s",dir,name);
+  return n<0 || (size_t)n>=size ? NULL : out;
+}
+''' + source[start:end] + r'''
+static int parse_marker(const char *buffer, int nested) {
+  int accountLayout=FALSE;
+''' + marker + r'''
+  return accountLayout;
+}
+int main(void) {
+  BOOL fresh;
+  error=ERROR_OBJECT_NOT_FOUND;
+  assert(!FO_IsNewAccountConfig(1,"config"));
+  assert(!FO_IsNewAccountConfig(-1,NULL));
+  config_present=1; assert(!FO_IsNewAccountConfig(-1,"config")); config_present=0;
+  error=1; assert(!FO_IsNewAccountConfig(-1,"config"));
+  error=ERROR_OBJECT_NOT_FOUND; fresh=FO_IsNewAccountConfig(-1,"config");
+  assert(fresh);
+  /* Configuration may be created between probing and loading the tree. */
+  config_present=1;
+  FO_SelectNewAccountLayout(fresh,LTR_Success);
+  assert(!G->AccountFolderLayout);
+  tree_present=1; FO_SelectNewAccountLayout(fresh,LTR_Failure);
+  assert(!G->AccountFolderLayout);
+  tree_present=0; error=1; FO_SelectNewAccountLayout(fresh,LTR_Failure);
+  assert(!G->AccountFolderLayout);
+  error=ERROR_OBJECT_NOT_FOUND; FO_SelectNewAccountLayout(FALSE,LTR_Failure);
+  assert(!G->AccountFolderLayout);
+  FO_SelectNewAccountLayout(fresh,LTR_Failure);
+  assert(G->AccountFolderLayout);
+  assert(parse_marker("@ACCOUNTLAYOUT 1",0));
+  assert(!parse_marker("@ACCOUNTLAYOUT 1",1));
+  assert(!parse_marker("@ACCOUNTLAYOUT 2",0));
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            cfile = pathlib.Path(tmp) / "check.c"
+            executable = pathlib.Path(tmp) / "check"
+            cfile.write_text(code)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(cfile), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_folder_record_keeps_name_path_and_identity(self):
         source = (ROOT / "src/YAM_FO.c").read_text(encoding="latin-1")
         start = source.index("static BOOL FO_SaveFolder(")

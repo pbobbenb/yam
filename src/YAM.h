@@ -160,6 +160,7 @@ struct Global
   BOOL                     PGPPassVolatile;
   BOOL                     NetLog;
   BOOL                     InStartupPhase;
+  BOOL                     AccountFolderLayout;
   BOOL                     NoImageWarning;
   BOOL                     NoCatalogTranslation;
   BOOL                     DefIconsAvailable;

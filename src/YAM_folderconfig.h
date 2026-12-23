@@ -188,6 +188,8 @@ struct Folder * FO_GetFolderRexx(const char *arg, int *pos);
 int             FO_GetFolderPosition(struct Folder *findfo, BOOL withGroups);
 BOOL            FO_LoadConfig(struct Folder *fo);
 enum LoadTreeResult FO_LoadTree(void);
+BOOL            FO_IsNewAccountConfig(int configResult, const char *configFile);
+void            FO_SelectNewAccountLayout(BOOL newConfig, enum LoadTreeResult treeResult);
 struct Folder * FO_NewFolder(enum FolderType type, const char *path, const char *name);
 BOOL            FO_SaveConfig(const struct Folder *fo);
 BOOL            FO_SaveTree(void);
