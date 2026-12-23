@@ -1300,6 +1300,18 @@ failure:
 }
 
 ///
+/// FO_SaveFolder
+// Save the persistent identity of a mail folder.
+static BOOL FO_SaveFolder(FILE *fh, const struct Folder *folder)
+{
+  return fprintf(fh, "@FOLDER %s\n"
+                     "%s\n"
+                     "%08x\n"
+                     "@ENDFOLDER\n",
+                 folder->Name, folder->Path, folder->ID) >= 0;
+}
+
+///
 /// FO_SaveSubTree
 //  Saves a sub folder list to a file
 static BOOL FO_SaveSubTree(FILE *fh, struct MUI_NListtree_TreeNode *subtree)
@@ -1367,15 +1379,13 @@ static BOOL FO_SaveSubTree(FILE *fh, struct MUI_NListtree_TreeNode *subtree)
           fprintf(fh, "@IMAPDIR %s\n", fo->imapAccountDir);
 
         // Now we recursively save this subtree first
-        success = FO_SaveSubTree(fh, tn);
+        if(FO_SaveSubTree(fh, tn) == FALSE)
+          success = FALSE;
       }
       else
       {
-        fprintf(fh, "@FOLDER %s\n"
-                    "%s\n"
-                    "%08x\n"
-                    "@ENDFOLDER\n",
-                    fo->Name, fo->Path, fo->ID);
+        if(FO_SaveFolder(fh, fo) == FALSE)
+          success = FALSE;
       }
 
       tn_root = tn;
