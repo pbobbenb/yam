@@ -546,6 +546,28 @@ int main(void) {
     assert(!IsIMAPDraftSnapshotName(".imd-12345678abcg.001,"));
     fclose(source);
   }
+
+  {
+    struct Folder orphaned = {"orphaned", "17:imap.example:alice", "Drafts", FALSE};
+    struct IMAPUploadQueue snapshots;
+    char firstKey[18], secondKey[18], path[256];
+    FILE *source = tmpfile();
+
+    assert(source && !mkdir("orphaned", 0700));
+    assert(fputs("original draft", source) >= 0 && fflush(source) == 0);
+    assert(QueueIMAPDraftSnapshot(&orphaned, &server, "Drafts", two, 0, 0, source, firstKey));
+    snprintf(path, sizeof(path), "orphaned/.imd-%s", firstKey);
+    assert(DeleteFile("orphaned/.imap-draft-upload"));
+    assert(!LoadIMAPDraftUploadQueue(&orphaned, &server, "Drafts", &snapshots));
+    assert(QueueIMAPDraftSnapshot(&orphaned, &server, "Drafts", two, 0, 0, source, secondKey));
+    assert(strcmp(firstKey, secondKey) && FileExists(path));
+    assert(LoadIMAPDraftUploadQueue(&orphaned, &server, "Drafts", &snapshots));
+    assert(snapshots.records && !snapshots.records->next &&
+           !strcmp(snapshots.records->filenameKey, secondKey));
+    FreeIMAPUploadQueue(&snapshots);
+    fclose(source);
+  }
+
   {
     struct Folder interrupted = {"interrupted", "17:imap.example:alice", "Drafts", FALSE};
     struct IMAPUploadQueue snapshots;

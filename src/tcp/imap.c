@@ -809,7 +809,7 @@ BOOL HasIMAPDraftUploadData(const struct Folder *folder, BOOL *hasData)
 // The caller must pass an empty queue and serialize access to the folder.
 static BOOL LoadIMAPUploadQueueKind(const struct Folder *folder, const struct MailServerNode *server,
                                     const char *mailbox, struct IMAPUploadQueue *queue,
-                                    enum IMAPUploadQueueKind kind)
+                                    enum IMAPUploadQueueKind kind, BOOL allowFreshDraft)
 {
   const struct IMAPUploadJournal *journal = GetIMAPUploadJournal(kind);
   char filename[SIZE_PATHFILE];
@@ -847,11 +847,13 @@ static BOOL LoadIMAPUploadQueueKind(const struct Folder *folder, const struct Ma
       if(AddPath(marker, folder->Fullpath, IMAP_DRAFT_SNAPSHOT_MARKER, sizeof(marker)) == NULL ||
          IMAPLocalFileExists(marker, &markerExists) == FALSE)
         return FALSE;
-      if(markerExists)
+      if(markerExists && allowFreshDraft == FALSE)
       {
         W(DBF_NET, "IMAP draft snapshot marker exists without a recoverable journal in '%s'", folder->Fullpath);
         return FALSE;
       }
+      if(markerExists)
+        W(DBF_NET, "starting a new IMAP draft journal in '%s'; existing snapshots remain untracked", folder->Fullpath);
     }
     return TRUE;
   }
@@ -1004,7 +1006,7 @@ static BOOL LoadIMAPUploadQueueKind(const struct Folder *folder, const struct Ma
 BOOL LoadIMAPUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
                          const char *mailbox, struct IMAPUploadQueue *queue)
 {
-  return LoadIMAPUploadQueueKind(folder, server, mailbox, queue, IMAP_UPLOAD_QUEUE_SENT);
+  return LoadIMAPUploadQueueKind(folder, server, mailbox, queue, IMAP_UPLOAD_QUEUE_SENT, FALSE);
 }
 
 static BOOL RecoverIMAPDraftSnapshotIntent(const struct Folder *folder,
@@ -1040,10 +1042,13 @@ static BOOL RecoverIMAPDraftSnapshotIntent(const struct Folder *folder,
   return TRUE;
 }
 
-BOOL LoadIMAPDraftUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
-                              const char *mailbox, struct IMAPUploadQueue *queue)
+static BOOL LoadIMAPDraftUploadQueueForSnapshot(const struct Folder *folder,
+                                                 const struct MailServerNode *server,
+                                                 const char *mailbox, struct IMAPUploadQueue *queue,
+                                                 BOOL allowFreshDraft)
 {
-  if(LoadIMAPUploadQueueKind(folder, server, mailbox, queue, IMAP_UPLOAD_QUEUE_DRAFT) == FALSE)
+  if(LoadIMAPUploadQueueKind(folder, server, mailbox, queue, IMAP_UPLOAD_QUEUE_DRAFT,
+                             allowFreshDraft) == FALSE)
     return FALSE;
   if(RecoverIMAPDraftSnapshotIntent(folder, server, queue) == FALSE)
   {
@@ -1051,6 +1056,12 @@ BOOL LoadIMAPDraftUploadQueue(const struct Folder *folder, const struct MailServ
     return FALSE;
   }
   return TRUE;
+}
+
+BOOL LoadIMAPDraftUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
+                              const char *mailbox, struct IMAPUploadQueue *queue)
+{
+  return LoadIMAPDraftUploadQueueForSnapshot(folder, server, mailbox, queue, FALSE);
 }
 
 // Save the UNCERTAIN state before starting APPEND; never retry it blindly.
@@ -1521,7 +1532,7 @@ BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServer
     W(DBF_NET, "cannot queue an IMAP draft while its destination folder is in use");
     return FALSE;
   }
-  if(LoadIMAPDraftUploadQueue(folder, server, mailbox, &queue) == FALSE)
+  if(LoadIMAPDraftUploadQueueForSnapshot(folder, server, mailbox, &queue, TRUE) == FALSE)
     return FALSE;
 
   existingRecords = queue.records != NULL;
