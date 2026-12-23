@@ -219,12 +219,14 @@ int main(void) {
   assert(MoveIMAPAccountFolders(&account,TRUE));
   G->AccountFolderLayout=TRUE;
   C->imapServerList.first=&server1;
+  assert(UseFlatIMAPAccountTree());
   assert(UpdateIMAPAccountFolderTree(TRUE));
   assert(account.hiddenFromTree && inbox.parent==NULL && hierarchy.parent==NULL);
   strcpy(secondAccount.imapAccountDir,"imap-two");
   strcpy(secondAccount.imapAccountKey,"key:host2");
   AddFolder(&secondAccount); AddNode(NULL,&secondAccount);
   server1.next=&server2;
+  assert(!UseFlatIMAPAccountTree());
   assert(UpdateIMAPAccountFolderTree(FALSE));
   assert(!account.hiddenFromTree && inbox.parent==account.self && hierarchy.parent==account.self);
   assert(foreign.parent==secondAccount.self);
@@ -363,6 +365,8 @@ int main(void) {
         source = (ROOT / "src/mui/YAMApplication.c").read_text()
         code = (section(source, "static struct Folder *FindIMAPGroup(",
                         "static BOOL IsFolderBelowIMAPAccount(") +
+                section(source, "static BOOL UseFlatIMAPAccountTree(",
+                        "// Decode IMAP modified UTF-7") +
                 section(source, "static BOOL DecodeIMAPMailboxUTF8(",
                         "///\n/// OVERLOAD(MUIM_ThreadFinished)"))
         imap = (ROOT / "src/tcp/imap.c").read_text()
@@ -399,7 +403,10 @@ enum FolderType { FT_CUSTOM, FT_GROUP, FT_INCOMING, FT_OUTGOING, FT_SENT, FT_TRA
 #define MUIV_NListtree_Insert_ListNode_Root NULL
 #define MUIV_NListtree_Insert_PrevNode_Tail NULL
 #define MUIV_NListtree_Move_OldListNode_Root NULL
+#define MUIV_NListtree_Move_NewListNode_Root NULL
 #define MUIV_NListtree_Move_NewTreeNode_Tail NULL
+#define MUIA_NListtree_Quiet 1
+#define MSG_FO_LAYOUT_FAILED 5
 #define ENTER()
 #define RETURN(x) ((void)0)
 #define IsStrEmpty(s) (*(s) == 0)
@@ -409,7 +416,7 @@ enum FolderType { FT_CUSTOM, FT_GROUP, FT_INCOMING, FT_OUTGOING, FT_SENT, FT_TRA
 #define MSG_MA_Sent 2
 #define MSG_MA_TRASH 3
 #define MSG_MA_SPAM 4
-static const char *translations[] = { "Inkorg", "Utkast", "Skickat", "Papperskorg", "Skrapost" };
+static const char *translations[] = { "Inkorg", "Utkast", "Skickat", "Papperskorg", "Skrapost", "Layout failed" };
 #define tr(id) translations[id]
 struct Folder;
 struct FolderNode { struct FolderNode *next; struct Folder *folder; };
@@ -432,9 +439,9 @@ static const char *const FolderName[FT_NUM] = { "incoming", "sent", NULL };
 static char renamed_from[SIZE_PATHFILE], renamed_to[SIZE_PATHFILE];
 struct Msg { const struct MailServerNode *msn; const char *mailbox; unsigned long delimiter, kind; };
 struct MainWindow { struct { void *LT_FOLDERS; } GUI; };
-struct Global { struct FolderNode *folders; struct MainWindow *MA; void *localCodeset; };
+struct Global { struct FolderNode *folders; struct MainWindow *MA; void *localCodeset; int AccountFolderLayout; };
 static struct MainWindow main_window;
-static struct Global global={NULL,&main_window,NULL};
+static struct Global global={NULL,&main_window,NULL,0};
 static struct Global *G = &global;
 static struct { int MapForeignChars; struct ServerList imapServerList; } config, *C = &config;
 #define CSA_Source 1
@@ -475,6 +482,18 @@ static struct FolderNode *AddNewFolderNode(struct FolderNode *unused, struct Fol
 static void RemoveFolderNode(struct FolderNode *list, struct FolderNode *n) { (void)list; (void)n; abort(); }
 static void DeleteFolderNode(struct FolderNode *n) { free(n); }
 static void FreeFolder(struct Folder *f) { free(f); }
+static int quiet, layout_error;
+static void set(void *obj, int attr, int value) { (void)obj; assert(attr == MUIA_NListtree_Quiet); quiet = value; }
+static void ER_NewError(const char *error) { assert(!strcmp(error, "Layout failed")); layout_error++; }
+static BOOL MoveIMAPAccountFolders(struct Folder *account, BOOL grouped) {
+  struct FolderNode *n;
+  assert(!grouped && quiet);
+  ForEachFolderNode(G->folders, n)
+    if(n->folder->parent == account->self) n->folder->parent = NULL;
+  account->hiddenFromTree = TRUE;
+  account->Treenode = NULL;
+  return TRUE;
+}
 static unsigned int generated_id = 100;
 static int GenerateFolderID(const struct Folder *f) { (void)f; return (int)generated_id; }
 static BOOL IsUniqueFolderID(struct FolderNode *list, int id) {
@@ -497,7 +516,7 @@ static IPTR DoMethod(void *obj, int method, ...) {
     (void)va_arg(ap, void *);
     tn = va_arg(ap, struct MUI_NListtree_TreeNode *);
     parent = va_arg(ap, struct MUI_NListtree_TreeNode *);
-    tn->tn_User->folder->parent = parent->tn_User;
+    tn->tn_User->folder->parent = parent ? parent->tn_User : NULL;
   }
   va_end(ap); return 1;
 }
@@ -725,6 +744,21 @@ int main(void) {
     assert(strcmp(one->imapAccountDir, two->imapAccountDir));
     assert(!strcmp(two->imapAccountDir + strlen(two->imapAccountDir) - 2, "-2"));
   }
+  /* A single account is built at the root, without exposing its account group. */
+  G->folders = NULL;
+  G->AccountFolderLayout = TRUE;
+  msg.mailbox = "INBOX"; msg.delimiter = '.'; msg.kind = IMAP_MAILBOX_INBOX;
+  inbox = (struct Folder *)EnsureIMAPFolder(&msg);
+  account = FindIMAPGroup("key:");
+  assert(inbox && !inbox->parent && account && account->hiddenFromTree && !quiet);
+  msg.mailbox = "INBOX.Child"; msg.kind = IMAP_MAILBOX_OTHER;
+  fau = (struct Folder *)EnsureIMAPFolder(&msg);
+  group = FindIMAPGroup("key:INBOX");
+  assert(fau && group && !group->parent && fau->parent == group->self);
+  assert(inbox->parent == group->self && account->hiddenFromTree && !quiet);
+  assert(EnsureIMAPFolder(&msg) && !quiet);
+  msg.mailbox = ""; assert(!EnsureIMAPFolder(&msg) && !quiet);
+  assert(!layout_error);
   return 0;
 }
 '''

@@ -502,11 +502,11 @@ typedef long IPTR;
 struct MailServerNode { const char *hostname; };
 struct Global { void *App; int AccountFolderLayout; };
 static struct Global global, *G=&global;
-static int layout_calls, layout_before_calls, layout_after_calls, fail_layout;
+static int layout_calls, fail_layout;
 static IPTR PushMethodOnStackWait(void *app, int count, int method, int flatten) {
   assert(app == G->App && count == 2 && method == MUIM_YAMApplication_UpdateIMAPAccountFolderTree);
+  assert(flatten);
   layout_calls++;
-  if(flatten) layout_after_calls++; else layout_before_calls++;
   return !fail_layout;
 }
 struct Connection { int dummy; };
@@ -560,18 +560,18 @@ int main(void) {
   G->App = &conn; G->AccountFolderLayout = TRUE;
   assert(DiscoverIMAPMailboxes(&msn));
   assert(created == 1 && synced == 0 && closed == 1 && logouts == 1);
-  assert(layout_calls == 2 && layout_before_calls == 1 && layout_after_calls == 1);
+  assert(layout_calls == 2);
   assert(SyncIMAPMailboxes(&msn));
   assert(created == 1 && synced == 1 && closed == 2 && logouts == 2);
-  assert(layout_calls == 4 && layout_before_calls == 2 && layout_after_calls == 2);
+  assert(layout_calls == 4);
   fail_folder = 1;
   assert(!DiscoverIMAPMailboxes(&msn));
   assert(created == 2 && synced == 1 && closed == 3 && logouts == 3);
-  assert(layout_calls == 6 && layout_before_calls == 3 && layout_after_calls == 3);
+  assert(layout_calls == 6);
   fail_list = 1;
   assert(!DiscoverIMAPMailboxes(&msn));
   assert(created == 2 && closed == 4);
-  assert(layout_calls == 8 && layout_before_calls == 4 && layout_after_calls == 4);
+  assert(layout_calls == 8);
   return 0;
 }
 '''

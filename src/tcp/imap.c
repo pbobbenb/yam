@@ -6319,7 +6319,7 @@ static BOOL ProcessIMAPMailboxes(struct MailServerNode *msn, BOOL download)
   ENTER();
 
   if(G->AccountFolderLayout &&
-     PushMethodOnStackWait(G->App, 2, MUIM_YAMApplication_UpdateIMAPAccountFolderTree, FALSE) == FALSE)
+     PushMethodOnStackWait(G->App, 2, MUIM_YAMApplication_UpdateIMAPAccountFolderTree, TRUE) == FALSE)
     return FALSE;
 
   if((conn = ConnectToIMAPServer(msn, &commandNumber)) != NULL &&

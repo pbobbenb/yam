@@ -145,6 +145,15 @@ static void DiscoverNewIMAPAccounts(const struct Config *oldConfig)
   }
 }
 
+static BOOL PrepareLocalFoldersForConfigChange(const BOOL *visited)
+{
+  // Disabling spam filtering can remove or convert its standard folder.
+  if(G->AccountFolderLayout && visited[cp_Spam] &&
+     C->SpamFilterEnabled && !CE->SpamFilterEnabled)
+    return FO_ShowHiddenLocalFolders();
+  return TRUE;
+}
+
 /// NewPrefsFile
 // sets the name of the configuration file
 static void NewPrefsFile(struct IClass *cl, Object *obj, char *fname)
@@ -627,7 +636,7 @@ DECLARE(Close) // ULONG how
         {
           D(DBF_CONFIG, "configuration found to be different");
 
-          if(G->AccountFolderLayout && FO_ShowHiddenLocalFolders() == FALSE)
+          if(PrepareLocalFoldersForConfigChange(data->visitedPages) == FALSE)
           {
             ER_NewError(tr(MSG_FO_LAYOUT_FAILED));
             if(gotSemaphore == TRUE)

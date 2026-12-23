@@ -10,6 +10,48 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class FolderTreePersistenceTest(unittest.TestCase):
+    def test_config_changes_only_restore_local_folders_when_spam_is_disabled(self):
+        source = (ROOT / "src/mui/ConfigWindow.c").read_text()
+        start = source.index("static BOOL PrepareLocalFoldersForConfigChange(")
+        code = source[start:source.index("/// NewPrefsFile", start)]
+        harness = r'''
+#include <assert.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+#define cp_Spam 0
+struct Config { int SpamFilterEnabled; };
+static struct Config current, edited, *C=&current, *CE=&edited;
+static struct { int AccountFolderLayout; } global, *G=&global;
+static int calls, success = TRUE;
+static BOOL FO_ShowHiddenLocalFolders(void) { calls++; return success; }
+'''
+        main = r'''
+int main(void) {
+  BOOL visited[] = { TRUE };
+  G->AccountFolderLayout = TRUE;
+  assert(PrepareLocalFoldersForConfigChange(visited) && calls == 0);
+  C->SpamFilterEnabled = TRUE; CE->SpamFilterEnabled = TRUE;
+  assert(PrepareLocalFoldersForConfigChange(visited) && calls == 0);
+  CE->SpamFilterEnabled = FALSE; visited[0] = FALSE;
+  assert(PrepareLocalFoldersForConfigChange(visited) && calls == 0);
+  visited[0] = TRUE;
+  assert(PrepareLocalFoldersForConfigChange(visited) && calls == 1);
+  success = FALSE;
+  assert(!PrepareLocalFoldersForConfigChange(visited) && calls == 2);
+  G->AccountFolderLayout = FALSE;
+  assert(PrepareLocalFoldersForConfigChange(visited) && calls == 2);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.c"
+            executable = pathlib.Path(tmp) / "test"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_unconfigured_empty_layout_and_restoration(self):
         source = (ROOT / "src/YAM_FO.c").read_text(encoding="latin-1")
         start = source.index("static const enum FolderType localStandardTypes[]")

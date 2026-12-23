@@ -1118,6 +1118,21 @@ static BOOL UpdateIMAPAccountFolderTree(BOOL flattenSingleAccount)
   return TRUE;
 }
 
+static BOOL UseFlatIMAPAccountTree(void)
+{
+  struct MailServerNode *server;
+  unsigned int activeCount = 0;
+
+  if(G->AccountFolderLayout == FALSE)
+    return FALSE;
+  IterateList(&C->imapServerList, struct MailServerNode *, server)
+  {
+    if(isServerActive(server) && ++activeCount > 1)
+      return FALSE;
+  }
+  return activeCount == 1;
+}
+
 // Decode IMAP modified UTF-7 into UTF-8; mailbox identifiers remain unchanged.
 static BOOL DecodeIMAPMailboxUTF8(const char *src, char *dst, size_t size)
 {
@@ -1287,6 +1302,7 @@ static BOOL PlaceIMAPFolder(struct Folder *folder, struct Folder *account, struc
 {
   char oldFullName[SIZE_NAME];
   char displayName[SIZE_NAME];
+  struct FolderNode *parentNode = parent != NULL ? parent->self : NULL;
 
   strlcpy(oldFullName, mailbox, sizeof(oldFullName));
   strlcpy(displayName, translatedName, sizeof(displayName));
@@ -1307,15 +1323,16 @@ static BOOL PlaceIMAPFolder(struct Folder *folder, struct Folder *account, struc
   }
 
   if(folder->parent != NULL && folder->parent != account->self &&
-     folder->parent != previous->self && folder->parent != parent->self)
+     (previous == NULL || folder->parent != previous->self) && folder->parent != parentNode)
     return TRUE;
 
-  if(folder->parent != parent->self)
+  if(folder->parent != parentNode)
   {
     DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_NListtree_Move,
         folder->parent != NULL ? folder->parent->folder->Treenode : MUIV_NListtree_Move_OldListNode_Root,
-        folder->Treenode, parent->Treenode, MUIV_NListtree_Move_NewTreeNode_Tail, MUIF_NONE);
-    if(folder->parent != parent->self)
+        folder->Treenode, parent != NULL ? parent->Treenode : MUIV_NListtree_Move_NewListNode_Root,
+        MUIV_NListtree_Move_NewTreeNode_Tail, MUIF_NONE);
+    if(folder->parent != parentNode)
       return FALSE;
   }
   return TRUE;
@@ -1504,10 +1521,14 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
   char *leaf;
   const char *displayName;
   BOOL wasUnidentified;
+  BOOL flat = UseFlatIMAPAccountTree();
   char delimiter = (char)msg->delimiter;
   IPTR result = 0;
 
   ENTER();
+
+  if(flat)
+    set(G->MA->GUI.LT_FOLDERS, MUIA_NListtree_Quiet, TRUE);
 
   if(strlen(msg->mailbox) >= sizeof(folder->imapMailbox) ||
      strlcpy(prefix, msg->mailbox, sizeof(prefix)) >= sizeof(prefix))
@@ -1519,7 +1540,12 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
   if((account = EnsureIMAPGroup(path, groupName, NULL)) == NULL ||
      EnsureIMAPAccountDir(msg->msn, account) == FALSE)
     goto out;
-  group = account;
+  if(flat && MoveIMAPAccountFolders(account, FALSE) == FALSE)
+  {
+    ER_NewError(tr(MSG_FO_LAYOUT_FAILED));
+    goto out;
+  }
+  group = flat ? NULL : account;
   leaf = prefix;
 
   while(delimiter != '\0' && (cursor = strchr(leaf, delimiter)) != NULL)
@@ -1677,6 +1703,8 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
   result = (IPTR)folder;
 
 out:
+  if(flat)
+    set(G->MA->GUI.LT_FOLDERS, MUIA_NListtree_Quiet, FALSE);
   RETURN(result);
   return result;
 }
