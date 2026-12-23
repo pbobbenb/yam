@@ -37,7 +37,6 @@
 #include <mui/NBalance_mcc.h>
 #include <mui/NList_mcc.h>
 #include <mui/NListview_mcc.h>
-#include <mui/NListtree_mcc.h>
 
 #include "YAM.h"
 #include "YAM_error.h"
@@ -61,10 +60,16 @@
 /* CLASSDATA
 struct Data
 {
-  Object *RG_SERVER_TABS;
+  Object *CY_PROTOCOL;
+  Object *PG_PROTOCOL_TABS;
+  Object *RG_POP3_TABS;
+  Object *RG_IMAP_TABS;
+  Object *GR_POP3_SMTP;
+  Object *GR_IMAP_SMTP;
+  Object *SC_SMTP;
+  Object *smtpParent;
   Object *GR_POP3_VIRTROOT;
   Object *LV_POP3;
-  Object *TR_POP3;
   Object *BT_PADD;
   Object *BT_PDEL;
   Object *CH_POPENABLED;
@@ -95,10 +100,8 @@ struct Data
   Object *ST_POP3_NOTIFY_CMD;
   Object *GR_SMTP_VIRTROOT;
   Object *LV_SMTP;
-  Object *TR_SMTP;
   Object *GR_IMAP_VIRTROOT;
   Object *LV_IMAP;
-  Object *TR_IMAP;
   Object *BT_IADD;
   Object *BT_IDEL;
   Object *CH_IMAPENABLED;
@@ -151,66 +154,6 @@ static void ClearIncomingServerAssociations(struct Config *config, const struct 
   }
 }
 
-static BOOL IsServerIdentity(const struct MailServerNode *server, const struct UserIdentityNode *identity)
-{
-  return (server->type == MST_SMTP && identity->smtpServer == server) ||
-         ((server->type == MST_POP3 || server->type == MST_IMAP) &&
-          server->id != 0 && identity->incomingType == server->type &&
-          identity->incomingServerID == server->id);
-}
-
-static void RefreshServerTree(Object *tree, Object *servers, struct MinList *serverList, const struct Config *config)
-{
-  struct MailServerNode *selectedServer = NULL;
-  struct MailServerNode *server;
-  struct MUI_NListtree_TreeNode *selectedNode = NULL;
-
-  DoMethod(servers, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &selectedServer);
-  set(tree, MUIA_NListtree_Quiet, TRUE);
-  DoMethod(tree, MUIM_NListtree_Clear, MUIV_NListtree_GetEntry_ListNode_Root, 0);
-
-  IterateList(serverList, struct MailServerNode *, server)
-  {
-    struct MUI_NListtree_TreeNode *serverNode;
-    struct UserIdentityNode *identity;
-    BOOL hasIdentities = FALSE;
-
-    serverNode = (struct MUI_NListtree_TreeNode *)DoMethod(tree, MUIM_NListtree_Insert,
-      server->description, server,
-      MUIV_NListtree_Insert_ListNode_Root, MUIV_NListtree_Insert_PrevNode_Tail, 0);
-    if(serverNode == NULL)
-      continue;
-
-    if(server == selectedServer)
-      selectedNode = serverNode;
-
-    IterateList(&config->userIdentityList, struct UserIdentityNode *, identity)
-    {
-      if(IsServerIdentity(server, identity))
-      {
-        DoMethod(tree, MUIM_NListtree_Insert, identity->description, identity,
-          serverNode, MUIV_NListtree_Insert_PrevNode_Tail, 0);
-        hasIdentities = TRUE;
-      }
-    }
-    if(hasIdentities)
-      DoMethod(tree, MUIM_NListtree_Open, MUIV_NListtree_Open_ListNode_Root, serverNode, 0);
-  }
-
-  set(tree, MUIA_NListtree_Active, selectedNode);
-  set(tree, MUIA_NListtree_Quiet, FALSE);
-}
-
-static void UpdateServerTreeName(Object *tree, struct MailServerNode *server)
-{
-  struct MUI_NListtree_TreeNode *serverNode = (struct MUI_NListtree_TreeNode *)xget(tree, MUIA_NListtree_Active);
-
-  if(serverNode != NULL &&
-     xget(tree, MUIA_NListtree_ActiveList) == MUIV_NListtree_ActiveList_Off &&
-     serverNode->tn_User == server && strcmp(serverNode->tn_Name, server->description) != 0)
-    DoMethod(tree, MUIM_NListtree_Rename, serverNode, server->description, 0);
-}
-
 /* Overloaded Methods */
 /// OVERLOAD(OM_NEW)
 OVERLOAD(OM_NEW)
@@ -220,11 +163,18 @@ OVERLOAD(OM_NEW)
   static const char *smtpAuthMethods[7];
   static const char *pop3AuthMethods[3];
   static const char *preselectionModes[5];
-  static const char *serverTabs[4];
-  Object *RG_SERVER_TABS;
+  static const char *pop3Tabs[3];
+  static const char *imapTabs[3];
+  static const char *incomingTypes[3];
+  Object *CY_PROTOCOL;
+  Object *PG_PROTOCOL_TABS;
+  Object *RG_POP3_TABS;
+  Object *RG_IMAP_TABS;
+  Object *GR_POP3_SMTP;
+  Object *GR_IMAP_SMTP;
+  Object *SC_SMTP;
   Object *GR_POP3_VIRTROOT;
   Object *LV_POP3;
-  Object *TR_POP3;
   Object *BT_PADD;
   Object *BT_PDEL;
   Object *CH_POPENABLED;
@@ -255,10 +205,8 @@ OVERLOAD(OM_NEW)
   Object *ST_POP3_NOTIFY_CMD;
   Object *GR_SMTP_VIRTROOT;
   Object *LV_SMTP;
-  Object *TR_SMTP;
   Object *GR_IMAP_VIRTROOT;
   Object *LV_IMAP;
-  Object *TR_IMAP;
   Object *BT_IADD;
   Object *BT_IDEL;
   Object *CH_IMAPENABLED;
@@ -325,17 +273,29 @@ OVERLOAD(OM_NEW)
   preselectionModes[PSM_ALWAYSLARGE] = tr(MSG_CO_PSAlwaysFast);
   preselectionModes[4] = NULL;
 
-  serverTabs[0] = tr(MSG_CO_POP3_TAB);
-  serverTabs[1] = tr(MSG_CO_SMTP_TAB);
-  serverTabs[2] = tr(MSG_CO_IMAP);
-  serverTabs[3] = NULL;
+  pop3Tabs[0] = tr(MSG_CO_POP3_TAB);
+  pop3Tabs[1] = tr(MSG_CO_SMTP_TAB);
+  pop3Tabs[2] = NULL;
+  imapTabs[0] = tr(MSG_CO_IMAP);
+  imapTabs[1] = tr(MSG_CO_SMTP_TAB);
+  imapTabs[2] = NULL;
+  incomingTypes[0] = tr(MSG_CO_POP3_TAB);
+  incomingTypes[1] = tr(MSG_CO_IMAP);
+  incomingTypes[2] = NULL;
 
   if((obj = DoSuperNew(cl, obj,
     MUIA_HelpNode, "Configuration#TCPIP",
     MUIA_ConfigPage_Page, cp_Servers,
     MUIA_ConfigPage_UseScrollgroup, FALSE,
     MUIA_ConfigPage_AddSpacer, FALSE,
-    MUIA_ConfigPage_Contents, RG_SERVER_TABS = RegisterGroup(serverTabs),
+    MUIA_ConfigPage_Contents, VGroup,
+      Child, HGroup,
+        Child, Label2(tr(MSG_CO_ACCOUNT_TYPE)),
+        Child, CY_PROTOCOL = MakeCycle(incomingTypes, tr(MSG_CO_ACCOUNT_TYPE)),
+        Child, HSpace(0),
+      End,
+      Child, PG_PROTOCOL_TABS = PageGroup,
+      Child, RG_POP3_TABS = RegisterGroup(pop3Tabs),
         // Receive MailServer List (POP3/IMAP)
         Child, ScrollgroupObject,
           MUIA_Scrollgroup_FreeHoriz, FALSE,
@@ -351,19 +311,11 @@ OVERLOAD(OM_NEW)
 
                 Child, NListviewObject,
                   MUIA_CycleChain, TRUE,
-                  MUIA_Weight,     100,
-                  MUIA_NListview_NList, TR_POP3 = NListtreeObject,
-                    InputListFrame,
-                    MUIA_NListtree_DragDropSort, FALSE,
-                    MUIA_NListtree_ConstructHook, MUIV_NListtree_ConstructHook_String,
-                    MUIA_NListtree_DestructHook, MUIV_NListtree_DestructHook_String,
-                  End,
-                End,
-                Child, NListviewObject,
-                  MUIA_ShowMe, FALSE,
+                  MUIA_Weight,     60,
                   MUIA_NListview_NList, LV_POP3 = AccountListObject,
                   End,
                 End,
+
                 Child, ColGroup(2),
                   MUIA_Group_Spacing, 1,
                   MUIA_Group_SameWidth, TRUE,
@@ -527,8 +479,10 @@ OVERLOAD(OM_NEW)
           End,
         End,
 
+        Child, GR_POP3_SMTP = VGroup,
+          Child, HSpace(0),
           // Send MailServer List (SMTP)
-          Child, ScrollgroupObject,
+          Child, SC_SMTP = ScrollgroupObject,
             MUIA_Scrollgroup_FreeHoriz, FALSE,
             MUIA_Scrollgroup_AutoBars, TRUE,
             MUIA_Scrollgroup_Contents, GR_SMTP_VIRTROOT = VGroupV,
@@ -542,19 +496,11 @@ OVERLOAD(OM_NEW)
 
                   Child, NListviewObject,
                     MUIA_CycleChain, TRUE,
-                    MUIA_Weight,     100,
-                    MUIA_NListview_NList, TR_SMTP = NListtreeObject,
-                      InputListFrame,
-                      MUIA_NListtree_DragDropSort, FALSE,
-                      MUIA_NListtree_ConstructHook, MUIV_NListtree_ConstructHook_String,
-                      MUIA_NListtree_DestructHook, MUIV_NListtree_DestructHook_String,
-                    End,
-                  End,
-                  Child, NListviewObject,
-                    MUIA_ShowMe, FALSE,
+                    MUIA_Weight,     60,
                     MUIA_NListview_NList, LV_SMTP = AccountListObject,
                     End,
                   End,
+
                   Child, ColGroup(2),
                     MUIA_Group_Spacing, 1,
                     MUIA_Group_SameWidth, TRUE,
@@ -640,6 +586,9 @@ OVERLOAD(OM_NEW)
             End,
           End,
 
+        End,
+      End,
+      Child, RG_IMAP_TABS = RegisterGroup(imapTabs),
         // IMAP account settings
         Child, ScrollgroupObject,
           MUIA_Scrollgroup_FreeHoriz, FALSE,
@@ -653,16 +602,7 @@ OVERLOAD(OM_NEW)
                 Child, HBarT(tr(MSG_CO_POP_SERVERLIST)), End,
                 Child, NListviewObject,
                   MUIA_CycleChain, TRUE,
-                  MUIA_Weight,     100,
-                  MUIA_NListview_NList, TR_IMAP = NListtreeObject,
-                    InputListFrame,
-                    MUIA_NListtree_DragDropSort, FALSE,
-                    MUIA_NListtree_ConstructHook, MUIV_NListtree_ConstructHook_String,
-                    MUIA_NListtree_DestructHook, MUIV_NListtree_DestructHook_String,
-                  End,
-                End,
-                Child, NListviewObject,
-                  MUIA_ShowMe, FALSE,
+                  MUIA_Weight,     60,
                   MUIA_NListview_NList, LV_IMAP = AccountListObject,
                   End,
                 End,
@@ -740,15 +680,26 @@ OVERLOAD(OM_NEW)
           End,
         End,
 
+        Child, GR_IMAP_SMTP = VGroup,
+          Child, HSpace(0),
+        End,
+      End,
+      End,
     End,
   TAG_MORE, inittags(msg))) != NULL)
   {
     GETDATA;
 
-    data->RG_SERVER_TABS =            RG_SERVER_TABS;
+    data->CY_PROTOCOL =              CY_PROTOCOL;
+    data->PG_PROTOCOL_TABS =          PG_PROTOCOL_TABS;
+    data->RG_POP3_TABS =              RG_POP3_TABS;
+    data->RG_IMAP_TABS =              RG_IMAP_TABS;
+    data->GR_POP3_SMTP =              GR_POP3_SMTP;
+    data->GR_IMAP_SMTP =              GR_IMAP_SMTP;
+    data->SC_SMTP =                   SC_SMTP;
+    data->smtpParent =                GR_POP3_SMTP;
     data->GR_POP3_VIRTROOT =          GR_POP3_VIRTROOT;
     data->LV_POP3 =                   LV_POP3;
-    data->TR_POP3 =                   TR_POP3;
     data->BT_PADD =                   BT_PADD;
     data->BT_PDEL =                   BT_PDEL;
     data->CH_POPENABLED =             CH_POPENABLED;
@@ -779,10 +730,8 @@ OVERLOAD(OM_NEW)
     data->ST_POP3_NOTIFY_CMD =        ST_POP3_NOTIFY_CMD;
     data->GR_SMTP_VIRTROOT =          GR_SMTP_VIRTROOT;
     data->LV_SMTP =                   LV_SMTP;
-    data->TR_SMTP =                   TR_SMTP;
     data->GR_IMAP_VIRTROOT =          GR_IMAP_VIRTROOT;
     data->LV_IMAP =                   LV_IMAP;
-    data->TR_IMAP =                   TR_IMAP;
     data->BT_IADD =                   BT_IADD;
     data->BT_IDEL =                   BT_IDEL;
     data->CH_IMAPENABLED =            CH_IMAPENABLED;
@@ -827,7 +776,7 @@ OVERLOAD(OM_NEW)
     SetHelp(ST_SMTPAUTHUSER,           MSG_HELP_CO_ST_SMTPAUTHUSER);
     SetHelp(ST_SMTPAUTHPASS,           MSG_HELP_CO_ST_SMTPAUTHPASS);
     SetHelp(CY_SMTPAUTH,               MSG_HELP_CO_CY_SMTPAUTHMETHOD);
-    SetHelp(TR_POP3,                   MSG_HELP_CO_LV_POP3);
+    SetHelp(LV_POP3,                   MSG_HELP_CO_LV_POP3);
     SetHelp(BT_PADD,                   MSG_HELP_CO_BT_PADD);
     SetHelp(BT_PDEL,                   MSG_HELP_CO_BT_PDEL);
     SetHelp(ST_POPDESC,                MSG_HELP_CO_ST_POPDESC);
@@ -860,10 +809,9 @@ OVERLOAD(OM_NEW)
     SetHelp(CH_POP3_NOTIFY_OS41SYSTEM, MSG_HELP_CO_CH_NOTIOS41SYSTEM);
     #endif // __amigaos4__
 
+    DoMethod(CY_PROTOCOL, MUIM_Notify, MUIA_Cycle_Active, 0, obj, 2, METHOD(SelectIncomingType), MST_POP3);
+    DoMethod(CY_PROTOCOL, MUIM_Notify, MUIA_Cycle_Active, 1, obj, 2, METHOD(SelectIncomingType), MST_IMAP);
     DoMethod(LV_POP3,                   MUIM_Notify, MUIA_NList_Active,     MUIV_EveryTime, obj, 1, METHOD(POP3ToGUI));
-    DoMethod(TR_POP3,                   MUIM_Notify, MUIA_NListtree_Active, MUIV_EveryTime, obj, 2, METHOD(ServerTreeActive), TR_POP3);
-    DoMethod(TR_SMTP,                   MUIM_Notify, MUIA_NListtree_Active, MUIV_EveryTime, obj, 2, METHOD(ServerTreeActive), TR_SMTP);
-    DoMethod(TR_IMAP,                   MUIM_Notify, MUIA_NListtree_Active, MUIV_EveryTime, obj, 2, METHOD(ServerTreeActive), TR_IMAP);
     DoMethod(ST_POPDESC,                MUIM_Notify, MUIA_String_Contents,  MUIV_EveryTime, obj, 1, METHOD(GUIToPOP3));
     DoMethod(ST_POPHOST,                MUIM_Notify, MUIA_String_Contents,  MUIV_EveryTime, obj, 1, METHOD(GUIToPOP3));
     DoMethod(ST_POPPORT,                MUIM_Notify, MUIA_String_Contents,  MUIV_EveryTime, obj, 1, METHOD(GUIToPOP3));
@@ -980,7 +928,6 @@ OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
   DoMethod(obj, METHOD(POP3ToGUI));
   DoMethod(obj, METHOD(IMAPToGUI));
   DoMethod(obj, METHOD(SMTPToGUI));
-  DoMethod(obj, METHOD(RefreshIdentities));
 
   // set the enabled stated of the del button according to the number of available accounts
   set(data->BT_PDEL, MUIA_Disabled, numPOP == 0);
@@ -992,65 +939,56 @@ OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
 }
 
 ///
-/// DECLARE(ServerTreeActive)
-DECLARE(ServerTreeActive) // Object *tree
+/// DECLARE(SelectIncomingType)
+DECLARE(SelectIncomingType) // ULONG type
 {
   GETDATA;
-  Object *servers;
-  struct MUI_NListtree_TreeNode *activeNode;
-  struct MailServerNode *server;
-  LONG count;
-  LONG position;
+  ULONG imap = msg->type == MST_IMAP;
+  Object *target = imap ? data->GR_IMAP_SMTP : data->GR_POP3_SMTP;
+  Object *currentTabs = data->smtpParent == data->GR_IMAP_SMTP ? data->RG_IMAP_TABS : data->RG_POP3_TABS;
+  ULONG active = xget(currentTabs, MUIA_Group_ActivePage);
 
-  if(msg->tree == data->TR_POP3)
-    servers = data->LV_POP3;
-  else if(msg->tree == data->TR_SMTP)
-    servers = data->LV_SMTP;
-  else if(msg->tree == data->TR_IMAP)
-    servers = data->LV_IMAP;
-  else
-    return 0;
-
-  activeNode = (struct MUI_NListtree_TreeNode *)xget(msg->tree, MUIA_NListtree_Active);
-  if(activeNode != NULL && xget(msg->tree, MUIA_NListtree_ActiveList) == MUIV_NListtree_ActiveList_Off)
+  if(target != data->smtpParent)
   {
-    count = xget(servers, MUIA_NList_Entries);
-    for(position = 0; position < count; position++)
+    Object *oldParent = data->smtpParent;
+    BOOL moved = FALSE;
+
+    if(DoMethod(data->PG_PROTOCOL_TABS, MUIM_Group_InitChange))
     {
-      server = NULL;
-      DoMethod(servers, MUIM_NList_GetEntry, position, &server);
-      if(server == activeNode->tn_User)
+      if(DoMethod(oldParent, MUIM_Group_InitChange))
       {
-        set(servers, MUIA_NList_Active, position);
-        return 0;
+        if(DoMethod(target, MUIM_Group_InitChange))
+        {
+          if(DoMethod(oldParent, OM_REMMEMBER, data->SC_SMTP))
+          {
+            if(DoMethod(target, OM_ADDMEMBER, data->SC_SMTP))
+            {
+              data->smtpParent = target;
+              moved = TRUE;
+            }
+            else if(!DoMethod(oldParent, OM_ADDMEMBER, data->SC_SMTP))
+              E(DBF_GUI, "could not restore SMTP settings page");
+          }
+          DoMethod(target, MUIM_Group_ExitChange);
+        }
+        DoMethod(oldParent, MUIM_Group_ExitChange);
       }
+      DoMethod(data->PG_PROTOCOL_TABS, MUIM_Group_ExitChange);
+    }
+
+    if(!moved)
+    {
+      E(DBF_GUI, "could not move SMTP settings page");
+      nnset(data->CY_PROTOCOL, MUIA_Cycle_Active, data->smtpParent == data->GR_IMAP_SMTP);
+      return 0;
     }
   }
 
-  // Identity children are informational; do not leave a server editable.
-  set(servers, MUIA_NList_Active, MUIV_NList_Active_Off);
-  return 0;
-}
-
-///
-/// DECLARE(RefreshIdentities)
-DECLARE(RefreshIdentities)
-{
-  GETDATA;
-
-  RefreshServerTree(data->TR_POP3, data->LV_POP3, &CE->pop3ServerList, CE);
-  RefreshServerTree(data->TR_SMTP, data->LV_SMTP, &CE->smtpServerList, CE);
-  RefreshServerTree(data->TR_IMAP, data->LV_IMAP, &CE->imapServerList, CE);
-  return 0;
-}
-
-///
-/// OVERLOAD(MUIM_ConfigPage_ConfigUpdate)
-OVERLOAD(MUIM_ConfigPage_ConfigUpdate)
-{
-  if(((struct MUIP_ConfigPage_ConfigUpdate *)msg)->sourcePage == cp_Servers)
-    DoMethod(obj, METHOD(RefreshIdentities));
-  return 0;
+  nnset(data->RG_POP3_TABS, MUIA_Group_ActivePage, active);
+  nnset(data->RG_IMAP_TABS, MUIA_Group_ActivePage, active);
+  nnset(data->CY_PROTOCOL, MUIA_Cycle_Active, imap);
+  set(data->PG_PROTOCOL_TABS, MUIA_Group_ActivePage, imap);
+  return 1;
 }
 
 ///
@@ -1065,17 +1003,30 @@ DECLARE(CreateServer) // ULONG type, struct MailServerNode **server
   if(msg->type == MST_POP3)
   {
     list = data->LV_POP3;
-    set(data->RG_SERVER_TABS, MUIA_Group_ActivePage, 0);
+    if(!DoMethod(obj, METHOD(SelectIncomingType), MST_POP3))
+    {
+      ER_NewError(tr(MSG_CO_SERVER_CREATE_FAILED));
+      return 0;
+    }
+    set(data->RG_POP3_TABS, MUIA_Group_ActivePage, 0);
   }
   else if(msg->type == MST_IMAP)
   {
     list = data->LV_IMAP;
-    set(data->RG_SERVER_TABS, MUIA_Group_ActivePage, 2);
+    if(!DoMethod(obj, METHOD(SelectIncomingType), MST_IMAP))
+    {
+      ER_NewError(tr(MSG_CO_SERVER_CREATE_FAILED));
+      return 0;
+    }
+    set(data->RG_IMAP_TABS, MUIA_Group_ActivePage, 0);
   }
   else if(msg->type == MST_SMTP)
   {
     list = data->LV_SMTP;
-    set(data->RG_SERVER_TABS, MUIA_Group_ActivePage, 1);
+    if(data->smtpParent == data->GR_IMAP_SMTP)
+      set(data->RG_IMAP_TABS, MUIA_Group_ActivePage, 1);
+    else
+      set(data->RG_POP3_TABS, MUIA_Group_ActivePage, 1);
   }
   else
     return 0;
@@ -1469,7 +1420,6 @@ DECLARE(GUIToPOP3)
       set(data->PO_POP3_NOTIFY_CMD, MUIA_Disabled, msn == NULL || msn->notifyByCommand == FALSE);
 
       set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Identities);
-      UpdateServerTreeName(data->TR_POP3, msn);
       DoMethod(data->LV_POP3, MUIM_NList_Redraw, p);
     }
   }
@@ -1548,7 +1498,6 @@ DECLARE(AddPOP3Entry)
     // set as the new active object of the window as that gadget will be used
     // to automatically set the account name.
     set(data->LV_POP3, MUIA_NList_Active, MUIV_List_Active_Bottom);
-    DoMethod(obj, METHOD(RefreshIdentities));
     set(_win(obj), MUIA_Window_ActiveObject, data->ST_POPHOST);
   }
 
@@ -1580,7 +1529,6 @@ DECLARE(DeletePOP3Entry)
     DeleteUIDLfile(msn);
 
     FreeSysObject(ASOT_NODE, msn);
-    DoMethod(obj, METHOD(RefreshIdentities));
     set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Identities);
   }
 
@@ -1752,7 +1700,6 @@ DECLARE(GUIToIMAP)
 
       set(data->CY_IMAPSECURE, MUIA_Disabled, G->sslCtx == NULL || msn->useCount > 0);
       set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Identities);
-      UpdateServerTreeName(data->TR_IMAP, msn);
       DoMethod(data->LV_IMAP, MUIM_NList_Redraw, p);
     }
   }
@@ -1868,7 +1815,6 @@ DECLARE(AddIMAPEntry)
     DoMethod(data->LV_IMAP, MUIM_NList_InsertSingle, msn, MUIV_NList_Insert_Bottom);
     AddTail((struct List *)&CE->imapServerList, (struct Node *)msn);
     set(data->LV_IMAP, MUIA_NList_Active, MUIV_List_Active_Bottom);
-    DoMethod(obj, METHOD(RefreshIdentities));
     set(_win(obj), MUIA_Window_ActiveObject, data->ST_IMAPHOST);
   }
 
@@ -1892,7 +1838,6 @@ DECLARE(DeleteIMAPEntry)
     DoMethod(data->LV_IMAP, MUIM_NList_Remove, MUIV_NList_Remove_Active);
     Remove((struct Node *)msn);
     DeleteMailServer(msn);
-    DoMethod(obj, METHOD(RefreshIdentities));
     set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Identities);
   }
 
@@ -2178,7 +2123,6 @@ DECLARE(GUIToSMTP)
       set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Identities);
 
       // redraw the list
-      UpdateServerTreeName(data->TR_SMTP, msn);
       DoMethod(data->LV_SMTP, MUIM_NList_Redraw, p);
     }
   }
@@ -2278,7 +2222,6 @@ DECLARE(AddSMTPEntry)
     // set as the new active object of the window as that gadget will be used
     // to automatically set the account name.
     set(data->LV_SMTP, MUIA_NList_Active, MUIV_List_Active_Bottom);
-    DoMethod(obj, METHOD(RefreshIdentities));
     set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Identities);
     set(_win(obj), MUIA_Window_ActiveObject, data->ST_SMTPHOST);
   }
@@ -2316,7 +2259,6 @@ DECLARE(DeleteSMTPEntry)
     }
 
     FreeSysObject(ASOT_NODE, msn);
-    DoMethod(obj, METHOD(RefreshIdentities));
     set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Identities);
   }
 
