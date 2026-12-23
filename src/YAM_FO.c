@@ -54,6 +54,7 @@
 
 #include "mui/ClassesExtra.h"
 #include "mui/ImageArea.h"
+#include "mui/MainFolderListtree.h"
 
 #include "Busy.h"
 #include "Config.h"
@@ -66,6 +67,7 @@
 #include "MUIObjects.h"
 #include "Requesters.h"
 #include "Signature.h"
+#include "Threads.h"
 #include "UserIdentity.h"
 #include "tcp/imap.h"
 
@@ -836,6 +838,60 @@ BOOL FO_CreateFolder(enum FolderType type, const char * const path, const char *
   return result;
 }
 
+// Hide or restore a root folder without removing it from the folder list.
+BOOL FO_SetFolderTreeVisible(struct Folder *folder, BOOL visible)
+{
+  Object *tree;
+  struct MUI_NListtree_TreeNode *node;
+
+  if(IsMainThread() == FALSE || folder == NULL || folder->self == NULL || folder->parent != NULL)
+    return FALSE;
+  tree = G->MA->GUI.LT_FOLDERS;
+
+  if(visible)
+  {
+    if(folder->hiddenFromTree == FALSE)
+      return folder->Treenode != NULL;
+    if(folder->Treenode != NULL)
+      return FALSE;
+    node = (struct MUI_NListtree_TreeNode *)DoMethod(tree, MUIM_NListtree_Insert,
+      folder->Name, folder->self, MUIV_NListtree_Insert_ListNode_Root,
+      MUIV_NListtree_Insert_PrevNode_Tail, isGroupFolder(folder) ? TNF_LIST | TNF_OPEN : MUIF_NONE);
+    if(node == NULL)
+    {
+      W(DBF_FOLDER, "could not restore folder '%s' in the tree", folder->Name);
+      return FALSE;
+    }
+    folder->Treenode = node;
+    folder->hiddenFromTree = FALSE;
+  }
+  else
+  {
+    if(folder->hiddenFromTree == TRUE)
+      return folder->Treenode == NULL;
+    node = folder->Treenode;
+    if(node == NULL || GetCurrentFolder() == folder ||
+       (struct MUI_NListtree_TreeNode *)xget(tree, MUIA_NListtree_Active) == node)
+      return FALSE;
+    if(isGroupFolder(folder) &&
+       DoMethod(tree, MUIM_NListtree_GetEntry, node, MUIV_NListtree_GetEntry_Position_Head,
+                MUIF_NONE) != 0)
+      return FALSE;
+    DoMethod(tree, MUIM_NListtree_Remove, MUIV_NListtree_Remove_ListNode_Root, node, MUIF_NONE);
+    if(DoMethod(tree, MUIM_NListtree_FindUserData, MUIV_NListtree_FindUserData_ListNode_Root,
+                folder->self, MUIF_NONE) != 0)
+    {
+      W(DBF_FOLDER, "could not hide folder '%s' from the tree", folder->Name);
+      return FALSE;
+    }
+    folder->Treenode = NULL;
+    folder->hiddenFromTree = TRUE;
+  }
+
+  set(tree, MUIA_MainFolderListtree_TreeChanged, TRUE);
+  return TRUE;
+}
+
 ///
 /// StripMailDir
 // strip the user's mail directory from a path if it is contained
@@ -1311,6 +1367,51 @@ static BOOL FO_SaveFolder(FILE *fh, const struct Folder *folder)
                  folder->Name, folder->Path, folder->ID) >= 0;
 }
 
+static BOOL FO_SaveGroup(FILE *fh, const struct Folder *folder, BOOL open)
+{
+  if(fprintf(fh, "@GROUP %s\n%d\n", folder->Name, open) < 0)
+    return FALSE;
+  if(folder->imapAccountKey[0] != '\0' &&
+     fprintf(fh, "@IMAPACCOUNT %s\n", folder->imapAccountKey) < 0)
+    return FALSE;
+  if(folder->imapAccountDir[0] != '\0' &&
+     fprintf(fh, "@IMAPDIR %s\n", folder->imapAccountDir) < 0)
+    return FALSE;
+  return TRUE;
+}
+
+static BOOL FO_SaveHiddenFolders(FILE *fh)
+{
+  struct FolderNode *node;
+  BOOL success = TRUE;
+
+  LockFolderListShared(G->folders);
+  ForEachFolderNode(G->folders, node)
+  {
+    const struct Folder *folder = node->folder;
+    if(folder->hiddenFromTree)
+    {
+      if(folder->Treenode != NULL || folder->parent != NULL)
+      {
+        W(DBF_FOLDER, "cannot save hidden folder '%s' with a tree node or parent", folder->Name);
+        success = FALSE;
+        break;
+      }
+      if(isGroupFolder(folder))
+      {
+        if(FO_SaveGroup(fh, folder, TRUE) == FALSE || fputs("@ENDGROUP\n", fh) == EOF)
+          success = FALSE;
+      }
+      else if(FO_SaveFolder(fh, folder) == FALSE)
+        success = FALSE;
+      if(success == FALSE)
+        break;
+    }
+  }
+  UnlockFolderList(G->folders);
+  return success;
+}
+
 ///
 /// FO_SaveSubTree
 //  Saves a sub folder list to a file
@@ -1368,15 +1469,8 @@ static BOOL FO_SaveSubTree(FILE *fh, struct MUI_NListtree_TreeNode *subtree)
 
       if(isGroupFolder(fo))
       {
-        fprintf(fh, "@GROUP %s\n"
-                    "%d\n",
-                    fo->Name, isFlagSet(tn->tn_Flags, TNF_OPEN));
-
-        if(fo->imapAccountKey[0] != '\0')
-          fprintf(fh, "@IMAPACCOUNT %s\n", fo->imapAccountKey);
-
-        if(fo->imapAccountDir[0] != '\0')
-          fprintf(fh, "@IMAPDIR %s\n", fo->imapAccountDir);
+        if(FO_SaveGroup(fh, fo, isFlagSet(tn->tn_Flags, TNF_OPEN)) == FALSE)
+          success = FALSE;
 
         // Now we recursively save this subtree first
         if(FO_SaveSubTree(fh, tn) == FALSE)
@@ -1416,8 +1510,15 @@ BOOL FO_SaveTree(void)
     fprintf(fh, "YFO%d - YAM Folders\n", LATEST_FOLDER_VERSION);
 
     success = FO_SaveSubTree(fh, MUIV_NListtree_GetEntry_ListNode_Root);
-
-    fclose(fh);
+    if(FO_SaveHiddenFolders(fh) == FALSE || ferror(fh) != 0)
+      success = FALSE;
+    if(fclose(fh) != 0)
+      success = FALSE;
+    if(success == FALSE)
+    {
+      E(DBF_FOLDER, "could not write folder tree '%s'", dotFoldersPath);
+      ER_NewError(tr(MSG_ER_CantCreateFile), dotFoldersPath);
+    }
   }
   else
     ER_NewError(tr(MSG_ER_CantCreateFile), dotFoldersPath);
@@ -1468,6 +1569,12 @@ void FO_UpdateTreeStatistics(const struct Folder *folder, const BOOL redraw)
   struct MUI_NListtree_TreeNode *tn_parent;
 
   ENTER();
+
+  if(folder->hiddenFromTree == TRUE)
+  {
+    LEAVE();
+    return;
+  }
 
   tn = folder->Treenode;
 

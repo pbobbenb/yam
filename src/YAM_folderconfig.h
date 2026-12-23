@@ -126,6 +126,7 @@ struct Folder
   struct MUI_NListtree_TreeNode *Treenode; // links to MainFolderListtree
   struct FolderNode *self;                 // ptr back to own folder node
   struct FolderNode *parent;               // ptr to parent folder node, NULL if parent is root
+  BOOL              hiddenFromTree;        // retained in the folder list but not currently displayed
   ULONG             Flags;
   LONG              Size;
   int               Total;
@@ -190,6 +191,7 @@ enum LoadTreeResult FO_LoadTree(void);
 struct Folder * FO_NewFolder(enum FolderType type, const char *path, const char *name);
 BOOL            FO_SaveConfig(const struct Folder *fo);
 BOOL            FO_SaveTree(void);
+BOOL            FO_SetFolderTreeVisible(struct Folder *folder, BOOL visible);
 void            FO_SetFolderImage(struct Folder *folder);
 void            FO_UpdateTreeStatistics(const struct Folder *folder, const BOOL redraw);
 BOOL            FO_LoadFolderImage(struct Folder *folder);
