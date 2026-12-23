@@ -867,6 +867,29 @@ int main(void) {
             )
             subprocess.run([str(executable)], check=True)
 
+    def test_server_info_labels_are_localized_for_all_protocols(self):
+        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        catalog = (ROOT / "locale/YAM.pot").read_text()
+        swedish = (ROOT / "locale/swedish.po").read_text()
+        labels = (
+            ("MSG_CO_SERVER_INFO_ACCOUNT", "Connected to account:", "Ansluten till konto:"),
+            ("MSG_CO_SERVER_INFO_PORT", "Port:", "Port:"),
+            ("MSG_CO_SERVER_INFO_SECURITY", "Connection security:", "Anslutningssäkerhet:"),
+        )
+        self.assertEqual(source.count("GroupFrameT(tr(MSG_CO_LOOKFEEL_TITLE_INFO))"), 3)
+        for protocol in ("IMAP", "POP3", "SMTP"):
+            field = source.index("TX_%s_IDENTITIES = TextObject" % protocol)
+            panel = source[source.rindex("GroupFrameT(", 0, field):
+                           source.index("Child, ColGroup(2),\n", field)]
+            self.assertIn("GroupFrameT(tr(MSG_CO_LOOKFEEL_TITLE_INFO))", panel)
+            for key, _, _ in labels:
+                self.assertIn("Label2(tr(%s))" % key, panel)
+        for key, english, translation in labels:
+            self.assertEqual(source.count("Label2(tr(%s))" % key), 3)
+            for text, value in ((catalog, english), (swedish, translation)):
+                self.assertRegex(text, r'msgctxt "%s \(\d+//\)"\s+msgid "%s"\s+msgstr "%s"'
+                                 % (key, re.escape(english), re.escape(value)))
+
     def test_create_server_opens_matching_tab(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
         start = source.index("DECLARE(CreateServer) // ULONG type")

@@ -11811,3 +11811,15 @@ msgstr "Skapa ny signatur..."
 msgctxt "MSG_CO_SIGNATURE_CREATE_FAILED (2618//)"
 msgid "Could not create the signature."
 msgstr "Kunde inte skapa signaturen."
+
+msgctxt "MSG_CO_SERVER_INFO_ACCOUNT (2633//)"
+msgid "Connected to account:"
+msgstr "Ansluten till konto:"
+
+msgctxt "MSG_CO_SERVER_INFO_PORT (2634//)"
+msgid "Port:"
+msgstr "Port:"
+
+msgctxt "MSG_CO_SERVER_INFO_SECURITY (2635//)"
+msgid "Connection security:"
+msgstr "Anslutningssäkerhet:"

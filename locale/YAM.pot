@@ -10178,3 +10178,15 @@ msgstr "Create new signature..."
 msgctxt "MSG_CO_SIGNATURE_CREATE_FAILED (2618//)"
 msgid "Could not create the signature."
 msgstr "Could not create the signature."
+
+msgctxt "MSG_CO_SERVER_INFO_ACCOUNT (2633//)"
+msgid "Connected to account:"
+msgstr "Connected to account:"
+
+msgctxt "MSG_CO_SERVER_INFO_PORT (2634//)"
+msgid "Port:"
+msgstr "Port:"
+
+msgctxt "MSG_CO_SERVER_INFO_SECURITY (2635//)"
+msgid "Connection security:"
+msgstr "Connection security:"
