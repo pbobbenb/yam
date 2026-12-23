@@ -108,6 +108,13 @@ struct Data
 #define INVALID_PATH_CHARACTERS ":/\";#?*|()[]<>"
 
 /* Private Functions */
+static BOOL MustExpireUnread(const struct Folder *folder)
+{
+  return isTrashFolder(folder) || isSpamFolder(folder) ||
+         (isStandardIMAPFolder(folder) &&
+          (folder->imapIconType == FT_TRASH || folder->imapIconType == FT_SPAM));
+}
+
 /// CompareFolders
 // compare two folder structures for differences
 static BOOL CompareFolders(const struct Folder *fo1, const struct Folder *fo2)
@@ -817,7 +824,7 @@ DECLARE(FolderToGUI)
 
   ENTER();
 
-  isDefault = isDefaultFolder(folder);
+  isDefault = isDefaultFolder(folder) || isStandardIMAPFolder(folder);
   isArchive = isArchiveFolder(folder);
 
   nnset(data->ST_FNAME, MUIA_String_Contents, folder->Name);
@@ -827,10 +834,10 @@ DECLARE(FolderToGUI)
   xset(data->ST_MAXAGE, MUIA_String_Integer, folder->MaxAge,
                         MUIA_Disabled,       isArchive);
 
-  xset(data->CH_EXPIREUNREAD, MUIA_Selected, folder->ExpireUnread,
-                              MUIA_Disabled, isTrashFolder(folder) || isSpamFolder(folder) || folder->MaxAge == 0 || isArchive);
+  xset(data->CH_EXPIREUNREAD, MUIA_Selected, folder->ExpireUnread || MustExpireUnread(folder),
+                              MUIA_Disabled, MustExpireUnread(folder) || folder->MaxAge == 0 || isArchive);
 
-  xset(data->CY_FTYPE, MUIA_Cycle_Active, type2cycle[folder->Type],
+  xset(data->CY_FTYPE, MUIA_Cycle_Active, type2cycle[isStandardIMAPFolder(folder) ? folder->imapIconType : folder->Type],
                        MUIA_Disabled,     isDefault || isArchive);
 
   xset(data->CY_FMODE, MUIA_Cycle_Active, folder->Mode,
@@ -890,13 +897,14 @@ DECLARE(GUIToFolder) // struct Folder *folder
   ENTER();
 
   GetMUIString(folder->Name, data->ST_FNAME, sizeof(folder->Name));
-  GetMUIString(folder->Path, data->ST_FPATH, sizeof(folder->Path));
+  if(!isDefaultFolder(folder) && !isStandardIMAPFolder(folder) && !isArchiveFolder(folder))
+    GetMUIString(folder->Path, data->ST_FPATH, sizeof(folder->Path));
 
   // set up the full path to the folder
   BuildFolderPath(folder->Fullpath, folder->Path, sizeof(folder->Fullpath));
 
   folder->MaxAge = GetMUIInteger(data->ST_MAXAGE);
-  if(!isDefaultFolder(folder) && !isArchiveFolder(folder))
+  if(!isDefaultFolder(folder) && !isStandardIMAPFolder(folder) && !isArchiveFolder(folder))
   {
     folder->Type = cycle2type[GetMUICycle(data->CY_FTYPE)];
     folder->Mode = GetMUICycle(data->CY_FMODE);
@@ -909,7 +917,7 @@ DECLARE(GUIToFolder) // struct Folder *folder
       folder->Sort[i] = -folder->Sort[i];
   }
 
-  folder->ExpireUnread = GetMUICheck(data->CH_EXPIREUNREAD);
+  folder->ExpireUnread = GetMUICheck(data->CH_EXPIREUNREAD) || MustExpireUnread(folder);
   folder->Stats = GetMUICheck(data->CH_STATS);
   folder->JumpToUnread = GetMUICheck(data->CH_JUMPTOUNREAD);
   folder->JumpToRecent = GetMUICheck(data->CH_JUMPTORECENT);
@@ -918,8 +926,9 @@ DECLARE(GUIToFolder) // struct Folder *folder
   GetMUIString(folder->WriteGreetings, data->ST_BYETEXT, sizeof(folder->WriteGreetings));
 
   folder->MLSupport = GetMUICheck(data->CH_MLSUPPORT);
-  if(folder->MLSupport == FALSE || isDefaultFolder(folder) || isArchiveFolder(folder))
+  if(folder->MLSupport == FALSE || isDefaultFolder(folder) || isStandardIMAPFolder(folder) || isArchiveFolder(folder))
   {
+    folder->MLSupport = FALSE;
     // make sure we don't keep any trash settings for folders without ML support
     folder->MLPattern[0] = '\0';
     folder->MLAddress[0] = '\0';
@@ -959,7 +968,8 @@ DECLARE(AdaptPath) // const char *name
   D(DBF_FOLDER, "name '%s'", msg->name);
   D(DBF_FOLDER, "path '%s'", path);
 
-  if(strncmp(path, msg->name, strlen(path)) == 0)
+  if(xget(data->ST_FPATH, MUIA_Disabled) == FALSE &&
+     strncmp(path, msg->name, strlen(path)) == 0)
   {
     // name and path strings have an identical start
     // now strip possible invalid characters from the path
@@ -995,7 +1005,8 @@ DECLARE(MaxAgeUpdate)
 
   ENTER();
 
-  set(data->CH_EXPIREUNREAD, MUIA_Disabled, isTrashFolder(data->editFolder) || isSpamFolder(data->editFolder) || GetMUIInteger(data->ST_MAXAGE) == 0 || isArchiveFolder(data->editFolder));
+  set(data->CH_EXPIREUNREAD, MUIA_Disabled, MustExpireUnread(data->editFolder) ||
+    GetMUIInteger(data->ST_MAXAGE) == 0 || isArchiveFolder(data->editFolder));
 
   RETURN(0);
   return 0;
