@@ -60,6 +60,7 @@ enum ConfigPage
 {
   cp_AllPages = -1,
   cp_Identities = 0,
+  cp_Servers,
   cp_Filters,
   cp_Spam,
   cp_Read,
@@ -92,6 +93,7 @@ OVERLOAD(OM_NEW)
 
     // create/load all bodychunkimages of our config icons
     data->configIcon[cp_Identities  ] = MakeImageObject("config_identities",G->theme.configImages[CI_IDENTITIES]);
+    data->configIcon[cp_Servers     ] = MakeImageObject("config_network",   G->theme.configImages[CI_NETWORK]);
     data->configIcon[cp_Filters     ] = MakeImageObject("config_filters",   G->theme.configImages[CI_FILTERS]);
     data->configIcon[cp_Spam        ] = MakeImageObject("config_spam",      G->theme.configImages[CI_SPAM]);
     data->configIcon[cp_Read        ] = MakeImageObject("config_read",      G->theme.configImages[CI_READ]);

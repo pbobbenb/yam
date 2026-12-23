@@ -67,8 +67,6 @@
 /* CLASSDATA
 struct Data
 {
-  Object *PG_SERVERS;
-  Object *RG_SECTIONS;
   Object *CY_INCOMING_TYPE;
   Object *CY_INCOMING_SERVER;
   Object *TX_INCOMING_SERVER;
@@ -154,7 +152,6 @@ static int FindAutomaticIMAPSentFolder(const struct Config *config)
 /// OVERLOAD(OM_NEW)
 OVERLOAD(OM_NEW)
 {
-  static const char *sections[3];
   static const char *incomingTypes[3];
   static const char *rtitles[5];
   static const char *quotePosition[3];
@@ -194,17 +191,12 @@ OVERLOAD(OM_NEW)
   Object *CH_IDENTITY_PGPSIGN_ENC;
   Object *CH_IDENTITY_PGPENC_ALL;
   Object *CH_IDENTITY_PGPENC_SELF;
-  Object *PG_SERVERS;
-  Object *RG_SECTIONS;
   Object *CY_INCOMING_TYPE;
   Object *CY_INCOMING_SERVER;
   Object *TX_INCOMING_SERVER;
 
   ENTER();
 
-  sections[0] = tr(MSG_CO_CRDIDENTITIES);
-  sections[1] = tr(MSG_CO_MAIL_SERVERS);
-  sections[2] = NULL;
   incomingTypes[0] = tr(MSG_CO_POP3_TAB);
   incomingTypes[1] = tr(MSG_CO_IMAP);
   incomingTypes[2] = NULL;
@@ -227,9 +219,8 @@ OVERLOAD(OM_NEW)
     MUIA_ConfigPage_Page, cp_Identities,
     MUIA_ConfigPage_UseScrollgroup, FALSE,
     MUIA_ConfigPage_AddSpacer, FALSE,
-    MUIA_ConfigPage_Contents, RG_SECTIONS = RegisterGroup(sections),
+    MUIA_ConfigPage_Contents, HGroup,
     MUIA_CycleChain, TRUE,
-    Child, HGroup,
       GroupSpacing(0),
       Child, VGroup,
         MUIA_HorizWeight, 30,
@@ -486,14 +477,10 @@ OVERLOAD(OM_NEW)
       End,
 
     End,
-    Child, PG_SERVERS = TCPIPConfigPageObject, End,
-    End,
   TAG_MORE, inittags(msg))) != NULL)
   {
     GETDATA;
 
-    data->PG_SERVERS =                 PG_SERVERS;
-    data->RG_SECTIONS =                RG_SECTIONS;
     data->CY_INCOMING_TYPE =           CY_INCOMING_TYPE;
     data->CY_INCOMING_SERVER =         CY_INCOMING_SERVER;
     data->TX_INCOMING_SERVER =         TX_INCOMING_SERVER;
@@ -607,8 +594,6 @@ OVERLOAD(OM_NEW)
 
     DoMethod(BT_IADD,         MUIM_Notify, MUIA_Pressed, FALSE, obj, 1, METHOD(AddIdentityEntry));
     DoMethod(BT_IDEL,         MUIM_Notify, MUIA_Pressed, FALSE, obj, 1, METHOD(DeleteIdentityEntry));
-    DoMethod(PG_SERVERS, MUIM_Notify, MUIA_ConfigPage_ConfigUpdate, MUIV_EveryTime, obj, 2, MUIM_ConfigPage_ConfigUpdate, MUIV_TriggerValue);
-    DoMethod(RG_SECTIONS, MUIM_Notify, MUIA_Group_ActivePage, 0, obj, 2, MUIM_ConfigPage_ConfigUpdate, cp_Identities);
   }
 
   RETURN((IPTR)obj);
@@ -624,8 +609,6 @@ OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
   struct UserIdentityNode *uin;
 
   ENTER();
-
-  DoMethod(data->PG_SERVERS, MUIM_ConfigPage_ConfigToGUI);
 
   // clear the lists first
   set(data->LV_IDENTITY, MUIA_NList_Quiet, TRUE);
@@ -664,7 +647,6 @@ OVERLOAD(MUIM_ConfigPage_GUIToConfig)
   ENTER();
 
   // bring NList elements and Exec list elements into sync
-  DoMethod(data->PG_SERVERS, MUIM_ConfigPage_GUIToConfig);
   SortNListToExecList(data->LV_IDENTITY, &CE->userIdentityList);
 
   RETURN(0);
@@ -745,9 +727,6 @@ DECLARE(IdentityToGUI)
   {
     struct MinList *incomingList = uin->incomingType == MST_IMAP ? &CE->imapServerList : &CE->pop3ServerList;
     struct MailServerNode *incoming = FindIncomingServer(incomingList, uin->incomingServerID);
-
-    DoMethod(data->PG_SERVERS, MUIM_TCPIPConfigPage_SelectIncomingType,
-             uin->incomingType == MST_IMAP ? MST_IMAP : MST_POP3);
 
     // all notifies here are nnset() notifies so that we don't trigger any additional
     // notify or otherwise we would run into problems.
@@ -896,8 +875,9 @@ DECLARE(IncomingServerChanged)
 
   if(selected == xget(data->CY_INCOMING_SERVER, MUIA_MailServerChooser_CreateIndex))
   {
-    set(data->RG_SECTIONS, MUIA_Group_ActivePage, 1);
-    DoMethod(data->PG_SERVERS, MUIM_TCPIPConfigPage_CreateServer, type, &server);
+    DoMethod(_win(obj), MUIM_ConfigWindow_ChangePage, cp_Servers);
+    DoMethod((Object *)xget(_win(obj), MUIA_ConfigWindow_ServerPage),
+             MUIM_TCPIPConfigPage_CreateServer, type, &server);
     if(server == NULL)
     {
       DoMethod(obj, METHOD(IdentityToGUI));
@@ -929,8 +909,15 @@ DECLARE(SMTPServerChanged)
 
   if(selected == xget(data->CY_IDENTITY_MAILSERVER, MUIA_MailServerChooser_CreateIndex))
   {
-    set(data->RG_SECTIONS, MUIA_Group_ActivePage, 1);
-    DoMethod(data->PG_SERVERS, MUIM_TCPIPConfigPage_CreateServer, MST_SMTP, &server);
+    Object *serverPage;
+
+    DoMethod(_win(obj), MUIM_ConfigWindow_ChangePage, cp_Servers);
+    serverPage = (Object *)xget(_win(obj), MUIA_ConfigWindow_ServerPage);
+    if(DoMethod(serverPage, MUIM_TCPIPConfigPage_SelectIncomingType,
+                uin->incomingType == MST_IMAP ? MST_IMAP : MST_POP3))
+      DoMethod(serverPage, MUIM_TCPIPConfigPage_CreateServer, MST_SMTP, &server);
+    else
+      ER_NewError(tr(MSG_CO_SERVER_CREATE_FAILED));
     if(server == NULL)
     {
       DoMethod(obj, METHOD(IdentityToGUI));

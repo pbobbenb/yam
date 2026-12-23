@@ -21,7 +21,7 @@
  YAM Official Support Site : http://www.yam.ch
  YAM OpenSource project     : https://github.com/jens-maus/yam/
 
- Superclass:  MUIC_Group
+ Superclass:  MUIC_ConfigPage
  Description: Shared mail server settings
 
 ***************************************************************************/
@@ -60,6 +60,7 @@
 /* CLASSDATA
 struct Data
 {
+  Object *CY_PROTOCOL;
   Object *PG_PROTOCOL_TABS;
   Object *RG_POP3_TABS;
   Object *RG_IMAP_TABS;
@@ -164,6 +165,8 @@ OVERLOAD(OM_NEW)
   static const char *preselectionModes[5];
   static const char *pop3Tabs[3];
   static const char *imapTabs[3];
+  static const char *incomingTypes[3];
+  Object *CY_PROTOCOL;
   Object *PG_PROTOCOL_TABS;
   Object *RG_POP3_TABS;
   Object *RG_IMAP_TABS;
@@ -276,11 +279,22 @@ OVERLOAD(OM_NEW)
   imapTabs[0] = tr(MSG_CO_IMAP);
   imapTabs[1] = tr(MSG_CO_SMTP_TAB);
   imapTabs[2] = NULL;
+  incomingTypes[0] = tr(MSG_CO_POP3_TAB);
+  incomingTypes[1] = tr(MSG_CO_IMAP);
+  incomingTypes[2] = NULL;
 
   if((obj = DoSuperNew(cl, obj,
     MUIA_HelpNode, "Configuration#TCPIP",
-    MUIA_Group_Horiz, FALSE,
-    Child, PG_PROTOCOL_TABS = PageGroup,
+    MUIA_ConfigPage_Page, cp_Servers,
+    MUIA_ConfigPage_UseScrollgroup, FALSE,
+    MUIA_ConfigPage_AddSpacer, FALSE,
+    MUIA_ConfigPage_Contents, VGroup,
+      Child, HGroup,
+        Child, Label2(tr(MSG_CO_ACCOUNT_TYPE)),
+        Child, CY_PROTOCOL = MakeCycle(incomingTypes, tr(MSG_CO_ACCOUNT_TYPE)),
+        Child, HSpace(0),
+      End,
+      Child, PG_PROTOCOL_TABS = PageGroup,
       Child, RG_POP3_TABS = RegisterGroup(pop3Tabs),
         // Receive MailServer List (POP3/IMAP)
         Child, ScrollgroupObject,
@@ -670,11 +684,13 @@ OVERLOAD(OM_NEW)
           Child, HSpace(0),
         End,
       End,
+      End,
     End,
   TAG_MORE, inittags(msg))) != NULL)
   {
     GETDATA;
 
+    data->CY_PROTOCOL =              CY_PROTOCOL;
     data->PG_PROTOCOL_TABS =          PG_PROTOCOL_TABS;
     data->RG_POP3_TABS =              RG_POP3_TABS;
     data->RG_IMAP_TABS =              RG_IMAP_TABS;
@@ -793,6 +809,8 @@ OVERLOAD(OM_NEW)
     SetHelp(CH_POP3_NOTIFY_OS41SYSTEM, MSG_HELP_CO_CH_NOTIOS41SYSTEM);
     #endif // __amigaos4__
 
+    DoMethod(CY_PROTOCOL, MUIM_Notify, MUIA_Cycle_Active, 0, obj, 2, METHOD(SelectIncomingType), MST_POP3);
+    DoMethod(CY_PROTOCOL, MUIM_Notify, MUIA_Cycle_Active, 1, obj, 2, METHOD(SelectIncomingType), MST_IMAP);
     DoMethod(LV_POP3,                   MUIM_Notify, MUIA_NList_Active,     MUIV_EveryTime, obj, 1, METHOD(POP3ToGUI));
     DoMethod(ST_POPDESC,                MUIM_Notify, MUIA_String_Contents,  MUIV_EveryTime, obj, 1, METHOD(GUIToPOP3));
     DoMethod(ST_POPHOST,                MUIM_Notify, MUIA_String_Contents,  MUIV_EveryTime, obj, 1, METHOD(GUIToPOP3));
@@ -961,12 +979,14 @@ DECLARE(SelectIncomingType) // ULONG type
     if(!moved)
     {
       E(DBF_GUI, "could not move SMTP settings page");
+      nnset(data->CY_PROTOCOL, MUIA_Cycle_Active, data->smtpParent == data->GR_IMAP_SMTP);
       return 0;
     }
   }
 
   nnset(data->RG_POP3_TABS, MUIA_Group_ActivePage, active);
   nnset(data->RG_IMAP_TABS, MUIA_Group_ActivePage, active);
+  nnset(data->CY_PROTOCOL, MUIA_Cycle_Active, imap);
   set(data->PG_PROTOCOL_TABS, MUIA_Group_ActivePage, imap);
   return 1;
 }

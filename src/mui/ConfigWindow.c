@@ -53,6 +53,7 @@
 #include "mui/SignatureConfigPage.h"
 #include "mui/SpamConfigPage.h"
 #include "mui/StartupQuitConfigPage.h"
+#include "mui/TCPIPConfigPage.h"
 #include "mui/UpdateConfigPage.h"
 #include "mui/WriteConfigPage.h"
 #include "mui/YAMApplication.h"
@@ -200,6 +201,7 @@ OVERLOAD(OM_NEW)
 
   // put some labels on our configpagelist objects
   page[cp_Identities  ].PageLabel = MSG_CO_CRDIDENTITIES;
+  page[cp_Servers     ].PageLabel = MSG_CO_MAIL_SERVERS;
   page[cp_Filters     ].PageLabel = MSG_CO_CrdFilters;
   page[cp_Spam        ].PageLabel = MSG_CO_CRDSPAMFILTER;
   page[cp_Read        ].PageLabel = MSG_CO_CrdRead;
@@ -254,6 +256,7 @@ OVERLOAD(OM_NEW)
           NoFrame,
           MUIA_Group_ActivePage, 0,
           Child, PG_PAGES[cp_Identities]   = IdentitiesConfigPageObject, End,
+          Child, PG_PAGES[cp_Servers]      = TCPIPConfigPageObject, End,
           Child, PG_PAGES[cp_Filters   ]   = FiltersConfigPageObject, End,
           Child, PG_PAGES[cp_Spam]         = SpamConfigPageObject, End,
           Child, PG_PAGES[cp_Read]         = ReadConfigPageObject, End,
@@ -318,7 +321,6 @@ OVERLOAD(OM_NEW)
     DoMethod(obj,        MUIM_Notify, MUIA_Window_CloseRequest, TRUE,            obj, 2, METHOD(Close), MUIV_ConfigWindow_Close_Cancel);
 
     // set up a cross-page notification to let all pages react on changes on all other pages
-    // currently only the Signature page causes an update on the Identities page
     for(i = 0; i < cp_Max; i++)
     {
       LONG j;
@@ -351,6 +353,7 @@ OVERLOAD(OM_GET)
     case ATTR(UpdateAll):    *store = data->updateAll; data->updateAll = FALSE; return TRUE;
     case ATTR(VisiblePage):  *store = data->visiblePage; return TRUE;
     case ATTR(VisitedPages): *store = (IPTR)data->visitedPages; return TRUE;
+    case ATTR(ServerPage):   *store = (IPTR)data->PG_PAGES[cp_Servers]; return TRUE;
   }
 
   return DoSuperMethodA(cl, obj, msg);

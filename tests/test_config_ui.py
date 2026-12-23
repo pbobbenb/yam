@@ -407,10 +407,8 @@ int main(void) {
 
     def test_returning_from_shared_servers_refreshes_both_choosers(self):
         source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
-        self.assertIn(
-            "DoMethod(RG_SECTIONS, MUIM_Notify, MUIA_Group_ActivePage, 0, "
-            "obj, 2, MUIM_ConfigPage_ConfigUpdate, cp_Identities);", source
-        )
+        servers = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        self.assertIn("MUIA_ConfigPage_ConfigUpdate, cp_Identities", servers)
         update = source[source.index("OVERLOAD(MUIM_ConfigPage_ConfigUpdate)\n{"):
                         source.index("static struct MailServerNode *FindIncomingServer")]
         self.assertIn("DoMethod(data->CY_IDENTITY_MAILSERVER, MUIM_MailServerChooser_UpdateMailServers)", update)
@@ -586,8 +584,9 @@ int main(void) {
 #include <stdlib.h>
 typedef unsigned long ULONG;
 enum { MST_UNKNOWN, MST_SMTP, MST_POP3, MST_IMAP };
-enum { MUIA_Cycle_Active, MUIA_Group_ActivePage, MUIA_MailServerChooser_CreateIndex };
-enum { MUIM_NList_GetEntry, MUIM_TCPIPConfigPage_CreateServer, IdentityToGUI };
+enum { MUIA_Cycle_Active, MUIA_Group_ActivePage, MUIA_MailServerChooser_CreateIndex, MUIA_ConfigWindow_ServerPage };
+enum { MUIM_NList_GetEntry, MUIM_TCPIPConfigPage_CreateServer, MUIM_TCPIPConfigPage_SelectIncomingType, MUIM_ConfigWindow_ChangePage, IdentityToGUI };
+enum { cp_Servers, MSG_CO_SERVER_CREATE_FAILED };
 enum { MUIV_NList_GetEntry_Active };
 typedef struct Object { ULONG active, createIndex; } Object;
 struct MailServerNode { struct MailServerNode *next; int id; };
@@ -599,15 +598,19 @@ static struct Data *current;
 static struct UserIdentityNode *identity;
 static struct MailServerNode *created;
 static int createdType, refreshes;
+static Object *window, *serverPage;
 #define GETDATA struct Data *data = current
 #define DECLARE(name) static int name(void)
 #define METHOD(name) name
 #define obj NULL
+#define _win(obj) window
+#define tr(x) (x)
+#define ER_NewError(x) assert(0)
 #define GetMUICycle(o) ((o)->active)
 static ULONG xget(Object *o, int attr) {
+  if(attr == MUIA_ConfigWindow_ServerPage) return (ULONG)serverPage;
   return attr == MUIA_MailServerChooser_CreateIndex ? o->createIndex : o->active;
 }
-static void set(Object *o, int attr, ULONG value) { (void)attr; o->active = value; }
 static struct MailServerNode *GetMailServer(struct MinList *list, ULONG index) {
   struct MailServerNode *server = list->first;
   while(server && index--) server = server->next;
@@ -618,7 +621,7 @@ static int IsUniqueMailServerID(const struct MinList *list, int id) {
   while(server) { if(server->id == id) return 0; server = server->next; }
   return 1;
 }
-static void DoMethod(Object *target, int method, ...) {
+static int DoMethod(Object *target, int method, ...) {
   va_list args;
   (void)target;
   va_start(args, method);
@@ -628,9 +631,13 @@ static void DoMethod(Object *target, int method, ...) {
   } else if(method == MUIM_TCPIPConfigPage_CreateServer) {
     createdType = va_arg(args, int);
     *va_arg(args, struct MailServerNode **) = created;
+  } else if(method == MUIM_ConfigWindow_ChangePage) {
+    assert(target == window && va_arg(args, int) == cp_Servers);
+    window->active = 1;
   } else if(method == IdentityToGUI)
     refreshes++;
   va_end(args);
+  return 1;
 }
 '''
         main = r'''
@@ -639,7 +646,7 @@ int main(void) {
   struct Data data = { &type, &incoming, &smtp, &list, &editor, &sections };
   struct MailServerNode pop2 = {NULL, 22}, pop1 = {&pop2, 11}, imap = {NULL, 33}, out = {NULL, 44}, newServer = {NULL, 0};
   struct UserIdentityNode uin = { MST_UNKNOWN, 0, &out };
-  current = &data; identity = &uin;
+  current = &data; identity = &uin; window = &sections; serverPage = &editor;
   CE->pop3ServerList.first = &pop1; CE->imapServerList.first = &imap; CE->smtpServerList.first = &out;
   incoming.active = 2; IncomingServerChanged();
   assert(uin.incomingType == MST_POP3 && uin.incomingServerID == 22);
@@ -660,8 +667,8 @@ int main(void) {
 '''
         # SMTP selection refreshes the chooser separately from the form.
         harness = harness.replace(
-            "enum { MUIM_NList_GetEntry, MUIM_TCPIPConfigPage_CreateServer, IdentityToGUI };",
-            "enum { MUIM_NList_GetEntry, MUIM_TCPIPConfigPage_CreateServer, IdentityToGUI, MUIM_MailServerChooser_UpdateMailServers };",
+            "MUIM_ConfigWindow_ChangePage, IdentityToGUI };",
+            "MUIM_ConfigWindow_ChangePage, IdentityToGUI, MUIM_MailServerChooser_UpdateMailServers };",
         )
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "identity-servers.c"
@@ -686,16 +693,62 @@ int main(void) {
         self.assertFalse((ROOT / "src/mui/FirstStepsConfigPage.c").exists())
         self.assertIn("data->visitedPages[cp_Identities] = TRUE", window)
 
-    def test_servers_are_part_of_identities(self):
+    def test_servers_have_a_separate_page(self):
         window = (ROOT / "src/mui/ConfigWindow.c").read_text()
         identities = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
         config = (ROOT / "src/Config.c").read_text()
 
-        self.assertNotIn("cp_TCPIP", window)
-        self.assertIn("Child, PG_SERVERS = TCPIPConfigPageObject", identities)
-        self.assertIn("DoMethod(data->PG_SERVERS, MUIM_ConfigPage_ConfigToGUI)", identities)
-        self.assertIn("DoMethod(data->PG_SERVERS, MUIM_ConfigPage_GUIToConfig)", identities)
-        self.assertIn("visited[cp_Identities] == TRUE || updateAll == TRUE", config)
+        pages = (ROOT / "src/mui/ConfigPageList.c").read_text()
+        self.assertIn("PG_PAGES[cp_Servers]      = TCPIPConfigPageObject", window)
+        self.assertNotIn("TCPIPConfigPageObject", identities)
+        self.assertIn('MakeImageObject("config_network",', pages)
+        self.assertIn("visited[cp_Servers] == TRUE", config)
+        self.assertIn("page == cp_Servers || page == cp_AllPages", config)
+
+    def test_resetting_server_and_identity_pages_keeps_their_defaults_separate(self):
+        source = (ROOT / "src/Config.c").read_text()
+        start = source.index("  if(page == cp_Servers || page == cp_AllPages)")
+        end = source.index("  if(page == cp_Filters || page == cp_AllPages)", start)
+        code = source[start:end]
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+enum { cp_AllPages = -1, cp_Identities, cp_Servers };
+struct UserIdentityNode { struct UserIdentityNode *next; void *smtpServer; int incomingServerID; };
+struct List { struct UserIdentityNode *first; int count; };
+struct Config { struct List userIdentityList, pop3ServerList, imapServerList, smtpServerList; };
+struct Node { int unused; };
+#define IterateList(list, type, node) for((node)=(list)->first; (node); (node)=(node)->next)
+static int freed_servers, freed_identities;
+static void FreeMailServerList(struct List *list) { list->count = 0; freed_servers++; }
+static void FreeUserIdentityList(struct List *list) { list->first = NULL; freed_identities++; }
+static struct UserIdentityNode fresh;
+static struct UserIdentityNode *CreateNewUserIdentity(struct Config *co) { (void)co; return &fresh; }
+static void AddTail(struct List *list, struct Node *node) { list->first = (struct UserIdentityNode *)node; }
+static void reset_page(struct Config *co, int page) {
+'''
+        main = r'''
+}
+int main(void) {
+  struct UserIdentityNode identity = { NULL, &fresh, 42 };
+  struct Config co = { {&identity, 1}, {NULL, 1}, {NULL, 1}, {NULL, 1} };
+  reset_page(&co, cp_Servers);
+  assert(!identity.smtpServer && !identity.incomingServerID);
+  assert(freed_servers == 3 && freed_identities == 0 && co.userIdentityList.first == &identity);
+  co.pop3ServerList.count = co.imapServerList.count = co.smtpServerList.count = 1;
+  reset_page(&co, cp_Identities);
+  assert(freed_servers == 3 && freed_identities == 1 && co.userIdentityList.first == &fresh);
+  assert(co.pop3ServerList.count && co.imapServerList.count && co.smtpServerList.count);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "reset.c"
+            executable = pathlib.Path(tmp) / "reset"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
 
     def test_server_tabs_follow_identity_type_and_preserve_smtp(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
@@ -715,10 +768,10 @@ int main(void) {
 typedef int BOOL;
 typedef unsigned long ULONG;
 typedef struct Object { ULONG active; int has_smtp; } Object;
-enum { MUIA_Group_ActivePage };
+enum { MUIA_Group_ActivePage, MUIA_Cycle_Active };
 enum { MST_POP3 = 2, MST_IMAP };
 enum { MUIM_Group_InitChange, MUIM_Group_ExitChange, OM_REMMEMBER, OM_ADDMEMBER };
-struct Data { Object *PG_PROTOCOL_TABS, *RG_POP3_TABS, *RG_IMAP_TABS, *GR_POP3_SMTP, *GR_IMAP_SMTP, *SC_SMTP, *smtpParent; };
+struct Data { Object *PG_PROTOCOL_TABS, *RG_POP3_TABS, *RG_IMAP_TABS, *GR_POP3_SMTP, *GR_IMAP_SMTP, *SC_SMTP, *smtpParent, *CY_PROTOCOL; };
 struct Message { ULONG type; };
 static struct Data *current;
 static Object *fail_init;
@@ -746,12 +799,12 @@ static void set(Object *obj, int attr, ULONG value) {
 '''
         main = r'''
 int main(void) {
-  Object protocols = {0}, pop = {0}, imap = {0}, popGroup = {0, 1}, imapGroup = {0}, smtp = {0};
-  struct Data data = { &protocols, &pop, &imap, &popGroup, &imapGroup, &smtp, &popGroup };
+  Object protocols = {0}, pop = {0}, imap = {0}, popGroup = {0, 1}, imapGroup = {0}, smtp = {0}, cycle = {0};
+  struct Data data = { &protocols, &pop, &imap, &popGroup, &imapGroup, &smtp, &popGroup, &cycle };
   struct Message msg = {MST_IMAP};
   current = &data;
   assert(SelectIncomingType(&msg));
-  assert(protocols.active == 1 && !popGroup.has_smtp && imapGroup.has_smtp);
+  assert(protocols.active == 1 && cycle.active == 1 && !popGroup.has_smtp && imapGroup.has_smtp);
   assert(pop.active == 0 && imap.active == 0);
   imap.active = 1; msg.type = MST_POP3;
   assert(SelectIncomingType(&msg));

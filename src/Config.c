@@ -720,8 +720,15 @@ void SetDefaultConfig(struct Config *co, enum ConfigPage page)
     strlcpy(co->DefaultLocalCodeset, sysCodesetName, sizeof(co->DefaultLocalCodeset));
   }
 
-  if(page == cp_Identities || page == cp_AllPages)
+  if(page == cp_Servers || page == cp_AllPages)
   {
+    struct UserIdentityNode *uin;
+
+    IterateList(&co->userIdentityList, struct UserIdentityNode *, uin)
+    {
+      uin->smtpServer = NULL;
+      uin->incomingServerID = 0;
+    }
     // we have to free the POP3, IMAP and SMTP server lists
     FreeMailServerList(&co->pop3ServerList);
     FreeMailServerList(&co->imapServerList);
@@ -3574,7 +3581,7 @@ void ValidateConfig(struct Config *co, BOOL update, BOOL saveChanges)
       DoMethod(G->MA->GUI.PG_MAILLIST, MUIM_NList_Redraw, MUIV_NList_Redraw_All);
     }
 
-    if(visited[cp_Identities] == TRUE || updateAll == TRUE)
+    if(visited[cp_Identities] == TRUE || visited[cp_Servers] == TRUE || updateAll == TRUE)
     {
       DoMethod(G->MA->GUI.TO_TOOLBAR, MUIM_MainWindowToolbar_UpdateServerControls);
 
