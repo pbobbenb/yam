@@ -179,7 +179,12 @@ int main(void) {
     assert(InspectIMAPDraftDiscard(&selection, two, &candidate, &latest) == IMAP_DRAFT_DISCARD_CANDIDATE);
     assert(candidate == first && latest == second);
     second->phase = IMAP_UPLOAD_CONFIRMED; second->uidValidity = 7; second->uid = 43;
-    assert(InspectIMAPDraftDiscard(&selection, two, &candidate, &latest) == IMAP_DRAFT_DISCARD_BLOCKED);
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate, &latest) == IMAP_DRAFT_DISCARD_CANDIDATE);
+    assert(candidate == first && latest == second);
+    first->phase = IMAP_UPLOAD_CANCELLED; first->uidValidity = first->uid = 0;
+    assert(InspectIMAPDraftDiscard(&selection, two, &candidate, &latest) == IMAP_DRAFT_DISCARD_CANDIDATE);
+    assert(candidate == second && latest == second);
+    first->phase = IMAP_UPLOAD_CONFIRMED; first->uidValidity = 7; first->uid = 42;
     second->phase = IMAP_UPLOAD_CANCELLED; second->uidValidity = second->uid = 0;
     second->revision = 3; second->previousRevision = 2;
     assert(InspectIMAPDraftDiscard(&selection, two, &candidate, &latest) == IMAP_DRAFT_DISCARD_BLOCKED);
@@ -218,7 +223,17 @@ int main(void) {
     assert(LoadIMAPDraftUploadQueue(&moveFolder, &server, "Drafts", &reloaded));
     assert(reloaded.records && reloaded.records->phase == IMAP_UPLOAD_MOVE_UNCERTAIN &&
            reloaded.records->uidValidity == 7 && reloaded.records->uid == 42);
+    fail_install = 1;
+    assert(!FinishIMAPDraftMove(&moveFolder, &server, &reloaded, reloaded.records));
+    assert(reloaded.records->phase == IMAP_UPLOAD_MOVE_UNCERTAIN && reloaded.records->uid == 42);
+    fail_install = 0;
+    assert(FinishIMAPDraftMove(&moveFolder, &server, &reloaded, reloaded.records));
     FreeIMAPUploadQueue(&reloaded);
+    assert(LoadIMAPDraftUploadQueue(&moveFolder, &server, "Drafts", &reloaded));
+    assert(reloaded.records && reloaded.records->phase == IMAP_UPLOAD_CANCELLED &&
+           reloaded.records->uid == 0 && reloaded.records->uidValidity == 0);
+    FreeIMAPUploadQueue(&reloaded);
+    assert(DeleteFile("movesuccess/.imap-draft-upload.bak"));
     assert(Rename("movesuccess/.imap-draft-upload", "movesuccess/saved-journal"));
     assert(!LoadIMAPDraftUploadQueue(&moveFolder, &server, "Drafts", &reloaded));
     assert(Rename("movesuccess/saved-journal", "movesuccess/.imap-draft-upload"));

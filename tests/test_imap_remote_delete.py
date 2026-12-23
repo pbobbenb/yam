@@ -10,7 +10,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPRemoteDeleteTest(unittest.TestCase):
-    def test_discard_worker_marks_move_before_attempt_and_never_completes(self):
+    def test_discard_worker_finishes_only_confirmed_moves(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         start = source.index("BOOL DiscardIMAPDraftMail(")
         end = source.index("\nint MoveIMAPMessagesToTrash(", start)
@@ -32,6 +32,7 @@ typedef long IPTR;
 #define IMAP_SYNC_LOCK_DISCARD_TRASH 5
 #define IMAP_SYNC_UPLOAD_SELECTED 6
 #define IMAP_SYNC_MARK_DRAFT_MOVE 7
+#define IMAP_SYNC_FINISH_DRAFT_MOVE 8
 struct MailServerNode;
 struct Connection;
 struct TempFile;
@@ -77,8 +78,8 @@ struct IMAPStatusFetchResult { int unused; };
 static struct Connection connection;
 static struct TempFile comparison;
 static struct IMAPStatusFetchResult status;
-static int no_remote, verified, fail_mark, move_success;
-static int ends, marks, moves, connections;
+static int no_remote, verified, fail_mark, move_success, fail_finish, fail_end, absent;
+static int ends, marks, moves, connections, finishes, syncs;
 IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *request, int operation) {
   if(operation == IMAP_SYNC_BEGIN || operation == IMAP_SYNC_LOCK_DISCARD_TRASH ||
      operation == IMAP_SYNC_UPLOAD_SELECTED) return TRUE;
@@ -88,13 +89,16 @@ IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *request, int operation) {
     return TRUE;
   }
   if(operation == IMAP_SYNC_MARK_DRAFT_MOVE) {
-    assert(verified && request->selectedUidValidity == 7);
+    assert((verified || absent) && request->selectedUidValidity == 7);
     marks++;
     return !fail_mark;
   }
+  if(operation == IMAP_SYNC_FINISH_DRAFT_MOVE) {
+    assert(absent || (moves && move_success)); finishes++; return !fail_finish;
+  }
   assert(operation == IMAP_SYNC_END);
   ends++;
-  return TRUE;
+  return !fail_end;
 }
 struct Connection *ConnectToIMAPServer(struct MailServerNode *server, int *number) {
   (void)server; (void)number; connections++; return &connection;
@@ -129,7 +133,7 @@ BOOL FetchIMAPStatusBatch(struct Connection *conn, int *number,
 }
 const struct IMAPStatusFetchResult *FindIMAPStatusFetchResult(
     const struct IMAPStatusFetchBatch *batch, unsigned long uid) {
-  (void)batch; assert(uid == 42); return &status;
+  (void)batch; assert(uid == 42); return absent ? NULL : &status;
 }
 BOOL VerifyIMAPDraftCandidate(struct Connection *conn, int *number, unsigned long validity,
                               const struct IMAPUploadRecord *candidate,
@@ -139,11 +143,16 @@ BOOL VerifyIMAPDraftCandidate(struct Connection *conn, int *number, unsigned lon
   return verified;
 }
 void DeleteConnection(struct Connection *conn) { assert(conn == &connection); }
+BOOL SyncIMAPFolder(struct MailServerNode *server, const char *mailbox, char delimiter, int folderID) {
+  (void)server; (void)delimiter; (void)folderID;
+  assert(ends && (!strcmp(mailbox, "Drafts") || !strcmp(mailbox, "Trash")));
+  syncs++; return TRUE;
+}
 int main(void) {
   struct MailServerNode server = {0};
   const char *key = "abcdefghijkl.001,";
   no_remote = TRUE;
-  assert(!DiscardIMAPDraftMail(&server, "Drafts", "Trash", 1, 2, key));
+  assert(DiscardIMAPDraftMail(&server, "Drafts", "Trash", 1, 2, key));
   assert(ends == 1 && !connections && !marks && !moves);
   no_remote = FALSE; verified = FALSE;
   assert(!DiscardIMAPDraftMail(&server, "Drafts", "Trash", 1, 2, key));
@@ -155,8 +164,18 @@ int main(void) {
   assert(!DiscardIMAPDraftMail(&server, "Drafts", "Trash", 1, 2, key));
   assert(ends == 4 && marks == 2 && moves == 1);
   move_success = TRUE;
+  fail_finish = TRUE;
   assert(!DiscardIMAPDraftMail(&server, "Drafts", "Trash", 1, 2, key));
-  assert(ends == 5 && marks == 3 && moves == 2);
+  assert(ends == 5 && marks == 3 && moves == 2 && finishes == 1 && !syncs);
+  fail_finish = FALSE; fail_end = TRUE;
+  assert(!DiscardIMAPDraftMail(&server, "Drafts", "Trash", 1, 2, key));
+  assert(ends == 6 && finishes == 2 && !syncs);
+  fail_end = FALSE;
+  assert(DiscardIMAPDraftMail(&server, "Drafts", "Trash", 1, 2, key));
+  assert(ends == 7 && finishes == 3 && syncs == 2);
+  absent = TRUE; verified = FALSE;
+  assert(DiscardIMAPDraftMail(&server, "Drafts", "Trash", 1, 2, key));
+  assert(ends == 8 && finishes == 4 && moves == 4 && syncs == 4);
   return 0;
 }
 '''

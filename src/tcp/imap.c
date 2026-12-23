@@ -143,6 +143,7 @@ enum IMAPSyncOperation
   IMAP_SYNC_PREPARE_DRAFT_DISCARD,
   IMAP_SYNC_LOCK_DISCARD_TRASH,
   IMAP_SYNC_MARK_DRAFT_MOVE,
+  IMAP_SYNC_FINISH_DRAFT_MOVE,
   IMAP_SYNC_CLEAN_LOCAL_DRAFT_SNAPSHOT,
   IMAP_SYNC_UPLOAD_CONFIRM_RETRY,
   IMAP_SYNC_END
@@ -1182,16 +1183,15 @@ enum IMAPDraftDiscardStatus InspectIMAPDraftDiscard(
         predecessor = other;
     }
     if((predecessor == NULL && record->previousRevision != 0) ||
-       (predecessor != NULL && predecessor->revision != record->previousRevision) ||
-       (predecessor != NULL && record->phase == IMAP_UPLOAD_CONFIRMED &&
-        predecessor->phase != IMAP_UPLOAD_CONFIRMED))
+       (predecessor != NULL && predecessor->revision != record->previousRevision))
       return IMAP_DRAFT_DISCARD_BLOCKED;
 
     if(record->phase == IMAP_UPLOAD_CONFIRMED)
     {
-      if(record->uid == 0 || confirmed != NULL)
+      if(record->uid == 0)
         return IMAP_DRAFT_DISCARD_BLOCKED;
-      confirmed = record;
+      if(confirmed == NULL || record->revision < confirmed->revision)
+        confirmed = record;
     }
   }
   if(matched == FALSE)
@@ -1239,6 +1239,34 @@ static BOOL SaveUncertainIMAPDraftMove(const struct Folder *folder,
      (exists && DeleteFile(backup) == DOSFALSE))
   {
     W(DBF_NET, "could not remove the previous IMAP draft upload journal backup");
+    return FALSE;
+  }
+  return TRUE;
+}
+
+static BOOL FinishIMAPDraftMove(const struct Folder *folder,
+                                const struct MailServerNode *server,
+                                struct IMAPUploadQueue *queue,
+                                struct IMAPUploadRecord *record)
+{
+  unsigned long uid, validity;
+
+  if(folder == NULL || server == NULL || queue == NULL ||
+     queue->kind != IMAP_UPLOAD_QUEUE_DRAFT || record == NULL ||
+     record->phase != IMAP_UPLOAD_MOVE_UNCERTAIN || record->uid == 0 ||
+     record->uidValidity == 0)
+    return FALSE;
+  uid = record->uid;
+  validity = record->uidValidity;
+  record->phase = IMAP_UPLOAD_CANCELLED;
+  record->uid = 0;
+  record->uidValidity = 0;
+  if(SaveIMAPUploadQueue(folder, server, queue) == FALSE)
+  {
+    record->phase = IMAP_UPLOAD_MOVE_UNCERTAIN;
+    record->uid = uid;
+    record->uidValidity = validity;
+    W(DBF_NET, "could not save the confirmed IMAP draft move");
     return FALSE;
   }
   return TRUE;
@@ -3821,6 +3849,27 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     return result;
   }
 
+  if(request->operation == IMAP_SYNC_FINISH_DRAFT_MOVE)
+  {
+    struct IMAPUploadQueue queue;
+    struct IMAPUploadRecord *record;
+    BOOL result = FALSE;
+
+    if(request->lockedFolder != folder || request->lock->draftUpload == FALSE ||
+       strcmp(request->lock->uploadKey, request->draftDiscardKey) != 0 ||
+       request->trashLock == NULL || request->uid == 0 || request->uidValidity == 0 ||
+       LoadIMAPDraftUploadQueue(folder, request->server, request->mailbox, &queue) == FALSE)
+      return FALSE;
+    for(record = queue.records; record != NULL; record = record->next)
+      if(strcmp(record->filenameKey, request->draftSnapshotKey) == 0)
+        break;
+    if(record != NULL && strcmp(record->draftKey, request->draftDiscardKey) == 0 &&
+       record->uid == request->uid && record->uidValidity == request->uidValidity)
+      result = FinishIMAPDraftMove(folder, request->server, &queue, record);
+    FreeIMAPUploadQueue(&queue);
+    return result;
+  }
+
   if(request->operation == IMAP_SYNC_PREPARE_SENT)
   {
     if(request->sentMail == NULL || request->sentMail->Folder != folder || request->sentFile != NULL)
@@ -3937,8 +3986,6 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
             sizeof(request->lock->uploadKey));
     request->lock->draftUpload = TRUE;
     request->delimiter = (char)folder->imapDelimiter;
-    if(IMAPLocalDraftMatchesSnapshot(folder, request->server, &queue, latest) == FALSE)
-      goto discardPrepareDone;
     if(inspection == IMAP_DRAFT_DISCARD_NO_REMOTE)
       result = IMAP_SYNC_DRAFT_DISCARD_NO_REMOTE;
     else if(GetIMAPDraftSnapshotPath(folder, request->server, &queue,
@@ -4977,6 +5024,7 @@ BOOL DiscardIMAPDraftMail(struct MailServerNode *server,
   int length;
   int commandNumber = 1;
   IPTR prepared;
+  BOOL moved = FALSE;
 
   if(server == NULL || draftMailbox == NULL || draftMailbox[0] == '\0' ||
      trashMailbox == NULL || trashMailbox[0] == '\0' ||
@@ -5001,8 +5049,7 @@ BOOL DiscardIMAPDraftMail(struct MailServerNode *server,
   }
   if(prepared == IMAP_SYNC_DRAFT_DISCARD_NO_REMOTE)
   {
-    SendIMAPSyncRequest(&prepare, IMAP_SYNC_END);
-    return FALSE;
+    return SendIMAPSyncRequest(&prepare, IMAP_SYNC_END) == TRUE;
   }
   if(SendIMAPSyncRequest(&prepare, IMAP_SYNC_LOCK_DISCARD_TRASH) != TRUE)
   {
@@ -5036,6 +5083,12 @@ BOOL DiscardIMAPDraftMail(struct MailServerNode *server,
   if(FetchIMAPStatusBatch(conn, &commandNumber, &mappingPointer, 1, &fetchBatch) == FALSE)
     goto out;
   status = FindIMAPStatusFetchResult(&fetchBatch, prepare.uid);
+  if(status == NULL)
+  {
+    if(SendIMAPSyncRequest(&prepare, IMAP_SYNC_MARK_DRAFT_MOVE) == TRUE)
+      moved = SendIMAPSyncRequest(&prepare, IMAP_SYNC_FINISH_DRAFT_MOVE) == TRUE;
+    goto out;
+  }
   memset(&candidate, 0, sizeof(candidate));
   candidate.phase = IMAP_UPLOAD_CONFIRMED;
   candidate.uid = prepare.uid;
@@ -5053,7 +5106,7 @@ BOOL DiscardIMAPDraftMail(struct MailServerNode *server,
      SendIMAPSyncRequest(&prepare, IMAP_SYNC_MARK_DRAFT_MOVE) != TRUE)
     goto out;
   if(SendIMAPCommand(conn, &commandNumber, command, FALSE, NULL, NULL) == TRUE)
-    W(DBF_NET, "IMAP draft move was confirmed; discard completion remains paused");
+    moved = SendIMAPSyncRequest(&prepare, IMAP_SYNC_FINISH_DRAFT_MOVE) == TRUE;
   else
     W(DBF_NET, "IMAP draft move could not be confirmed; recovery data was retained");
 
@@ -5064,8 +5117,18 @@ out:
     DeleteConnection(conn);
   }
   if(SendIMAPSyncRequest(&prepare, IMAP_SYNC_END) != TRUE)
+  {
     W(DBF_NET, "could not release IMAP draft discard locks");
-  return FALSE;
+    moved = FALSE;
+  }
+  if(moved)
+  {
+    if(SyncIMAPFolder(server, draftMailbox, prepare.delimiter, draftFolderID) != TRUE)
+      W(DBF_NET, "could not refresh IMAP drafts after moving a draft");
+    if(SyncIMAPFolder(server, trashMailbox, prepare.discardTrashDelimiter, trashFolderID) != TRUE)
+      W(DBF_NET, "could not refresh IMAP trash after moving a draft");
+  }
+  return moved;
 }
 
 int MoveIMAPMessagesToTrash(struct MailServerNode *msn, struct IMAPDeleteBatch *batch)
