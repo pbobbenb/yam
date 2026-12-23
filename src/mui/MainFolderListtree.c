@@ -722,7 +722,7 @@ OVERLOAD(MUIM_NList_ContextMenuBuild)
       set(obj, MUIA_NListtree_Active, tn);
 
     // Now we have to set the disabled flag if this is not a custom folder
-    if(isDefaultFolder(folder) && !isGroupFolder(folder))
+    if((isDefaultFolder(folder) || isStandardIMAPFolder(folder)) && !isGroupFolder(folder))
       disable_delete = TRUE;
 
     if(isGroupFolder(folder))
@@ -1159,6 +1159,11 @@ DECLARE(DeleteFolder)
   ENTER();
 
   folder = GetCurrentFolder();
+  if(isStandardIMAPFolder(folder))
+  {
+    DisplayBeep(_screen(obj));
+    return 0;
+  }
   if(folder->imapEditing)
   {
     ER_NewError(tr(MSG_CO_IMAP_SETTINGS_IN_USE));
@@ -1175,6 +1180,11 @@ DECLARE(DeleteFolder)
     {
       if(MUI_Request(_app(obj), _win(obj), MUIF_NONE, NULL, tr(MSG_YesNoReq2), tr(MSG_CO_ConfirmDelete)) != 0)
       {
+        if(isStandardIMAPFolder(folder))
+        {
+          DisplayBeep(_screen(obj));
+          return 0;
+        }
         if(folder->imapEditing || IsIMAPFolderSyncing(folder))
         {
           ER_NewError(tr(MSG_CO_IMAP_SETTINGS_IN_USE));

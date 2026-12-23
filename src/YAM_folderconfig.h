@@ -73,6 +73,15 @@ extern const char* const FolderName[FT_NUM];
                                      isSpamFolder(folder)     || \
                                      isDraftsFolder(folder))
 
+// Protect standard IMAP folders without assigning them YAM's global folder types.
+#define isStandardIMAPFolder(folder) ((folder) != NULL && !isGroupFolder(folder) && \
+                                     (folder)->imapMailbox[0] != '\0' && \
+                                     ((folder)->imapIconType == FT_INCOMING || \
+                                      (folder)->imapIconType == FT_SENT || \
+                                      (folder)->imapIconType == FT_TRASH || \
+                                      (folder)->imapIconType == FT_SPAM || \
+                                      (folder)->imapIconType == FT_DRAFTS))
+
 #define isSentMailFolder(folder) (isOutgoingFolder(folder)   || \
                                   isDraftsFolder(folder)     || \
                                   isSentFolder(folder)       || \
