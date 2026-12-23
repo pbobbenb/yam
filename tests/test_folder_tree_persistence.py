@@ -14,13 +14,21 @@ class FolderTreePersistenceTest(unittest.TestCase):
         source = (ROOT / "src/YAM_FO.c").read_text(encoding="latin-1")
         start = source.index("BOOL FO_SaveTree(void)")
         end = source.index("/// FO_SetFolderImage", start)
+        helper_start = source.index("static int FO_TreeFileExists(")
+        helper_end = source.index("/// FO_LoadTree", helper_start)
         code = r'''
 #include <assert.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 typedef int BOOL;
+typedef int BPTR;
 #define TRUE 1
 #define FALSE 0
+#define DOSFALSE 0
+#define ACCESS_READ 0
+#define ERROR_OBJECT_NOT_FOUND 205
 #define SIZE_PATHFILE 128
 #define SIZE_FILEBUF 1024
 #define LATEST_FOLDER_VERSION 3
@@ -30,13 +38,33 @@ typedef int BOOL;
 #define E(...) ((void)0)
 #define MSG_ER_CantCreateFile 1
 #define tr(x) (x)
-static int errors, fail_tree;
-static struct { int AccountFolderLayout; } globals, *G=&globals;
-static void ER_NewError(int message, const char *path) {
-  assert(message==1 && !strcmp(path,".folders")); errors++;
+static int errors, fail_tree, fail_install, fail_restore, fail_probe, fail_path, io_error;
+static struct { int AccountFolderLayout; const char *MA_MailDir; }
+  globals = {0, "."}, *G=&globals;
+static BPTR Lock(const char *path, int mode) {
+  struct stat st;
+  (void)mode;
+  if(fail_probe) { io_error=1; return 0; }
+  if(stat(path,&st)==0) return 1;
+  io_error=errno==ENOENT ? ERROR_OBJECT_NOT_FOUND : 1;
+  return 0;
 }
-static void CreateFilename(const char *name, char *out, size_t size) {
+static void UnLock(BPTR lock) { assert(lock); }
+static int IoErr(void) { return io_error; }
+static int Rename(const char *old, const char *new) {
+  if((fail_install && !strcmp(old,".folders.tmp")) ||
+     (fail_restore && !strcmp(old,".folders.bak"))) return 0;
+  return rename(old,new)==0;
+}
+static int DeleteFile(const char *path) { return remove(path)==0; }
+static void ER_NewError(int message, const char *path) {
+  assert(message==1 && (!strcmp(path,".folders") || !strcmp(path,"."))); errors++;
+}
+static char *AddPath(char *out, const char *dir, const char *name, size_t size) {
+  (void)dir;
+  if(fail_path && !strcmp(name,".folders.tmp")) return NULL;
   assert(snprintf(out,size,"%s",name)<(int)size);
+  return out;
 }
 static BOOL FO_SaveSubTree(FILE *fh, void *root) {
   (void)root;
@@ -44,24 +72,52 @@ static BOOL FO_SaveSubTree(FILE *fh, void *root) {
   return !fail_tree;
 }
 static BOOL FO_SaveHiddenFolders(FILE *fh) { (void)fh; return TRUE; }
-''' + source[start:end] + r'''
-int main(void) {
+''' + source[helper_start:helper_end] + source[start:end] + r'''
+static void check_file(const char *path, const char *expected) {
   char text[256];
   size_t size;
-  FILE *fh;
-  assert(FO_SaveTree());
-  fh=fopen(".folders","r"); assert(fh);
+  FILE *fh=fopen(path,"r"); assert(fh);
   size=fread(text,1,sizeof(text)-1,fh); text[size]='\0'; fclose(fh);
-  assert(!strcmp(text,"YFO3 - YAM Folders\n"
-                "@FOLDER Drafts\ndrafts\n0000002a\n@ENDFOLDER\n"));
+  assert(!strcmp(text,expected));
+}
+int main(void) {
+  const char *old="YFO3 - YAM Folders\n"
+                  "@FOLDER Drafts\ndrafts\n0000002a\n@ENDFOLDER\n";
+  const char *updated="YFO3 - YAM Folders\n@ACCOUNTLAYOUT 1\n"
+                      "@FOLDER Drafts\ndrafts\n0000002a\n@ENDFOLDER\n";
+  assert(FO_SaveTree());
+  check_file(".folders",old);
   G->AccountFolderLayout=TRUE;
   assert(FO_SaveTree());
-  fh=fopen(".folders","r"); assert(fh);
-  size=fread(text,1,sizeof(text)-1,fh); text[size]='\0'; fclose(fh);
-  assert(!strcmp(text,"YFO3 - YAM Folders\n@ACCOUNTLAYOUT 1\n"
-                "@FOLDER Drafts\ndrafts\n0000002a\n@ENDFOLDER\n"));
+  check_file(".folders",updated);
+  check_file(".folders.bak",old);
   fail_tree=1;
   assert(!FO_SaveTree() && errors==1);
+  check_file(".folders",updated);
+  check_file(".folders.bak",old);
+  fail_tree=0; fail_install=1;
+  assert(!FO_SaveTree() && errors==2);
+  check_file(".folders",updated);
+  fail_restore=1;
+  assert(!FO_SaveTree() && errors==3);
+  check_file(".folders.bak",updated);
+  fail_install=0; fail_restore=0;
+  assert(FO_RestoreTree(".folders",".folders.bak"));
+  assert(rename(".folders",".folders.bak")==0);
+  assert(FO_RestoreTree(".folders",".folders.bak"));
+  check_file(".folders",updated);
+  assert(rename(".folders",".folders.bak")==0);
+  fail_restore=1;
+  assert(!FO_RestoreTree(".folders",".folders.bak"));
+  check_file(".folders.bak",updated);
+  fail_restore=0; fail_probe=1;
+  assert(!FO_SaveTree() && errors==4);
+  check_file(".folders.bak",updated);
+  fail_probe=0;
+  assert(FO_RestoreTree(".folders",".folders.bak"));
+  fail_path=1;
+  assert(!FO_SaveTree() && errors==5);
+  check_file(".folders",updated);
   return 0;
 }
 '''

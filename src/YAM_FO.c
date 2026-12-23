@@ -949,12 +949,38 @@ int GenerateFolderID(const struct Folder *folder)
   return id;
 }
 
+// A backup is retained until the next successful replacement.
+static int FO_TreeFileExists(const char *path)
+{
+  BPTR lock = Lock(path, ACCESS_READ);
+
+  if(lock != 0)
+  {
+    UnLock(lock);
+    return 1;
+  }
+  return IoErr() == ERROR_OBJECT_NOT_FOUND ? 0 : -1;
+}
+
+static BOOL FO_RestoreTree(const char *path, const char *backup)
+{
+  int exists = FO_TreeFileExists(path);
+  int backupExists = FO_TreeFileExists(backup);
+
+  if(exists < 0 || backupExists < 0)
+    return FALSE;
+  if(exists == 0 && backupExists == 1)
+    return Rename(backup, path) != DOSFALSE;
+  return TRUE;
+}
+
 ///
 /// FO_LoadTree
 //  Loads folder list from a file
 enum LoadTreeResult FO_LoadTree(void)
 {
   char dotFoldersPath[SIZE_PATHFILE];
+  char backupPath[SIZE_PATHFILE];
   char foldersPath[SIZE_PATHFILE];
   enum LoadTreeResult result = LTR_Failure;
   int nested = 0;
@@ -970,12 +996,23 @@ enum LoadTreeResult FO_LoadTree(void)
   ENTER();
 
   G->AccountFolderLayout = FALSE;
-  CreateFilename(".folders", dotFoldersPath, sizeof(dotFoldersPath));
+  if(AddPath(dotFoldersPath, G->MA_MailDir, ".folders", sizeof(dotFoldersPath)) == NULL ||
+     AddPath(backupPath, G->MA_MailDir, ".folders.bak", sizeof(backupPath)) == NULL)
+  {
+    ER_NewError(tr(MSG_ER_CantCreateFile), G->MA_MailDir);
+    return LTR_QuitYAM;
+  }
   D(DBF_FOLDER, "load folder tree from file '%s'", dotFoldersPath);
 
   CreateFilename("Folders", foldersPath, sizeof(foldersPath));
   if(CreateDirectory(foldersPath) == TRUE)
   {
+    if(FO_RestoreTree(dotFoldersPath, backupPath) == FALSE)
+    {
+      E(DBF_FOLDER, "could not recover folder tree '%s'", dotFoldersPath);
+      ER_NewError(tr(MSG_ER_CantCreateFile), dotFoldersPath);
+      return LTR_QuitYAM;
+    }
     if((fh = fopen(dotFoldersPath, "r")) != NULL)
     {
       char *buffer = NULL;
@@ -1492,8 +1529,8 @@ static BOOL FO_SaveSubTree(FILE *fh, struct MUI_NListtree_TreeNode *subtree)
     if(tn == NULL || tn_parent != subtree)
     {
       // if we reach here it's just the end of a GROUP
-      if(noendgroup == FALSE)
-        fputs("@ENDGROUP\n", fh);
+      if(noendgroup == FALSE && fputs("@ENDGROUP\n", fh) == EOF)
+        success = FALSE;
 
       break;
     }
@@ -1501,7 +1538,10 @@ static BOOL FO_SaveSubTree(FILE *fh, struct MUI_NListtree_TreeNode *subtree)
     {
       fo = ((struct FolderNode *)tn->tn_User)->folder;
       if(fo == NULL)
+      {
+        success = FALSE;
         break;
+      }
 
       fo->SortIndex = i;
 
@@ -1534,14 +1574,24 @@ static BOOL FO_SaveSubTree(FILE *fh, struct MUI_NListtree_TreeNode *subtree)
 BOOL FO_SaveTree(void)
 {
   char dotFoldersPath[SIZE_PATHFILE];
+  char backupPath[SIZE_PATHFILE];
+  char temporaryPath[SIZE_PATHFILE];
   BOOL success = FALSE;
   FILE *fh;
+  int exists, backupExists;
 
   ENTER();
 
-  CreateFilename(".folders", dotFoldersPath, sizeof(dotFoldersPath));
+  if(AddPath(dotFoldersPath, G->MA_MailDir, ".folders", sizeof(dotFoldersPath)) == NULL ||
+     AddPath(backupPath, G->MA_MailDir, ".folders.bak", sizeof(backupPath)) == NULL ||
+     AddPath(temporaryPath, G->MA_MailDir, ".folders.tmp", sizeof(temporaryPath)) == NULL)
+  {
+    ER_NewError(tr(MSG_ER_CantCreateFile), G->MA_MailDir);
+    return FALSE;
+  }
 
-  if((fh = fopen(dotFoldersPath, "w")) != NULL)
+  if(FO_RestoreTree(dotFoldersPath, backupPath) == TRUE &&
+     (fh = fopen(temporaryPath, "w")) != NULL)
   {
     setvbuf(fh, NULL, _IOFBF, SIZE_FILEBUF);
 
@@ -1554,14 +1604,33 @@ BOOL FO_SaveTree(void)
       success = FALSE;
     if(fclose(fh) != 0)
       success = FALSE;
-    if(success == FALSE)
+
+    if(success)
     {
-      E(DBF_FOLDER, "could not write folder tree '%s'", dotFoldersPath);
-      ER_NewError(tr(MSG_ER_CantCreateFile), dotFoldersPath);
+      exists = FO_TreeFileExists(dotFoldersPath);
+      backupExists = FO_TreeFileExists(backupPath);
+      if(exists < 0 || backupExists < 0)
+        success = FALSE;
+      else if(exists == 1 &&
+              ((backupExists == 1 && DeleteFile(backupPath) == DOSFALSE) ||
+               Rename(dotFoldersPath, backupPath) == DOSFALSE))
+        success = FALSE;
+      else if(Rename(temporaryPath, dotFoldersPath) == DOSFALSE)
+      {
+        success = FALSE;
+        if(FO_RestoreTree(dotFoldersPath, backupPath) == FALSE)
+          E(DBF_FOLDER, "could not restore folder tree backup '%s'", backupPath);
+      }
     }
+    if(success == FALSE)
+      remove(temporaryPath);
   }
-  else
+
+  if(success == FALSE)
+  {
+    E(DBF_FOLDER, "could not write folder tree '%s'", dotFoldersPath);
     ER_NewError(tr(MSG_ER_CantCreateFile), dotFoldersPath);
+  }
 
   RETURN(success);
   return success;
