@@ -593,9 +593,11 @@ enum IMAPDraftUploadReadiness GetIMAPDraftUploadReadiness(const struct IMAPUploa
   {
     if(candidate == record || strcmp(candidate->draftKey, record->draftKey) != 0)
       continue;
-    if(candidate->phase == IMAP_UPLOAD_CANCELLED ||
-       candidate->phase == IMAP_UPLOAD_MOVE_UNCERTAIN)
+    if(candidate->phase == IMAP_UPLOAD_MOVE_UNCERTAIN ||
+       (candidate->phase == IMAP_UPLOAD_CANCELLED && candidate->previousUid != 0))
       return IMAP_DRAFT_UPLOAD_INVALID;
+    if(candidate->phase == IMAP_UPLOAD_UNCERTAIN && candidate->revision < record->revision)
+      return IMAP_DRAFT_UPLOAD_UNRESOLVED_PREDECESSOR;
     if(candidate->revision == record->revision)
       return IMAP_DRAFT_UPLOAD_INVALID;
     if(candidate->revision > record->revision && candidate->phase != IMAP_UPLOAD_PENDING)
@@ -615,6 +617,8 @@ enum IMAPDraftUploadReadiness GetIMAPDraftUploadReadiness(const struct IMAPUploa
       return IMAP_DRAFT_UPLOAD_UNRESOLVED_PREDECESSOR;
     if(predecessor->phase == IMAP_UPLOAD_PENDING)
       return IMAP_DRAFT_UPLOAD_WAIT_PREDECESSOR;
+    if(predecessor->phase == IMAP_UPLOAD_CANCELLED)
+      return IMAP_DRAFT_UPLOAD_READY;
     if(predecessor->phase != IMAP_UPLOAD_CONFIRMED || predecessor->uid == 0 ||
        ValidIMAPUploadRecord(predecessor->filenameKey, predecessor->phase,
                              predecessor->uidValidity, predecessor->uid) == FALSE)
@@ -1394,10 +1398,10 @@ BOOL QueueIMAPDraftSnapshot(const struct Folder *folder, const struct MailServer
   for(record = queue.records; record != NULL; record = record->next)
     if(strcmp(record->draftKey, draftKey) == 0)
     {
-      if(record->phase == IMAP_UPLOAD_CANCELLED ||
-         record->phase == IMAP_UPLOAD_MOVE_UNCERTAIN)
+      if(record->phase == IMAP_UPLOAD_UNCERTAIN || record->phase == IMAP_UPLOAD_MOVE_UNCERTAIN ||
+         (record->phase == IMAP_UPLOAD_CANCELLED && record->previousUid != 0))
       {
-        W(DBF_NET, "cannot queue an IMAP draft with a cancelled upload or uncertain move");
+        W(DBF_NET, "cannot queue an IMAP draft with an unresolved predecessor or move");
         goto out;
       }
       if(record->revision > revision)

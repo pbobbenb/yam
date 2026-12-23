@@ -4049,6 +4049,7 @@ static BOOL QueueLocalDraftSnapshot(const struct UserIdentityNode *identity,
   FILE *source;
   BOOL unpackedFile;
   BOOL queued;
+  unsigned int draftCount = 0;
 
   if(IMAP_DRAFT_UPLOADS_ENABLED == FALSE || identity == NULL ||
      identity->incomingType != MST_IMAP || identity->uploadDraftMail == FALSE)
@@ -4076,17 +4077,17 @@ static BOOL QueueLocalDraftSnapshot(const struct UserIdentityNode *identity,
        folder->imapMailbox[0] != '\0' && strcmp(folder->imapAccountKey, accountKey) == 0)
     {
       draftFolder = folder;
-      break;
+      draftCount++;
     }
   }
   UnlockFolderList(G->folders);
 
-  strlcpy(draftKey, FilePart((char *)draftFile), sizeof(draftKey));
-  if(draftFolder == NULL)
+  if(draftCount != 1)
   {
-    W(DBF_NET, "cannot queue IMAP draft: no drafts mailbox found for the account");
+    W(DBF_NET, "cannot queue IMAP draft: no unique drafts mailbox found for the account");
     return FALSE;
   }
+  strlcpy(draftKey, FilePart((char *)draftFile), sizeof(draftKey));
   if(strlen(FilePart((char *)draftFile)) < 17)
   {
     W(DBF_NET, "cannot queue IMAP draft: invalid local draft filename");
@@ -4545,8 +4546,7 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
              wmData->identity != NULL && wmData->identity->incomingType == MST_IMAP &&
              wmData->identity->uploadDraftMail == TRUE &&
              QueueLocalDraftSnapshot(wmData->identity, outfolder, newMailFile) == FALSE)
-            ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), wmData->identity != NULL ?
-                        wmData->identity->description : outfolder->Name);
+            ER_NewError(tr(MSG_CO_IMAP_DRAFT_UPLOAD_START_FAILED));
 
           // stop any pending file notification.
           if(wmData->fileNotifyActive == TRUE)

@@ -277,6 +277,21 @@ int main(void) {
   assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_ALREADY_RECORDED);
   assert(appends == 2);
 
+  initialize_history(&folder, &server);
+  on_disk("ABCDEFGHIJKL.003,")->phase = IMAP_UPLOAD_CANCELLED;
+  on_disk("ABCDEFGHIJKL.003,")->uidValidity = on_disk("ABCDEFGHIJKL.003,")->uid = 0;
+  on_disk("ZYXWVUTSRQPO.004,")->phase = IMAP_UPLOAD_PENDING;
+  on_disk("ZYXWVUTSRQPO.004,")->uidValidity = on_disk("ZYXWVUTSRQPO.004,")->uid = 0;
+  strcpy(request.draftSnapshotKey, "ZYXWVUTSRQPO.004,");
+  strcpy(append_snapshot_key, request.draftSnapshotKey);
+  response.status = IMAP_APPEND_CONFIRMED; response.uidValidity = 7; response.uid = 44;
+  assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_EXECUTION_FINISHED);
+  assert(appends == 1 && fetch_count == 0 &&
+         on_disk("abcdefghijkl.001,")->uid == 42 &&
+         on_disk("ABCDEFGHIJKL.003,")->phase == IMAP_UPLOAD_CANCELLED &&
+         on_disk(request.draftSnapshotKey)->uid == 44);
+  strcpy(request.draftSnapshotKey, "abcdefghijkl.001,");
+
   {
     struct IMAPUploadRecord *current;
     struct IMAPSyncRequest syncRequest;

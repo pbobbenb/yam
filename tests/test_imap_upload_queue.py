@@ -374,6 +374,77 @@ int main(void) {
   }
 
   {
+    struct Folder local = {"localresume", "17:imap.example:alice", "Drafts", FALSE};
+    struct IMAPUploadQueue snapshots;
+    char firstKey[18], nextKey[18];
+    FILE *source = tmpfile();
+
+    assert(source && !mkdir("localresume", 0700));
+    assert(fputs("draft", source) >= 0 && fflush(source) == 0);
+    assert(QueueIMAPDraftSnapshot(&local, &server, "Drafts", two, 0, 0, source, firstKey));
+    assert(CancelPendingIMAPDraftUploads(&local, &server, "Drafts", two) ==
+           IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE);
+    assert(QueueIMAPDraftSnapshot(&local, &server, "Drafts", two, 0, 0, source, nextKey));
+    assert(LoadIMAPDraftUploadQueue(&local, &server, "Drafts", &snapshots));
+    assert(GetIMAPDraftUploadReadiness(&snapshots, nextKey, 7, &previousUid) ==
+           IMAP_DRAFT_UPLOAD_READY && previousUid == 0);
+    FreeIMAPUploadQueue(&snapshots);
+    fclose(source);
+  }
+
+  {
+    struct Folder resumed = {"resumed", "17:imap.example:alice", "Drafts", FALSE};
+    struct IMAPUploadQueue snapshots;
+    struct IMAPUploadRecord *item;
+    const struct IMAPUploadRecord *candidate, *latest;
+    char firstKey[18], secondKey[18], thirdKey[18], failedKey[18];
+    FILE *source = tmpfile();
+
+    assert(source && !mkdir("resumed", 0700));
+    assert(fputs("draft", source) >= 0 && fflush(source) == 0);
+    assert(QueueIMAPDraftSnapshot(&resumed, &server, "Drafts", two, 0, 0, source, firstKey));
+    assert(LoadIMAPDraftUploadQueue(&resumed, &server, "Drafts", &snapshots));
+    assert(SetIMAPDraftUploadRecord(&snapshots, firstKey, two, 1, 0, 0, 0,
+                                    IMAP_UPLOAD_CONFIRMED, 7, 42));
+    assert(SaveIMAPUploadQueue(&resumed, &server, &snapshots));
+    FreeIMAPUploadQueue(&snapshots);
+    assert(QueueIMAPDraftSnapshot(&resumed, &server, "Drafts", two, 0, 0, source, secondKey));
+    assert(CancelPendingIMAPDraftUploads(&resumed, &server, "Drafts", two) ==
+           IMAP_DRAFT_CANCEL_REMOTE_REMAINS);
+    assert(QueueIMAPDraftSnapshot(&resumed, &server, "Drafts", two, 0, 0, source, thirdKey));
+    assert(LoadIMAPDraftUploadQueue(&resumed, &server, "Drafts", &snapshots));
+    assert(GetIMAPDraftUploadReadiness(&snapshots, thirdKey, 7, &previousUid) ==
+           IMAP_DRAFT_UPLOAD_READY && previousUid == 0);
+    for(item = snapshots.records; item && strcmp(item->filenameKey, firstKey); item = item->next) {}
+    assert(item);
+    item->phase = IMAP_UPLOAD_UNCERTAIN; item->uidValidity = item->uid = 0;
+    assert(GetIMAPDraftUploadReadiness(&snapshots, thirdKey, 7, &previousUid) ==
+           IMAP_DRAFT_UPLOAD_UNRESOLVED_PREDECESSOR);
+    item->phase = IMAP_UPLOAD_CONFIRMED; item->uidValidity = 7; item->uid = 42;
+    for(item = snapshots.records; item && strcmp(item->filenameKey, secondKey); item = item->next) {}
+    assert(item && item->phase == IMAP_UPLOAD_CANCELLED);
+    item->previousUidValidity = 7; item->previousUid = 99;
+    assert(GetIMAPDraftUploadReadiness(&snapshots, thirdKey, 7, &previousUid) ==
+           IMAP_DRAFT_UPLOAD_INVALID);
+    item->previousUidValidity = item->previousUid = 0;
+    assert(SetIMAPDraftUploadRecord(&snapshots, thirdKey, two, 3, 2, 0, 0,
+                                    IMAP_UPLOAD_CONFIRMED, 7, 43));
+    assert(InspectIMAPDraftDiscard(&snapshots, two, &candidate, &latest) ==
+           IMAP_DRAFT_DISCARD_CANDIDATE);
+    assert(!strcmp(candidate->filenameKey, firstKey) && !strcmp(latest->filenameKey, thirdKey));
+    item->previousRevision = 0; item->previousUidValidity = 7; item->previousUid = 99;
+    assert(SaveIMAPUploadQueue(&resumed, &server, &snapshots));
+    assert(!QueueIMAPDraftSnapshot(&resumed, &server, "Drafts", two, 0, 0, source, failedKey));
+    item->previousRevision = 1;
+    item->previousUidValidity = item->previousUid = 0;
+    item->phase = IMAP_UPLOAD_MOVE_UNCERTAIN; item->uidValidity = 7; item->uid = 50;
+    assert(SaveIMAPUploadQueue(&resumed, &server, &snapshots));
+    FreeIMAPUploadQueue(&snapshots);
+    assert(!QueueIMAPDraftSnapshot(&resumed, &server, "Drafts", two, 0, 0, source, failedKey));
+    fclose(source);
+  }
+
+  {
     struct Folder draftsFolder = {"draftstore", "17:imap.example:alice", "Drafts", FALSE};
     struct IMAPUploadQueue snapshots;
     char firstKey[18], secondKey[18], failedKey[18], path[256];

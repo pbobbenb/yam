@@ -446,7 +446,7 @@ static char *FilePart(char *path) {
   char *slash = strrchr(path, '/');
   return slash ? slash + 1 : path;
 }
-static int extract(const char *draftFile, const void *draftFolder, char *result) {
+static int extract(const char *draftFile, char *result) {
   char draftKey[18];
 '''
         main = r'''
@@ -455,15 +455,13 @@ static int extract(const char *draftFile, const void *draftFolder, char *result)
 }
 int main(void) {
   char result[18];
-  int folder = 1;
-  assert(extract("Drafts/abcdefghijkl.001,N", &folder, result));
+  assert(extract("Drafts/abcdefghijkl.001,N", result));
   assert(!strcmp(result, "abcdefghijkl.001,"));
-  assert(extract("Drafts/abcdefghijkl.001,RS", &folder, result));
+  assert(extract("Drafts/abcdefghijkl.001,RS", result));
   assert(!strcmp(result, "abcdefghijkl.001,"));
-  assert(extract("Drafts/abcdefghijkl.001,", &folder, result));
+  assert(extract("Drafts/abcdefghijkl.001,", result));
   assert(!strcmp(result, "abcdefghijkl.001,"));
-  assert(!extract("Drafts/short.001,N", &folder, result));
-  assert(!extract("Drafts/abcdefghijkl.001,N", 0, result));
+  assert(!extract("Drafts/short.001,N", result));
   return 0;
 }
 '''
@@ -475,10 +473,66 @@ int main(void) {
                             str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
 
+    def test_draft_upload_requires_unique_account_mailbox(self):
+        source = (ROOT / "src/mui/WriteWindow.c").read_text()
+        start = source.index("  LockFolderListShared(G->folders);",
+                             source.index("static BOOL QueueLocalDraftSnapshot("))
+        end = source.index("  strlcpy(draftKey,", start)
+        harness = r'''
+#include <assert.h>
+#include <string.h>
+#define FALSE 0
+#define FT_DRAFTS 1
+#define W(...) ((void)0)
+#define isGroupFolder(folder) ((folder)->group)
+#define ForEachFolderNode(list, node) for((node) = (list); (node); (node) = (node)->next)
+struct Folder { const char *imapMailbox, *imapAccountKey; int imapIconType, group, id; };
+struct FolderNode { struct FolderNode *next; struct Folder *folder; };
+static struct { struct FolderNode *folders; } globals, *G = &globals;
+static int locked;
+static void LockFolderListShared(struct FolderNode *list) { (void)list; assert(!locked); locked = 1; }
+static void UnlockFolderList(struct FolderNode *list) { (void)list; assert(locked); locked = 0; }
+static int select_drafts(const char *accountKey) {
+  struct FolderNode *node;
+  struct Folder *draftFolder = NULL;
+  unsigned int draftCount = 0;
+'''
+        main = r'''
+  return draftFolder->id;
+}
+int main(void) {
+  struct Folder a = { "Drafts", "a", FT_DRAFTS, 0, 1 };
+  struct Folder b = { "Drafts", "b", FT_DRAFTS, 0, 2 };
+  struct Folder duplicate = { "Other", "a", FT_DRAFTS, 0, 3 };
+  struct FolderNode dn = { NULL, &duplicate }, bn = { &dn, &b }, an = { &bn, &a };
+  G->folders = &an;
+  duplicate.group = 1;
+  assert(select_drafts("a") == 1 && !locked);
+  assert(select_drafts("b") == 2 && !locked);
+  assert(select_drafts("missing") == 0 && !locked);
+  duplicate.group = 0;
+  assert(select_drafts("a") == 0 && !locked);
+  duplicate.imapMailbox = "";
+  assert(select_drafts("a") == 1 && !locked);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "draft-folder.c"
+            executable = pathlib.Path(tmp) / "draft-folder"
+            path.write_text(harness + source[start:end] + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_draft_upload_is_attempted_only_for_opted_in_imap_identity(self):
         source = (ROOT / "src/mui/WriteWindow.c").read_text()
         start = source.index("          if(mode == WRITE_DRAFT && IMAP_DRAFT_UPLOADS_ENABLED == TRUE &&")
-        guard = source[start:source.index("\n            ER_NewError", start)]
+        guard = source[start:source.index(";", source.index("ER_NewError", start)) + 1]
+        catalog = (ROOT / "locale/YAM.pot").read_text()
+        self.assertIn('msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_START_FAILED (2629//)"\n'
+                      'msgid "The draft was saved locally, but YAM could not start its IMAP upload."',
+                      catalog)
         harness = r'''
 #include <assert.h>
 #include <stddef.h>
@@ -486,13 +540,16 @@ int main(void) {
 #define TRUE 1
 #define WRITE_DRAFT 1
 #define MST_IMAP 2
+#define MSG_CO_IMAP_DRAFT_UPLOAD_START_FAILED 7
+#define tr(message) (message)
+#define ER_NewError(message) (reported = (message))
 struct Identity { int incomingType, uploadDraftMail; };
 struct WriteData { struct Identity *identity; };
-static int calls;
+static int calls, queued;
 static int QueueLocalDraftSnapshot(struct Identity *identity,
                                    void *folder, const char *file) {
   (void)identity; (void)folder; (void)file;
-  calls++; return FALSE;
+  calls++; return queued;
 }
 static int should_report(int mode, int enabled, struct WriteData *wmData) {
   void *outfolder = 0;
@@ -501,7 +558,6 @@ static int should_report(int mode, int enabled, struct WriteData *wmData) {
 #define IMAP_DRAFT_UPLOADS_ENABLED enabled
 '''
         main = r'''
-    reported++;
   return reported;
 }
 int main(void) {
@@ -516,7 +572,9 @@ int main(void) {
   data.identity = &identity;
   identity.incomingType = MST_IMAP;
   assert(!should_report(WRITE_DRAFT, FALSE, &data) && calls == 0);
-  assert(should_report(WRITE_DRAFT, TRUE, &data) && calls == 1);
+  assert(should_report(WRITE_DRAFT, TRUE, &data) == MSG_CO_IMAP_DRAFT_UPLOAD_START_FAILED && calls == 1);
+  queued = TRUE;
+  assert(!should_report(WRITE_DRAFT, TRUE, &data) && calls == 2);
   return 0;
 }
 '''
