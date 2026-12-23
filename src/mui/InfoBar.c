@@ -292,6 +292,19 @@ DECLARE(SetFolder) // struct Folder *newFolder
 
     result = 0;
   }
+  else
+  {
+    nnset(data->TX_FOLDER, MUIA_Text_Contents, "");
+    nnset(data->TX_FINFO, MUIA_Text_Contents, "");
+    if(data->actualImage != NULL && DoMethod(obj, MUIM_Group_InitChange))
+    {
+      DoMethod(obj, OM_REMMEMBER, data->actualImage);
+      MUI_DisposeObject(data->actualImage);
+      data->actualImage = NULL;
+      DoMethod(obj, MUIM_Group_ExitChange);
+    }
+    result = 0;
+  }
 
   RETURN(result);
   return result;

@@ -10,6 +10,103 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class FolderTreePersistenceTest(unittest.TestCase):
+    def test_unconfigured_empty_layout_and_restoration(self):
+        source = (ROOT / "src/YAM_FO.c").read_text(encoding="latin-1")
+        start = source.index("static const enum FolderType localStandardTypes[]")
+        end = source.index("/// StripMailDir", start)
+        code = r'''
+#include <assert.h>
+#include <stddef.h>
+#include <string.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+#define E(...) ((void)0)
+enum FolderType { FT_INCOMING, FT_DRAFTS, FT_OUTGOING, FT_SENT, FT_TRASH, FT_SPAM, FT_NUM };
+struct Folder { int hiddenFromTree, Total, protected, indexOK; void *parent; };
+struct MailServerNode { struct MailServerNode *next; };
+struct List { struct MailServerNode *first; };
+static struct { int AccountFolderLayout; } globals, *G=&globals;
+static struct { struct List pop3ServerList, imapServerList; } config, *C=&config;
+static struct Folder folders[FT_NUM], *current;
+static int main_thread=1, fail_hide=-1, fail_restore=-1, clears, absent=-1;
+#define IterateList(list, type, server) \
+  for((server)=(list)->first; (server)!=NULL; (server)=(server)->next)
+#define isProtectedFolder(folder) ((folder)->protected)
+static int IsMainThread(void) { return main_thread; }
+static struct Folder *FO_GetFolderByType(enum FolderType type, int *pos) {
+  assert(pos == NULL);
+  return (int)type == absent ? NULL : &folders[type];
+}
+static int MA_GetIndex(struct Folder *folder) { return folder->indexOK; }
+static struct Folder *GetCurrentFolder(void) { return current; }
+static void MA_ClearFolderSelection(void) { current=NULL; clears++; }
+static int FO_SetFolderTreeVisible(struct Folder *folder, int visible) {
+  int id=(int)(folder-folders);
+  if((!visible && id==fail_hide) || (visible && id==fail_restore))
+    return FALSE;
+  folder->hiddenFromTree=!visible;
+  return TRUE;
+}
+''' + source[start:end] + r'''
+static void reset(void) {
+  int i;
+  memset(folders,0,sizeof(folders));
+  for(i=0;i<FT_NUM;i++) folders[i].indexOK=1;
+  G->AccountFolderLayout=1;
+  C->pop3ServerList.first=C->imapServerList.first=NULL;
+  current=&folders[FT_INCOMING];
+  main_thread=1; fail_hide=fail_restore=absent=-1; clears=0;
+}
+static void all_visible(void) {
+  int i; for(i=0;i<FT_NUM;i++) assert(!folders[i].hiddenFromTree);
+}
+int main(void) {
+  struct MailServerNode account={NULL};
+  int i;
+  reset(); G->AccountFolderLayout=0;
+  assert(FO_HideUnconfiguredLocalFolders()); all_visible(); assert(!clears);
+  reset(); C->pop3ServerList.first=&account;
+  assert(FO_HideUnconfiguredLocalFolders()); all_visible();
+  reset(); C->imapServerList.first=&account;
+  assert(FO_HideUnconfiguredLocalFolders()); all_visible();
+  reset(); folders[FT_SENT].Total=1;
+  assert(FO_HideUnconfiguredLocalFolders()); all_visible();
+  reset(); folders[FT_DRAFTS].indexOK=0;
+  assert(FO_HideUnconfiguredLocalFolders()); all_visible();
+  reset(); folders[FT_OUTGOING].protected=1;
+  assert(FO_HideUnconfiguredLocalFolders()); all_visible();
+  reset(); absent=FT_DRAFTS;
+  assert(FO_HideUnconfiguredLocalFolders()); all_visible();
+  reset(); folders[FT_TRASH].parent=&folders[FT_TRASH];
+  assert(FO_HideUnconfiguredLocalFolders()); all_visible();
+  reset(); assert(FO_HideUnconfiguredLocalFolders()); assert(clears==1 && !current);
+  for(i=0;i<FT_NUM;i++) assert(folders[i].hiddenFromTree);
+  assert(FO_ShowHiddenLocalFolders()); all_visible();
+  reset(); absent=FT_SPAM;
+  assert(FO_HideUnconfiguredLocalFolders());
+  for(i=0;i<FT_SPAM;i++) assert(folders[i].hiddenFromTree);
+  assert(FO_ShowHiddenLocalFolders()); all_visible();
+  reset(); fail_hide=FT_SENT;
+  assert(!FO_HideUnconfiguredLocalFolders()); all_visible();
+  reset(); assert(FO_HideUnconfiguredLocalFolders());
+  fail_restore=FT_DRAFTS;
+  assert(!FO_ShowHiddenLocalFolders());
+  assert(folders[FT_DRAFTS].hiddenFromTree);
+  fail_restore=-1; assert(FO_ShowHiddenLocalFolders()); all_visible();
+  reset(); main_thread=0;
+  assert(!FO_HideUnconfiguredLocalFolders()); all_visible();
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            cfile = pathlib.Path(tmp) / "check.c"
+            executable = pathlib.Path(tmp) / "check"
+            cfile.write_text(code)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(cfile), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_account_layout_marker_is_written_only_when_enabled(self):
         source = (ROOT / "src/YAM_FO.c").read_text(encoding="latin-1")
         start = source.index("BOOL FO_SaveTree(void)")
@@ -370,7 +467,7 @@ int main(void) {
     def test_root_folder_visibility_preserves_its_identity(self):
         source = (ROOT / "src/YAM_FO.c").read_text(encoding="latin-1")
         start = source.index("BOOL FO_SetFolderTreeVisible(")
-        end = source.index("/// StripMailDir", start)
+        end = source.index("static const enum FolderType localStandardTypes[]", start)
         code = r'''
 #include <assert.h>
 #include <stdint.h>

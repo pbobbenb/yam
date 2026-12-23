@@ -108,6 +108,7 @@ enum ReadHeaderMode
 };
 
 void  MA_ChangeFolder(struct Folder *folder, BOOL set_active);
+void MA_ClearFolderSelection(void);
 void  MA_ExpireIndex(struct Folder *folder);
 struct ExtendedMail *MA_ExamineMail(const struct Folder *folder, const char *file, const BOOL deep);
 void  MA_FreeEMailStruct(struct ExtendedMail *email);

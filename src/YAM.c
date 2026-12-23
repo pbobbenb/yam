@@ -76,6 +76,7 @@
 #include "extrasrc/NewReadArgs.h"
 
 #include "YAM.h"
+#include "YAM_error.h"
 #include "YAM_folderconfig.h"
 #include "YAM_global.h"
 #include "YAM_main.h"
@@ -1737,6 +1738,8 @@ static void InitAfterLogin(void)
 
   SplashProgress(tr(MSG_RebuildIndices), 60);
   MA_RebuildIndexes();
+  if(FO_HideUnconfiguredLocalFolders() == FALSE)
+    ER_NewError(tr(MSG_FO_LAYOUT_FAILED));
 
   SplashProgress(tr(MSG_LOADINGUPDATESTATE), 70);
   LoadUpdateState();

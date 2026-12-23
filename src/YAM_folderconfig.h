@@ -194,6 +194,8 @@ struct Folder * FO_NewFolder(enum FolderType type, const char *path, const char 
 BOOL            FO_SaveConfig(const struct Folder *fo);
 BOOL            FO_SaveTree(void);
 BOOL            FO_SetFolderTreeVisible(struct Folder *folder, BOOL visible);
+BOOL            FO_HideUnconfiguredLocalFolders(void);
+BOOL            FO_ShowHiddenLocalFolders(void);
 void            FO_SetFolderImage(struct Folder *folder);
 void            FO_UpdateTreeStatistics(const struct Folder *folder, const BOOL redraw);
 BOOL            FO_LoadFolderImage(struct Folder *folder);
@@ -202,7 +204,7 @@ BOOL            FO_MoveFolderDir(struct Folder *fo, struct Folder *oldfo);
 
 struct Folder * GetCurrentFolder(void);
 void            SetCurrentFolder(const struct Folder *folder);
-void            ActivateFolder(const struct Folder *fo);
+void            ActivateFolder(struct Folder *fo);
 void            UpdateAllFolderSettings(const struct Config *co);
 char *          BuildFolderPath(char *fullpath, const char *path, size_t fullpathSize);
 int             GenerateFolderID(const struct Folder *folder);

@@ -3377,7 +3377,10 @@ void MA_ArchiveMail(struct Mail *mail)
       struct Folder *this = FO_GetFolderGroup(tr(MSG_MA_ARCHIVE), NULL);
       struct Folder *prev = FO_GetFolderByType(FT_SENT, NULL);
 
-      DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_NListtree_Move, MUIV_NListtree_Move_OldListNode_Root, this->Treenode, MUIV_NListtree_Move_NewListNode_Root, prev->Treenode, MUIF_NONE);
+      DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_NListtree_Move, MUIV_NListtree_Move_OldListNode_Root,
+               this->Treenode, MUIV_NListtree_Move_NewListNode_Root,
+               prev != NULL && prev->Treenode != NULL ? (IPTR)prev->Treenode : (IPTR)MUIV_NListtree_Move_NewTreeNode_Tail,
+               MUIF_NONE);
       saveTree = TRUE;
     }
   }

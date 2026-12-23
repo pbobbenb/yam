@@ -64,6 +64,7 @@
 #include "ImageCache.h"
 #include "Locale.h"
 #include "MailList.h"
+#include "MailServers.h"
 #include "MUIObjects.h"
 #include "Requesters.h"
 #include "Signature.h"
@@ -130,12 +131,18 @@ void SetCurrentFolder(const struct Folder *folder)
 ///
 /// ActivateFolder
 // set the passed folder as the active one
-void ActivateFolder(const struct Folder *fo)
+void ActivateFolder(struct Folder *fo)
 {
   ENTER();
 
   if(fo != NULL)
   {
+    if(fo->hiddenFromTree && FO_SetFolderTreeVisible(fo, TRUE) == FALSE)
+    {
+      E(DBF_FOLDER, "could not display folder '%s'", fo->Name);
+      ER_NewError(tr(MSG_FO_LAYOUT_FAILED));
+      return;
+    }
     // make sure the tree is opened to display it
     DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_NListtree_Open, MUIV_NListtree_Open_ListNode_Parent, fo->Treenode, MUIF_NONE);
 
@@ -889,6 +896,77 @@ BOOL FO_SetFolderTreeVisible(struct Folder *folder, BOOL visible)
   }
 
   set(tree, MUIA_MainFolderListtree_TreeChanged, TRUE);
+  return TRUE;
+}
+
+static const enum FolderType localStandardTypes[] =
+{
+  FT_INCOMING, FT_DRAFTS, FT_OUTGOING, FT_SENT, FT_TRASH, FT_SPAM
+};
+
+BOOL FO_ShowHiddenLocalFolders(void)
+{
+  unsigned int i;
+  BOOL success = TRUE;
+
+  if(IsMainThread() == FALSE)
+    return FALSE;
+  for(i = 0; i < sizeof(localStandardTypes) / sizeof(localStandardTypes[0]); i++)
+  {
+    struct Folder *folder = FO_GetFolderByType(localStandardTypes[i], NULL);
+    if(folder != NULL && folder->hiddenFromTree &&
+       FO_SetFolderTreeVisible(folder, TRUE) == FALSE)
+      success = FALSE;
+  }
+  return success;
+}
+
+BOOL FO_HideUnconfiguredLocalFolders(void)
+{
+  struct MailServerNode *server;
+  struct Folder *folders[sizeof(localStandardTypes) / sizeof(localStandardTypes[0])];
+  unsigned int i;
+  BOOL clear = FALSE;
+
+  if(G->AccountFolderLayout == FALSE)
+    return TRUE;
+  if(IsMainThread() == FALSE)
+    return FALSE;
+
+  IterateList(&C->pop3ServerList, struct MailServerNode *, server)
+    return TRUE;
+  IterateList(&C->imapServerList, struct MailServerNode *, server)
+    return TRUE;
+
+  for(i = 0; i < sizeof(localStandardTypes) / sizeof(localStandardTypes[0]); i++)
+  {
+    struct Folder *folder = FO_GetFolderByType(localStandardTypes[i], NULL);
+    folders[i] = folder;
+    if(folder == NULL)
+    {
+      if(localStandardTypes[i] != FT_SPAM)
+        return TRUE;
+      continue;
+    }
+    if(folder->parent != NULL || isProtectedFolder(folder) ||
+       MA_GetIndex(folder) == FALSE || folder->Total != 0)
+      return TRUE;
+    if(folder == GetCurrentFolder())
+      clear = TRUE;
+  }
+
+  if(clear)
+    MA_ClearFolderSelection();
+  for(i = 0; i < sizeof(localStandardTypes) / sizeof(localStandardTypes[0]); i++)
+  {
+    if(folders[i] != NULL && FO_SetFolderTreeVisible(folders[i], FALSE) == FALSE)
+    {
+      E(DBF_FOLDER, "could not hide empty local folders");
+      if(FO_ShowHiddenLocalFolders() == FALSE)
+        E(DBF_FOLDER, "could not restore local folders");
+      return FALSE;
+    }
+  }
   return TRUE;
 }
 

@@ -10093,6 +10093,10 @@ msgctxt "MSG_FO_SELECT_FOLDER_FIRST (2630//)"
 msgid "Please select a folder first."
 msgstr "Please select a folder first."
 
+msgctxt "MSG_FO_LAYOUT_FAILED (2631//)"
+msgid "YAM could not update the folder tree."
+msgstr "YAM could not update the folder tree."
+
 #. FOLDER
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_WARNING (2598//)"
 msgid "The message was sent, but its copy in the IMAP 'Sent' folder could not be confirmed. Check the server before retrying."

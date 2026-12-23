@@ -848,13 +848,39 @@ void MA_RebuildIndexes(void)
 ///
 
 /*** Private functions ***/
+void MA_ClearFolderSelection(void)
+{
+  struct MA_GUIData *gui = &G->MA->GUI;
+
+  nnset(gui->LT_FOLDERS, MUIA_NListtree_Active, MUIV_NListtree_Active_Off);
+  SetCurrentFolder(NULL);
+  DoMethod(gui->PG_MAILLIST, MUIM_NList_Clear);
+  xset(gui->PG_MAILLIST, MUIA_Disabled, TRUE,
+                         MUIA_NList_Active, MUIV_NList_Active_Off);
+  if(C->QuickSearchBarPos != QSB_POS_OFF)
+    xset(gui->GR_QUICKSEARCHBAR, MUIA_Disabled, TRUE,
+                                  MUIA_QuickSearchBar_AbortSearch, TRUE);
+  if(C->EmbeddedReadPane == TRUE)
+  {
+    DoMethod(gui->MN_EMBEDDEDREADPANE, MUIM_ReadMailGroup_Clear, MUIF_NONE);
+    set(gui->MN_EMBEDDEDREADPANE, MUIA_Disabled, TRUE);
+  }
+  DoMethod(gui->IB_INFOBAR, MUIM_InfoBar_SetFolder, NULL);
+  MA_ChangeSelected(TRUE);
+}
+
 /// MA_ChangeFolder
 //  Changes to another folder
 void MA_ChangeFolder(struct Folder *folder, BOOL set_active)
 {
   struct Folder *current;
+  BOOL hadNoCurrent;
 
   ENTER();
+
+  hadNoCurrent = GetCurrentFolder() == NULL;
+  if(hadNoCurrent && folder != NULL && set_active == TRUE)
+    ActivateFolder(folder);
 
   if((current = GetCurrentFolder()) != NULL)
   {
@@ -863,11 +889,19 @@ void MA_ChangeFolder(struct Folder *folder, BOOL set_active)
     if(folder == NULL)
       folder = current;
     else if(folder == current)
-      folderChanged = FALSE;
+    {
+      if(!hadNoCurrent)
+        folderChanged = FALSE;
+    }
     else if(set_active == TRUE)
     {
       ActivateFolder(folder);
-      current = folder;
+      current = GetCurrentFolder();
+      if(current != folder)
+      {
+        LEAVE();
+        return;
+      }
     }
 
     if(folder != NULL && folderChanged == TRUE)

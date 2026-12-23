@@ -133,6 +133,73 @@ int main(void) {
 '''
         run_c(code)
 
+    def test_selecting_a_folder_after_empty_selection(self):
+        source = (ROOT / "src/YAM_MAf.c").read_text(encoding="latin-1")
+        start = source.index("void MA_ChangeFolder(")
+        end = source.index("/// MA_ConvertOldMailFile", start)
+        code = r'''
+#include <assert.h>
+#include <stddef.h>
+typedef int BOOL;
+struct Folder { int group; };
+struct MA_GUIData {
+  void *MN_EMBEDDEDREADPANE, *PG_MAILLIST, *GR_QUICKSEARCHBAR, *IB_INFOBAR;
+};
+static struct { struct MA_GUIData GUI; } main_window;
+static struct { __typeof__(main_window) *MA; } globals = {&main_window}, *G=&globals;
+static struct { int EmbeddedReadPane, QuickSearchBarPos; } config, *C=&config;
+static struct Folder *current;
+static int fail_activation, activations, displayed;
+#define TRUE 1
+#define FALSE 0
+#define ENTER() ((void)0)
+#define LEAVE() ((void)0)
+#define QSB_POS_OFF 0
+#define MUIM_ReadMailGroup_Clear 1
+#define MUIM_NList_Clear 2
+#define MUIF_NONE 0
+#define MUIA_Disabled 3
+#define MUIA_NList_Active 4
+#define MUIV_NList_Active_Off 5
+#define MUIA_QuickSearchBar_AbortSearch 6
+#define MUIM_InfoBar_SetFolder 7
+#define MUIM_QuickSearchBar_Clear 8
+#define MUIM_MainMailListGroup_DisplayMailsOfFolder 9
+#define isGroupFolder(folder) ((folder)->group)
+static struct Folder *GetCurrentFolder(void) { return current; }
+static void ActivateFolder(struct Folder *folder) {
+  activations++;
+  if(!fail_activation) current=folder;
+}
+static int MA_GetIndex(struct Folder *folder) { (void)folder; return TRUE; }
+static void MA_SetSortFlag(void) {}
+static void MA_ChangeSelected(int force) { (void)force; }
+static int do_method(void *obj, int method, ...) {
+  (void)obj;
+  if(method==MUIM_MainMailListGroup_DisplayMailsOfFolder) displayed++;
+  return 0;
+}
+#define DoMethod(...) do_method(__VA_ARGS__)
+#define xset(...) ((void)0)
+#define set(...) ((void)0)
+''' + source[start:end] + r'''
+int main(void) {
+  struct Folder first={0}, second={0};
+  MA_ChangeFolder(&first,TRUE);
+  assert(current==&first && activations==1 && displayed==1);
+  MA_ChangeFolder(&first,TRUE);
+  assert(activations==1 && displayed==1);
+  fail_activation=1;
+  MA_ChangeFolder(&second,TRUE);
+  assert(current==&first && activations==2 && displayed==1);
+  fail_activation=0;
+  MA_ChangeFolder(&second,TRUE);
+  assert(current==&second && activations==3 && displayed==2);
+  return 0;
+}
+'''
+        run_c(code)
+
 
 if __name__ == "__main__":
     unittest.main()

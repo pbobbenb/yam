@@ -36,6 +36,7 @@
 
 #include "YAM.h"
 #include "YAM_error.h"
+#include "YAM_folderconfig.h"
 
 #include "mui/AddressBookConfigPage.h"
 #include "mui/ConfigPage.h"
@@ -626,6 +627,14 @@ DECLARE(Close) // ULONG how
         {
           D(DBF_CONFIG, "configuration found to be different");
 
+          if(G->AccountFolderLayout && FO_ShowHiddenLocalFolders() == FALSE)
+          {
+            ER_NewError(tr(MSG_FO_LAYOUT_FAILED));
+            if(gotSemaphore == TRUE)
+              ReleaseSemaphore(G->configSemaphore);
+            return 0;
+          }
+
           // check for certain important state changes and do another comparison
           if(CheckConfigDiffs(data->visitedPages) == TRUE)
             configsEqual = CompareConfigs(C, CE);
@@ -660,6 +669,9 @@ DECLARE(Close) // ULONG how
 
         if(configSwapped == TRUE)
           DiscoverNewIMAPAccounts(CE);
+
+        if(FO_HideUnconfiguredLocalFolders() == FALSE)
+          ER_NewError(tr(MSG_FO_LAYOUT_FAILED));
       }
       else if(configsEqual == FALSE)
       {
