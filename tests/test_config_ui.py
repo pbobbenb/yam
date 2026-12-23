@@ -206,7 +206,7 @@ int main(void) {
     def test_missing_incoming_server_does_not_select_another_server(self):
         source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
         start = source.index("static struct MailServerNode *FindIncomingServer(")
-        end = source.index("/// DECLARE(IdentityToGUI)", start)
+        end = source.index("static BOOL IncomingAssignmentLocked(", start)
         implementation = source[start:end]
         harness = r'''
 #include <assert.h>
@@ -889,6 +889,100 @@ int main(void) {
             for text, value in ((catalog, english), (swedish, translation)):
                 self.assertRegex(text, r'msgctxt "%s \(\d+//\)"\s+msgid "%s"\s+msgstr "%s"'
                                  % (key, re.escape(english), re.escape(value)))
+
+    def test_incoming_assignment_lock_and_confirmation(self):
+        source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        start = source.index("static BOOL IncomingAssignmentLocked(")
+        end = source.index("\n///", start)
+        helper = source[start:end]
+        start = source.index("\nDECLARE(UnlockIncoming)\n") + 1
+        end = source.index("\nstatic void EnsureIncomingServerID(", start)
+        implementation = source[start:end]
+        identity = source[source.index("\nDECLARE(IdentityToGUI)\n"):start]
+        self.assertIn("uin == NULL || incomingLocked", identity)
+        self.assertIn("set(data->BT_CHANGE_INCOMING, MUIA_Disabled, !incomingLocked)", identity)
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+#include <stdarg.h>
+typedef int BOOL;
+#define FALSE 0
+#define TRUE 1
+struct UserIdentityNode { int id, incomingServerID; };
+struct MinList { struct UserIdentityNode *identity; };
+struct Config { struct MinList userIdentityList; };
+struct Data { void *LV_IDENTITY; int unlockedIncomingIdentityID; };
+static struct Config config;
+static struct Config *C = &config;
+static struct UserIdentityNode *selected;
+static int answer, refreshes;
+static struct Data *current;
+#define GETDATA struct Data *data = current
+#define DECLARE(name) static int name(void)
+#define MUIM_NList_GetEntry 1
+#define MUIV_NList_GetEntry_Active 0
+#define IdentityToGUI 2
+#define METHOD(name) name
+#define obj NULL
+#define _app(o) NULL
+#define _win(o) NULL
+#define MUIF_NONE 0
+#define MSG_MA_ConfirmReq 0
+#define MSG_YesNoReq2 0
+#define MSG_CO_CHANGE_INCOMING_WARNING 0
+#define tr(x) (x)
+static struct UserIdentityNode *FindUserIdentityByID(const struct MinList *list, int id) {
+  return list->identity && list->identity->id == id ? list->identity : NULL;
+}
+static void DoMethod(void *target, int method, ...) {
+  va_list args;
+  (void)target;
+  va_start(args, method);
+  if(method == MUIM_NList_GetEntry) {
+    (void)va_arg(args, int);
+    *va_arg(args, struct UserIdentityNode **) = selected;
+  } else if(method == IdentityToGUI) refreshes++;
+  va_end(args);
+}
+static int MUI_Request(void *app, void *win, int flags, int title, int buttons, int message) {
+  (void)app; (void)win; (void)flags; (void)title; (void)buttons; (void)message;
+  return answer;
+}
+'''
+        main = r'''
+int main(void) {
+  struct UserIdentityNode saved = {42, 5}, editing = {42, 5}, other = {43, 5};
+  struct Data state = {NULL, 0};
+  current = &state;
+  config.userIdentityList.identity = &saved;
+  selected = &editing;
+  assert(IncomingAssignmentLocked(selected, C, 0));
+  assert(!IncomingAssignmentLocked(NULL, C, 0));
+  assert(!IncomingAssignmentLocked(&other, C, 0));
+  editing.id = 0;
+  assert(!IncomingAssignmentLocked(&editing, C, 0));
+  editing.id = 42; editing.incomingServerID = 0;
+  assert(!IncomingAssignmentLocked(&editing, C, 0));
+  editing.incomingServerID = 5; saved.incomingServerID = 0;
+  assert(!IncomingAssignmentLocked(&editing, C, 0));
+  saved.incomingServerID = 5;
+  answer = 0; UnlockIncoming();
+  assert(state.unlockedIncomingIdentityID == 0 && refreshes == 0);
+  answer = 1; UnlockIncoming();
+  assert(state.unlockedIncomingIdentityID == 42 && refreshes == 1);
+  assert(!IncomingAssignmentLocked(&editing, C, state.unlockedIncomingIdentityID));
+  saved.id = 43;
+  assert(IncomingAssignmentLocked(&other, C, state.unlockedIncomingIdentityID));
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "incoming-lock.c"
+            executable = pathlib.Path(tmp) / "incoming-lock"
+            path.write_text(harness + helper + implementation + main)
+            subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
 
     def test_create_server_opens_matching_tab(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()

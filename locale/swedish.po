@@ -11823,3 +11823,11 @@ msgstr "Port:"
 msgctxt "MSG_CO_SERVER_INFO_SECURITY (2635//)"
 msgid "Connection security:"
 msgstr "Anslutningssäkerhet:"
+
+msgctxt "MSG_CO_CHANGE_INCOMING (2636//)"
+msgid "Change incoming account..."
+msgstr "Ändra inkommande konto..."
+
+msgctxt "MSG_CO_CHANGE_INCOMING_WARNING (2637//)"
+msgid "Changing the incoming account does not move or convert mail. Sent mail settings and the destination for draft uploads may be affected. Continue?"
+msgstr "Att ändra inkommande konto flyttar eller konverterar inte e-post. Inställningar för skickad e-post och destinationen för uppladdade utkast kan påverkas. Fortsätta?"

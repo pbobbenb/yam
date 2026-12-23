@@ -28,7 +28,8 @@ the MUI-based user interface allowed to implement functionality which are common
 * Any number of user-definable folders, which can be compressed and/or encrypted via own passwords set.
 * Hierarchical ordering of folders.
 * Multiuser support. Optionally, address books and other configuration files can be shared.
-* Select a POP3 or IMAP server and an SMTP server for each identity, or create a server from either selector. Incoming server assignments are informational and do not change which accounts receive mail. Existing identities start without an incoming server assigned.
+* Select a POP3 or IMAP server and an SMTP server for each identity, or create a server from either selector. Incoming server assignments do not change which accounts receive mail. Existing identities start without an incoming server assigned.
+  Once settings are applied, an identity's incoming type and server are locked against accidental changes. Use **Change incoming account...** to unlock them after reviewing the warning; this does not move or convert mail.
 * Configure IMAP, POP3 and SMTP servers on separate tabs of the **Shared mail servers** page. The selected server's linked identities, port and connection security are shown below its list.
 * Searchable address book supporting groups and distribution lists.
 * Full POP3 support allowing to check/download mails on startup, on demand or at regular time intervals.

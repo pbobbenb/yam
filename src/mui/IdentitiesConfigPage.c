@@ -70,6 +70,8 @@ struct Data
   Object *CY_INCOMING_TYPE;
   Object *CY_INCOMING_SERVER;
   Object *TX_INCOMING_SERVER;
+  Object *BT_CHANGE_INCOMING;
+  int unlockedIncomingIdentityID;
   Object *LV_IDENTITY;
   Object *BT_IADD;
   Object *BT_IDEL;
@@ -194,6 +196,7 @@ OVERLOAD(OM_NEW)
   Object *CY_INCOMING_TYPE;
   Object *CY_INCOMING_SERVER;
   Object *TX_INCOMING_SERVER;
+  Object *BT_CHANGE_INCOMING;
 
   ENTER();
 
@@ -279,6 +282,9 @@ OVERLOAD(OM_NEW)
               Child, CY_INCOMING_SERVER = MailServerChooserObject,
                 MUIA_MailServerChooser_MailServerList, &CE->pop3ServerList,
               End,
+
+              Child, HSpace(1),
+              Child, BT_CHANGE_INCOMING = MakeButton(tr(MSG_CO_CHANGE_INCOMING)),
 
               Child, Label2(tr(MSG_CO_SERVER_SMTP)),
               Child, CY_IDENTITY_MAILSERVER = MailServerChooserObject,
@@ -484,6 +490,8 @@ OVERLOAD(OM_NEW)
     data->CY_INCOMING_TYPE =           CY_INCOMING_TYPE;
     data->CY_INCOMING_SERVER =         CY_INCOMING_SERVER;
     data->TX_INCOMING_SERVER =         TX_INCOMING_SERVER;
+    data->BT_CHANGE_INCOMING =         BT_CHANGE_INCOMING;
+    data->unlockedIncomingIdentityID = 0;
     data->LV_IDENTITY =                LV_IDENTITY;
     data->BT_IADD =                    BT_IADD;
     data->BT_IDEL =                    BT_IDEL;
@@ -565,6 +573,7 @@ OVERLOAD(OM_NEW)
     DoMethod(ST_IDENTITY_ORGANIZATION,      MUIM_Notify, MUIA_String_Contents,                      MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
     DoMethod(CY_INCOMING_TYPE,             MUIM_Notify, MUIA_Cycle_Active, MUIV_EveryTime, obj, 1, METHOD(IncomingTypeChanged));
     DoMethod(CY_INCOMING_SERVER,           MUIM_Notify, MUIA_Cycle_Active, MUIV_EveryTime, obj, 1, METHOD(IncomingServerChanged));
+    DoMethod(BT_CHANGE_INCOMING,           MUIM_Notify, MUIA_Pressed, FALSE, obj, 1, METHOD(UnlockIncoming));
     DoMethod(CY_IDENTITY_MAILSERVER,       MUIM_Notify, MUIA_Cycle_Active, MUIV_EveryTime, obj, 1, METHOD(SMTPServerChanged));
     DoMethod(CY_IDENTITY_SIGNATURE,         MUIM_Notify, MUIA_Cycle_Active,                         MUIV_EveryTime, obj, 1, METHOD(SignatureChanged));
     DoMethod(ST_IDENTITY_CC,                MUIM_Notify, MUIA_String_Contents,                      MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
@@ -609,6 +618,8 @@ OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
   struct UserIdentityNode *uin;
 
   ENTER();
+
+  data->unlockedIncomingIdentityID = 0;
 
   // clear the lists first
   set(data->LV_IDENTITY, MUIA_NList_Quiet, TRUE);
@@ -704,6 +715,19 @@ static struct MailServerNode *FindIncomingServer(const struct MinList *servers, 
   return NULL;
 }
 
+static BOOL IncomingAssignmentLocked(const struct UserIdentityNode *identity,
+                                     const struct Config *config, int unlockedIdentityID)
+{
+  struct UserIdentityNode *saved;
+
+  if(identity == NULL || identity->id == 0 || identity->incomingServerID == 0 ||
+     identity->id == unlockedIdentityID)
+    return FALSE;
+
+  saved = FindUserIdentityByID(&config->userIdentityList, identity->id);
+  return saved != NULL && saved->incomingServerID != 0;
+}
+
 ///
 /// DECLARE(IdentityToGUI)
 // fills form with data from selected list entry
@@ -711,6 +735,7 @@ DECLARE(IdentityToGUI)
 {
   GETDATA;
   struct UserIdentityNode *uin = NULL;
+  BOOL incomingLocked;
 
   ENTER();
 
@@ -797,9 +822,11 @@ DECLARE(IdentityToGUI)
       nnset(data->CY_IDENTITY_SIGNATURE, MUIA_SignatureChooser_Signature, NULL);
   }
 
+  incomingLocked = IncomingAssignmentLocked(uin, C, data->unlockedIncomingIdentityID);
   set(data->CY_IDENTITY_QUOTEPOS, MUIA_Disabled, uin == NULL || uin->quoteMails == FALSE);
-  set(data->CY_INCOMING_TYPE, MUIA_Disabled, uin == NULL);
-  set(data->CY_INCOMING_SERVER, MUIA_Disabled, uin == NULL);
+  set(data->CY_INCOMING_TYPE, MUIA_Disabled, uin == NULL || incomingLocked);
+  set(data->CY_INCOMING_SERVER, MUIA_Disabled, uin == NULL || incomingLocked);
+  set(data->BT_CHANGE_INCOMING, MUIA_Disabled, !incomingLocked);
   set(data->CY_IDENTITY_MAILSERVER, MUIA_Disabled, uin == NULL);
   set(data->CY_IDENTITY_SIGPOS, MUIA_Disabled, uin == NULL || uin->quotePosition == QPOS_BELOW || uin->quoteMails == FALSE);
 
@@ -821,6 +848,24 @@ DECLARE(IdentityToGUI)
   set(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_Disabled, uin == NULL || uin->saveSentMail == FALSE);
 
   RETURN(0);
+  return 0;
+}
+
+///
+/// DECLARE(UnlockIncoming)
+DECLARE(UnlockIncoming)
+{
+  GETDATA;
+  struct UserIdentityNode *uin = NULL;
+
+  DoMethod(data->LV_IDENTITY, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &uin);
+  if(IncomingAssignmentLocked(uin, C, data->unlockedIncomingIdentityID) &&
+     MUI_Request(_app(obj), _win(obj), MUIF_NONE, tr(MSG_MA_ConfirmReq),
+                 tr(MSG_YesNoReq2), tr(MSG_CO_CHANGE_INCOMING_WARNING)) != 0)
+  {
+    data->unlockedIncomingIdentityID = uin->id;
+    DoMethod(obj, METHOD(IdentityToGUI));
+  }
   return 0;
 }
 

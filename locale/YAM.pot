@@ -10190,3 +10190,11 @@ msgstr "Port:"
 msgctxt "MSG_CO_SERVER_INFO_SECURITY (2635//)"
 msgid "Connection security:"
 msgstr "Connection security:"
+
+msgctxt "MSG_CO_CHANGE_INCOMING (2636//)"
+msgid "Change incoming account..."
+msgstr "Change incoming account..."
+
+msgctxt "MSG_CO_CHANGE_INCOMING_WARNING (2637//)"
+msgid "Changing the incoming account does not move or convert mail. Sent mail settings and the destination for draft uploads may be affected. Continue?"
+msgstr "Changing the incoming account does not move or convert mail. Sent mail settings and the destination for draft uploads may be affected. Continue?"
