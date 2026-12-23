@@ -75,6 +75,7 @@
 #include "Debug.h"
 
 #define LATEST_FOLDER_VERSION 3
+#define LOCAL_FOLDER_GROUP_KEY "YAM_LOCAL_FOLDERS_V1"
 
 // According to the folder types we define the corresponding
 // default folder names. Please note that order and length IS important here.
@@ -904,68 +905,246 @@ static const enum FolderType localStandardTypes[] =
   FT_INCOMING, FT_DRAFTS, FT_OUTGOING, FT_SENT, FT_TRASH, FT_SPAM
 };
 
+static struct Folder *FO_GetLocalFolderGroup(void)
+{
+  struct FolderNode *node;
+  struct Folder *group = NULL;
+
+  LockFolderListShared(G->folders);
+  ForEachFolderNode(G->folders, node)
+  {
+    if(isGroupFolder(node->folder) &&
+       strcmp(node->folder->imapAccountKey, LOCAL_FOLDER_GROUP_KEY) == 0)
+    {
+      group = node->folder;
+      break;
+    }
+  }
+  UnlockFolderList(G->folders);
+  return group;
+}
+
+static struct Folder *FO_CreateLocalFolderGroup(void)
+{
+  struct Folder *group = calloc(1, sizeof(*group));
+  struct FolderNode *node;
+
+  if(group == NULL)
+    return NULL;
+
+  InitFolder(group, FT_GROUP);
+  strlcpy(group->Name, tr(MSG_FO_LOCAL_FOLDERS), sizeof(group->Name));
+  strlcpy(group->imapAccountKey, LOCAL_FOLDER_GROUP_KEY, sizeof(group->imapAccountKey));
+
+  LockFolderList(G->folders);
+  node = AddNewFolderNode(G->folders, group);
+  UnlockFolderList(G->folders);
+  if(node == NULL)
+  {
+    FreeFolder(group);
+    return NULL;
+  }
+
+  group->self = node;
+  group->Treenode = (struct MUI_NListtree_TreeNode *)DoMethod(G->MA->GUI.LT_FOLDERS,
+    MUIM_NListtree_Insert, group->Name, node, MUIV_NListtree_Insert_ListNode_Root,
+    MUIV_NListtree_Insert_PrevNode_Tail, TNF_LIST | TNF_OPEN);
+  if(group->Treenode == NULL)
+  {
+    LockFolderList(G->folders);
+    RemoveFolderNode(G->folders, node);
+    UnlockFolderList(G->folders);
+    DeleteFolderNode(node);
+    FreeFolder(group);
+    return NULL;
+  }
+
+  return group;
+}
+
+static BOOL FO_MoveLocalFolder(struct Folder *folder, struct Folder *group, BOOL grouped)
+{
+  Object *tree = G->MA->GUI.LT_FOLDERS;
+
+  if(grouped)
+  {
+    if(group->hiddenFromTree && FO_SetFolderTreeVisible(group, TRUE) == FALSE)
+      return FALSE;
+    if(folder->parent == group->self)
+      return TRUE;
+    if(folder->parent != NULL)
+      return FALSE;
+    if(folder->hiddenFromTree && FO_SetFolderTreeVisible(folder, TRUE) == FALSE)
+      return FALSE;
+    DoMethod(tree, MUIM_NListtree_Move, MUIV_NListtree_Move_OldListNode_Root,
+      folder->Treenode, group->Treenode, MUIV_NListtree_Move_NewTreeNode_Tail, MUIF_NONE);
+    return folder->parent == group->self;
+  }
+
+  if(folder->parent == group->self)
+  {
+    DoMethod(tree, MUIM_NListtree_Move, group->Treenode, folder->Treenode,
+      MUIV_NListtree_Move_NewListNode_Root, MUIV_NListtree_Move_NewTreeNode_Tail, MUIF_NONE);
+    if(folder->parent != NULL)
+      return FALSE;
+  }
+  else if(folder->parent != NULL)
+    return FALSE;
+
+  return folder->hiddenFromTree == FALSE || FO_SetFolderTreeVisible(folder, TRUE);
+}
+
 BOOL FO_ShowHiddenLocalFolders(void)
 {
+  struct Folder *group;
   unsigned int i;
-  BOOL success = TRUE;
+  BOOL changed = FALSE;
 
   if(IsMainThread() == FALSE)
     return FALSE;
+  group = FO_GetLocalFolderGroup();
   for(i = 0; i < sizeof(localStandardTypes) / sizeof(localStandardTypes[0]); i++)
   {
     struct Folder *folder = FO_GetFolderByType(localStandardTypes[i], NULL);
-    if(folder != NULL && folder->hiddenFromTree &&
-       FO_SetFolderTreeVisible(folder, TRUE) == FALSE)
-      success = FALSE;
+    if(folder != NULL && folder->parent == NULL && folder->hiddenFromTree)
+    {
+      if(FO_SetFolderTreeVisible(folder, TRUE) == FALSE)
+      {
+        E(DBF_FOLDER, "restore local folder failed: %s", folder->Name);
+        return FALSE;
+      }
+      changed = TRUE;
+    }
+    if(folder != NULL && group != NULL && folder->parent == group->self)
+    {
+      if(FO_MoveLocalFolder(folder, group, FALSE) == FALSE)
+      {
+        E(DBF_FOLDER, "ungroup local folder failed: %s", folder->Name);
+        return FALSE;
+      }
+      changed = TRUE;
+    }
   }
-  return success;
+  if(group != NULL && group->parent == NULL && group->hiddenFromTree == FALSE &&
+     DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_NListtree_GetEntry, group->Treenode,
+       MUIV_NListtree_GetEntry_Position_Head, MUIF_NONE) == 0)
+  {
+    if(GetCurrentFolder() == group ||
+       (struct MUI_NListtree_TreeNode *)xget(G->MA->GUI.LT_FOLDERS, MUIA_NListtree_Active) == group->Treenode)
+      MA_ClearFolderSelection();
+    if(FO_SetFolderTreeVisible(group, FALSE) == FALSE)
+    {
+      E(DBF_FOLDER, "hide local folder group failed");
+      return FALSE;
+    }
+    changed = TRUE;
+  }
+  return changed == FALSE || FO_SaveTree();
 }
 
 BOOL FO_HideUnconfiguredLocalFolders(void)
 {
   struct MailServerNode *server;
   struct Folder *folders[sizeof(localStandardTypes) / sizeof(localStandardTypes[0])];
+  struct Folder *group;
   unsigned int i;
-  BOOL clear = FALSE;
+  BOOL hasMail = FALSE;
+  BOOL changed = FALSE;
 
   if(G->AccountFolderLayout == FALSE)
-    return TRUE;
+    return FO_ShowHiddenLocalFolders();
   if(IsMainThread() == FALSE)
     return FALSE;
 
   IterateList(&C->pop3ServerList, struct MailServerNode *, server)
-    return TRUE;
+    return FO_ShowHiddenLocalFolders();
 
+  group = FO_GetLocalFolderGroup();
   for(i = 0; i < sizeof(localStandardTypes) / sizeof(localStandardTypes[0]); i++)
   {
     struct Folder *folder = FO_GetFolderByType(localStandardTypes[i], NULL);
     folders[i] = folder;
-    if(folder == NULL)
-    {
-      if(localStandardTypes[i] != FT_SPAM)
-        return TRUE;
+    if(folder == NULL || (folder->parent != NULL &&
+       (group == NULL || folder->parent != group->self)))
       continue;
-    }
-    if(folder->parent != NULL || isProtectedFolder(folder) ||
-       MA_GetIndex(folder) == FALSE || folder->Total != 0)
-      return TRUE;
-    if(folder == GetCurrentFolder())
-      clear = TRUE;
+    if(MA_GetIndex(folder) != FALSE && folder->Total > 0)
+      hasMail = TRUE;
   }
 
-  if(clear)
-    MA_ClearFolderSelection();
+  group = FO_GetLocalFolderGroup();
+  if(hasMail && group == NULL && (group = FO_CreateLocalFolderGroup()) == NULL)
+    return FALSE;
+
   for(i = 0; i < sizeof(localStandardTypes) / sizeof(localStandardTypes[0]); i++)
   {
-    if(folders[i] != NULL && FO_SetFolderTreeVisible(folders[i], FALSE) == FALSE)
+    struct Folder *folder = folders[i];
+    BOOL indexed;
+    BOOL show;
+
+    if(folder == NULL || (folder->parent != NULL &&
+       (group == NULL || folder->parent != group->self)))
+      continue;
+
+    indexed = MA_GetIndex(folder);
+    show = isProtectedFolder(folder) || indexed == FALSE || folder->Total > 0;
+    if(show && hasMail)
     {
-      E(DBF_FOLDER, "could not hide empty local folders");
-      if(FO_ShowHiddenLocalFolders() == FALSE)
-        E(DBF_FOLDER, "could not restore local folders");
-      return FALSE;
+      BOOL needsMove = folder->parent != group->self || group->hiddenFromTree ||
+                       folder->hiddenFromTree;
+      if(FO_MoveLocalFolder(folder, group, TRUE) == FALSE)
+        goto failure;
+      changed = changed || needsMove;
+    }
+    else
+    {
+      if(group != NULL && folder->parent == group->self)
+      {
+        if(FO_MoveLocalFolder(folder, group, FALSE) == FALSE)
+          goto failure;
+        changed = TRUE;
+      }
+      if(show)
+      {
+        if(folder->hiddenFromTree)
+        {
+          if(FO_SetFolderTreeVisible(folder, TRUE) == FALSE)
+            goto failure;
+          changed = TRUE;
+        }
+      }
+      else if(folder->hiddenFromTree == FALSE)
+      {
+        if(folder == GetCurrentFolder() ||
+           (struct MUI_NListtree_TreeNode *)xget(G->MA->GUI.LT_FOLDERS, MUIA_NListtree_Active) == folder->Treenode)
+          MA_ClearFolderSelection();
+        if(FO_SetFolderTreeVisible(folder, FALSE) == FALSE)
+        {
+          E(DBF_FOLDER, "could not hide empty local folders");
+          goto failure;
+        }
+        changed = TRUE;
+      }
     }
   }
-  return TRUE;
+
+  if(group != NULL && group->parent == NULL && group->hiddenFromTree == FALSE &&
+     DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_NListtree_GetEntry, group->Treenode,
+       MUIV_NListtree_GetEntry_Position_Head, MUIF_NONE) == 0)
+  {
+    if(GetCurrentFolder() == group ||
+       (struct MUI_NListtree_TreeNode *)xget(G->MA->GUI.LT_FOLDERS, MUIA_NListtree_Active) == group->Treenode)
+      MA_ClearFolderSelection();
+    if(FO_SetFolderTreeVisible(group, FALSE) == FALSE)
+      goto failure;
+    changed = TRUE;
+  }
+
+  return changed == FALSE || FO_SaveTree();
+
+failure:
+  if(FO_ShowHiddenLocalFolders() == FALSE)
+    E(DBF_FOLDER, "could not restore local folders after a tree update failure");
+  return FALSE;
 }
 
 ///
@@ -1540,7 +1719,8 @@ static BOOL FO_SaveHiddenFolders(FILE *fh)
   ForEachFolderNode(G->folders, node)
   {
     const struct Folder *folder = node->folder;
-    if(folder->hiddenFromTree)
+    if(folder->hiddenFromTree &&
+       strcmp(folder->imapAccountKey, LOCAL_FOLDER_GROUP_KEY) != 0)
     {
       if(folder->Treenode != NULL || folder->parent != NULL)
       {

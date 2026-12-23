@@ -4939,7 +4939,9 @@ void DisplayStatistics(struct Folder *fo, BOOL updateAppIcon)
     {
       D(DBF_GUI, "updating statistics for folder '%s', appicon %ld", fo->Name, updateAppIcon);
 
-      if(fo->hiddenFromTree && fo->Total > 0 && FO_ShowHiddenLocalFolders() == FALSE)
+      if((fo->Type == FT_INCOMING || fo->Type == FT_DRAFTS || fo->Type == FT_OUTGOING ||
+          fo->Type == FT_SENT || fo->Type == FT_TRASH || fo->Type == FT_SPAM) &&
+         FO_HideUnconfiguredLocalFolders() == FALSE)
         ER_NewError(tr(MSG_FO_LAYOUT_FAILED));
 
       // update the folder image

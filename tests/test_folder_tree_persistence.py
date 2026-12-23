@@ -16,24 +16,113 @@ class FolderTreePersistenceTest(unittest.TestCase):
         end = source.index("/// StripMailDir", start)
         code = r'''
 #include <assert.h>
+#include <stdarg.h>
 #include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 typedef int BOOL;
+typedef long IPTR;
+typedef void Object;
 #define TRUE 1
 #define FALSE 0
 #define E(...) ((void)0)
-enum FolderType { FT_INCOMING, FT_DRAFTS, FT_OUTGOING, FT_SENT, FT_TRASH, FT_SPAM, FT_NUM };
-struct Folder { int hiddenFromTree, Total, protected, indexOK; void *parent; };
+enum FolderType { FT_INCOMING, FT_DRAFTS, FT_OUTGOING, FT_SENT, FT_TRASH, FT_SPAM, FT_NUM, FT_GROUP };
+struct Folder;
+struct FolderNode { struct FolderNode *next; struct Folder *folder; };
+struct MUI_NListtree_TreeNode {
+  struct FolderNode *tn_User;
+  unsigned int children;
+};
+struct Folder {
+  enum FolderType Type;
+  int hiddenFromTree, Total, protected, indexOK;
+  char Name[64], imapAccountKey[64];
+  struct FolderNode *parent, *self;
+  struct MUI_NListtree_TreeNode *Treenode;
+};
 struct MailServerNode { struct MailServerNode *next; };
 struct List { struct MailServerNode *first; };
-static struct { int AccountFolderLayout; } globals, *G=&globals;
+struct MainWindow { struct { Object *LT_FOLDERS; } GUI; };
+static struct MainWindow main_window;
+static struct { int AccountFolderLayout; struct FolderNode *folders; struct MainWindow *MA; } globals={0,NULL,&main_window}, *G=&globals;
 static struct { struct List pop3ServerList, imapServerList; } config, *C=&config;
 static struct Folder folders[FT_NUM], *current;
 static int main_thread=1, fail_hide=-1, fail_restore=-1, clears, absent=-1;
+static int save_calls;
+static struct MUI_NListtree_TreeNode *active;
+#define LOCAL_FOLDER_GROUP_KEY "YAM_LOCAL_FOLDERS_V1"
+#define SIZE_NAME 64
+#define MUIF_NONE 0
+#define TNF_LIST 1
+#define TNF_OPEN 2
+#define MUIM_NListtree_Insert 1
+#define MUIM_NListtree_Move 2
+#define MUIM_NListtree_GetEntry 3
+#define MUIA_NListtree_Active 4
+#define MUIV_NListtree_Insert_ListNode_Root NULL
+#define MUIV_NListtree_Insert_PrevNode_Tail NULL
+#define MUIV_NListtree_Move_OldListNode_Root NULL
+#define MUIV_NListtree_Move_NewListNode_Root NULL
+#define MUIV_NListtree_Move_NewTreeNode_Tail (-1)
+#define MUIV_NListtree_GetEntry_Position_Head 0
+#define ForEachFolderNode(list, node) for((node)=(list); (node)!=NULL; (node)=(node)->next)
 #define IterateList(list, type, server) \
   for((server)=(list)->first; (server)!=NULL; (server)=(server)->next)
 #define isProtectedFolder(folder) ((folder)->protected)
+#define isGroupFolder(folder) ((folder)->Type == FT_GROUP)
+#define LockFolderList(list) ((void)0)
+#define UnlockFolderList(list) ((void)0)
+#define LockFolderListShared(list) ((void)0)
+#define UnlockFolderList(list) ((void)0)
+#define tr(id) "Local folders"
+static size_t strlcpy(char *dest, const char *src, size_t size) {
+  size_t len=strlen(src);
+  if(size) { size_t n=len<size-1 ? len : size-1; memcpy(dest,src,n); dest[n]=0; }
+  return len;
+}
 static int IsMainThread(void) { return main_thread; }
+static struct FolderNode *AddNewFolderNode(struct FolderNode *list, struct Folder *folder) {
+  struct FolderNode *node=calloc(1,sizeof(*node)), **tail=&G->folders;
+  (void)list; assert(node); node->folder=folder;
+  while(*tail) tail=&(*tail)->next;
+  *tail=node; return node;
+}
+static void RemoveFolderNode(struct FolderNode *list, struct FolderNode *node) {
+  struct FolderNode **link=&G->folders; (void)list;
+  while(*link && *link!=node) link=&(*link)->next;
+  assert(*link==node); *link=node->next;
+}
+static void DeleteFolderNode(struct FolderNode *node) { free(node); }
+static void InitFolder(struct Folder *folder, enum FolderType type) { folder->Type=type; }
+static void FreeFolder(struct Folder *folder) { free(folder); }
+static IPTR DoMethod(Object *obj, int method, ...) {
+  va_list ap; struct MUI_NListtree_TreeNode *node;
+  (void)obj; va_start(ap,method);
+  if(method==MUIM_NListtree_Insert) {
+    struct FolderNode *user;
+    (void)va_arg(ap,const char *);
+    user=va_arg(ap,struct FolderNode *);
+    node=calloc(1,sizeof(*node)); assert(node); node->tn_User=user;
+    va_end(ap); return (IPTR)node;
+  }
+  if(method==MUIM_NListtree_Move) {
+    struct MUI_NListtree_TreeNode *oldParent=va_arg(ap,struct MUI_NListtree_TreeNode *);
+    node=va_arg(ap,struct MUI_NListtree_TreeNode *);
+    struct MUI_NListtree_TreeNode *newParent=va_arg(ap,struct MUI_NListtree_TreeNode *);
+    if(oldParent) { assert(oldParent->children>0); oldParent->children--; }
+    if(newParent) newParent->children++;
+    node->tn_User->folder->parent=newParent ? newParent->tn_User : NULL;
+    va_end(ap); return TRUE;
+  }
+  if(method==MUIM_NListtree_GetEntry) {
+    node=va_arg(ap,struct MUI_NListtree_TreeNode *);
+    (void)va_arg(ap,int); (void)va_arg(ap,int);
+    va_end(ap); return node->children ? 1 : 0;
+  }
+  va_end(ap); return 0;
+}
+static IPTR xget(Object *obj, int attr) { (void)obj; assert(attr==MUIA_NListtree_Active); return (IPTR)active; }
 static struct Folder *FO_GetFolderByType(enum FolderType type, int *pos) {
   assert(pos == NULL);
   return (int)type == absent ? NULL : &folders[type];
@@ -41,29 +130,49 @@ static struct Folder *FO_GetFolderByType(enum FolderType type, int *pos) {
 static int MA_GetIndex(struct Folder *folder) { return folder->indexOK; }
 static struct Folder *GetCurrentFolder(void) { return current; }
 static void MA_ClearFolderSelection(void) { current=NULL; clears++; }
+static BOOL FO_SaveTree(void) { save_calls++; return TRUE; }
 static int FO_SetFolderTreeVisible(struct Folder *folder, int visible) {
-  int id=(int)(folder-folders);
-  if((!visible && id==fail_hide) || (visible && id==fail_restore))
+  int id=-1, i;
+  for(i=0;i<FT_NUM;i++) if(folder==&folders[i]) id=i;
+  if(id>=0 && ((!visible && id==fail_hide) || (visible && id==fail_restore)))
+    return FALSE;
+  if(visible && folder->Treenode==NULL) {
+    folder->Treenode=calloc(1,sizeof(*folder->Treenode));
+    assert(folder->Treenode); folder->Treenode->tn_User=folder->self;
+  }
+  if(!visible && folder->Type==FT_GROUP && folder->Treenode->children)
     return FALSE;
   folder->hiddenFromTree=!visible;
+  if(!visible) folder->Treenode=NULL;
   return TRUE;
 }
 ''' + source[start:end] + r'''
 static void reset(void) {
   int i;
+  struct FolderNode *node;
+  while(G->folders) { node=G->folders; G->folders=node->next; free(node); }
   memset(folders,0,sizeof(folders));
-  for(i=0;i<FT_NUM;i++) folders[i].indexOK=1;
+  memset(&main_window,0,sizeof(main_window));
+  G->MA=&main_window; G->folders=NULL;
+  for(i=0;i<FT_NUM;i++) {
+    folders[i].Type=(enum FolderType)i;
+    folders[i].indexOK=1;
+    folders[i].self=AddNewFolderNode(G->folders,&folders[i]);
+    folders[i].Treenode=calloc(1,sizeof(*folders[i].Treenode));
+    assert(folders[i].Treenode); folders[i].Treenode->tn_User=folders[i].self;
+  }
   G->AccountFolderLayout=1;
   C->pop3ServerList.first=C->imapServerList.first=NULL;
   current=&folders[FT_INCOMING];
-  main_thread=1; fail_hide=fail_restore=absent=-1; clears=0;
+  main_thread=1; fail_hide=fail_restore=absent=-1; clears=0; save_calls=0; active=NULL;
 }
 static void all_visible(void) {
   int i; for(i=0;i<FT_NUM;i++) assert(!folders[i].hiddenFromTree);
 }
 int main(void) {
   struct MailServerNode account={NULL};
-  int i;
+  struct FolderNode *node;
+  int i, saved;
   reset(); G->AccountFolderLayout=0;
   assert(FO_HideUnconfiguredLocalFolders()); all_visible(); assert(!clears);
   reset(); C->pop3ServerList.first=&account;
@@ -73,15 +182,41 @@ int main(void) {
   for(i=0;i<FT_NUM;i++) assert(folders[i].hiddenFromTree);
   assert(clears==1 && !current);
   reset(); folders[FT_SENT].Total=1;
-  assert(FO_HideUnconfiguredLocalFolders()); all_visible();
+  assert(FO_HideUnconfiguredLocalFolders());
+  for(i=0;i<FT_NUM;i++) assert(folders[i].hiddenFromTree == (i!=FT_SENT));
+  for(node=G->folders;node;node=node->next)
+    if(node->folder->Type==FT_GROUP && !strcmp(node->folder->imapAccountKey,LOCAL_FOLDER_GROUP_KEY))
+      break;
+  assert(node && folders[FT_SENT].parent==node && node->folder->Treenode->children==1);
+  folders[FT_DRAFTS].Total=1;
+  assert(FO_HideUnconfiguredLocalFolders());
+  assert(folders[FT_DRAFTS].parent==node && node->folder->Treenode->children==2);
+  saved=save_calls;
+  assert(FO_HideUnconfiguredLocalFolders());
+  assert(save_calls==saved);
+  folders[FT_SENT].Total=folders[FT_DRAFTS].Total=0;
+  assert(FO_HideUnconfiguredLocalFolders());
+  assert(node->folder->hiddenFromTree && node->folder->Treenode==NULL);
+  for(i=0;i<FT_NUM;i++) assert(folders[i].hiddenFromTree);
+  assert(FO_ShowHiddenLocalFolders()); all_visible();
   reset(); folders[FT_DRAFTS].indexOK=0;
-  assert(FO_HideUnconfiguredLocalFolders()); all_visible();
+  assert(FO_HideUnconfiguredLocalFolders());
+  assert(!folders[FT_DRAFTS].hiddenFromTree && folders[FT_INCOMING].hiddenFromTree);
   reset(); folders[FT_OUTGOING].protected=1;
-  assert(FO_HideUnconfiguredLocalFolders()); all_visible();
+  assert(FO_HideUnconfiguredLocalFolders());
+  assert(!folders[FT_OUTGOING].hiddenFromTree && folders[FT_INCOMING].hiddenFromTree);
+  reset(); folders[FT_INCOMING].protected=1; folders[FT_INCOMING].Total=1;
+  assert(FO_HideUnconfiguredLocalFolders());
+  for(node=G->folders;node;node=node->next)
+    if(node->folder->Type==FT_GROUP && !strcmp(node->folder->imapAccountKey,LOCAL_FOLDER_GROUP_KEY))
+      break;
+  assert(node && folders[FT_INCOMING].parent==node);
   reset(); absent=FT_DRAFTS;
-  assert(FO_HideUnconfiguredLocalFolders()); all_visible();
-  reset(); folders[FT_TRASH].parent=&folders[FT_TRASH];
-  assert(FO_HideUnconfiguredLocalFolders()); all_visible();
+  assert(FO_HideUnconfiguredLocalFolders());
+  assert(folders[FT_INCOMING].hiddenFromTree);
+  reset(); folders[FT_TRASH].parent=folders[FT_TRASH].self;
+  assert(FO_HideUnconfiguredLocalFolders());
+  assert(!folders[FT_TRASH].hiddenFromTree && folders[FT_INCOMING].hiddenFromTree);
   reset(); assert(FO_HideUnconfiguredLocalFolders()); assert(clears==1 && !current);
   for(i=0;i<FT_NUM;i++) assert(folders[i].hiddenFromTree);
   assert(FO_ShowHiddenLocalFolders()); all_visible();
@@ -354,6 +489,7 @@ typedef int BOOL;
 #define TRUE 1
 #define FALSE 0
 #define W(...) ((void)0)
+#define LOCAL_FOLDER_GROUP_KEY "YAM_LOCAL_FOLDERS_V1"
 #define isGroupFolder(f) ((f)->group)
 struct Folder {
   const char *Name, *Path;
@@ -375,8 +511,10 @@ int main(void) {
   struct Folder local = {.Name="Drafts", .Path="drafts", .ID=42, .hiddenFromTree=1};
   struct Folder account = {.Name="Account", .imapAccountKey="account-key",
                            .imapAccountDir="account-dir", .group=1, .hiddenFromTree=1};
+  struct Folder localGroup = {.Name="Local folders", .imapAccountKey=LOCAL_FOLDER_GROUP_KEY,
+                              .group=1, .hiddenFromTree=1};
   struct Folder visible = {.Name="Inbox", .Path="account/INBOX", .ID=43};
-  struct FolderNode c={NULL,&visible}, b={&c,&account}, a={&b,&local};
+  struct FolderNode d={NULL,&visible}, c={&d,&localGroup}, b={&c,&account}, a={&b,&local};
   char text[512];
   size_t size;
   FILE *fh = tmpfile();
