@@ -69,7 +69,9 @@ int main(void) {
   reset(); C->pop3ServerList.first=&account;
   assert(FO_HideUnconfiguredLocalFolders()); all_visible();
   reset(); C->imapServerList.first=&account;
-  assert(FO_HideUnconfiguredLocalFolders()); all_visible();
+  assert(FO_HideUnconfiguredLocalFolders());
+  for(i=0;i<FT_NUM;i++) assert(folders[i].hiddenFromTree);
+  assert(clears==1 && !current);
   reset(); folders[FT_SENT].Total=1;
   assert(FO_HideUnconfiguredLocalFolders()); all_visible();
   reset(); folders[FT_DRAFTS].indexOK=0;

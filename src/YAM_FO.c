@@ -935,8 +935,6 @@ BOOL FO_HideUnconfiguredLocalFolders(void)
 
   IterateList(&C->pop3ServerList, struct MailServerNode *, server)
     return TRUE;
-  IterateList(&C->imapServerList, struct MailServerNode *, server)
-    return TRUE;
 
   for(i = 0; i < sizeof(localStandardTypes) / sizeof(localStandardTypes[0]); i++)
   {

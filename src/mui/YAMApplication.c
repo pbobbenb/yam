@@ -958,6 +958,166 @@ static struct Folder *EnsureIMAPGroup(const char *key, const char *name, struct 
   return group;
 }
 
+static BOOL IsFolderBelowIMAPAccount(const struct Folder *folder, const struct Folder *account)
+{
+  const struct FolderNode *parent = folder->parent;
+
+  while(parent != NULL)
+  {
+    if(parent == account->self)
+      return TRUE;
+    parent = parent->folder->parent;
+  }
+  return FALSE;
+}
+
+static BOOL MoveIMAPAccountFolders(struct Folder *account, BOOL grouped)
+{
+  Object *tree = G->MA->GUI.LT_FOLDERS;
+  struct FolderNode *fnode;
+  BOOL changed = FALSE;
+
+  if(account == NULL || account->imapAccountDir[0] == '\0')
+    return TRUE;
+
+  LockFolderListShared(G->folders);
+  ForEachFolderNode(G->folders, fnode)
+  {
+    struct Folder *folder = fnode->folder;
+    if(folder != account && IsFolderBelowIMAPAccount(folder, account))
+    {
+      if(isGroupFolder(folder))
+        strlcpy(folder->imapAccountDir, account->imapAccountDir, sizeof(folder->imapAccountDir));
+      else if(folder->imapMailbox[0] != '\0' &&
+              strcmp(folder->imapAccountKey, account->imapAccountKey) == 0 &&
+              folder->imapAccountDir[0] == '\0')
+      {
+        strlcpy(folder->imapAccountDir, account->imapAccountDir, sizeof(folder->imapAccountDir));
+        if(FO_SaveConfig(folder) == FALSE)
+        {
+          folder->imapAccountDir[0] = '\0';
+          UnlockFolderList(G->folders);
+          return FALSE;
+        }
+      }
+    }
+  }
+  UnlockFolderList(G->folders);
+
+  if(grouped)
+  {
+    int position = 0;
+    if(account->hiddenFromTree && FO_SetFolderTreeVisible(account, TRUE) == FALSE)
+      return FALSE;
+    for(;;)
+    {
+      struct MUI_NListtree_TreeNode *node =
+        (struct MUI_NListtree_TreeNode *)DoMethod(tree, MUIM_NListtree_GetEntry,
+          MUIV_NListtree_GetEntry_ListNode_Root, position, MUIF_NONE);
+      struct FolderNode *user;
+      struct Folder *folder;
+
+      if(node == NULL)
+        break;
+      user = (struct FolderNode *)node->tn_User;
+      folder = user != NULL ? user->folder : NULL;
+      if(folder != NULL && folder != account && folder->parent == NULL &&
+         strcmp(folder->imapAccountDir, account->imapAccountDir) == 0)
+      {
+        DoMethod(tree, MUIM_NListtree_Move, MUIV_NListtree_Move_OldListNode_Root,
+          node, account->Treenode, MUIV_NListtree_Move_NewTreeNode_Tail, MUIF_NONE);
+        if(folder->parent != account->self)
+          return FALSE;
+        changed = TRUE;
+      }
+      else
+        position++;
+    }
+  }
+  else if(account->hiddenFromTree == FALSE)
+  {
+    struct MUI_NListtree_TreeNode *active =
+      (struct MUI_NListtree_TreeNode *)xget(tree, MUIA_NListtree_Active);
+    if(GetCurrentFolder() == account || active == account->Treenode)
+      MA_ClearFolderSelection();
+
+    for(;;)
+    {
+      struct MUI_NListtree_TreeNode *node =
+        (struct MUI_NListtree_TreeNode *)DoMethod(tree, MUIM_NListtree_GetEntry,
+          account->Treenode, MUIV_NListtree_GetEntry_Position_Head,
+          MUIV_NListtree_GetEntry_Flag_SameLevel);
+      if(node == NULL)
+        break;
+      DoMethod(tree, MUIM_NListtree_Move, account->Treenode, node,
+        MUIV_NListtree_Move_NewListNode_Root, MUIV_NListtree_Move_NewTreeNode_Tail, MUIF_NONE);
+      if(((struct FolderNode *)node->tn_User)->folder->parent != NULL)
+        return FALSE;
+      changed = TRUE;
+    }
+    if(FO_SetFolderTreeVisible(account, FALSE) == FALSE)
+      return FALSE;
+    changed = TRUE;
+  }
+
+  if(changed)
+  {
+    set(tree, MUIA_MainFolderListtree_TreeChanged, TRUE);
+    return FO_SaveTree();
+  }
+  return TRUE;
+}
+
+static BOOL UpdateIMAPAccountFolderTree(BOOL flattenSingleAccount)
+{
+  struct MailServerNode *server;
+  struct MailServerNode *onlyServer = NULL;
+  unsigned int activeCount = 0;
+  BOOL grouped = TRUE;
+
+  if(G->AccountFolderLayout == FALSE)
+    return TRUE;
+
+  IterateList(&C->imapServerList, struct MailServerNode *, server)
+  {
+    if(isServerActive(server))
+    {
+      activeCount++;
+      onlyServer = server;
+    }
+  }
+  if(activeCount == 0)
+    return TRUE;
+  if(flattenSingleAccount && activeCount == 1)
+    grouped = FALSE;
+
+  if(grouped)
+  {
+    IterateList(&C->imapServerList, struct MailServerNode *, server)
+    {
+      if(isServerActive(server))
+      {
+        char key[SIZE_PATHFILE], name[SIZE_NAME];
+        struct Folder *account;
+        BuildIMAPFolderNames(server, "", key, sizeof(key), name, sizeof(name));
+        account = FindIMAPGroup(key);
+        if(account != NULL && MoveIMAPAccountFolders(account, TRUE) == FALSE)
+          return FALSE;
+      }
+    }
+  }
+  else
+  {
+    char key[SIZE_PATHFILE], name[SIZE_NAME];
+    struct Folder *account;
+    BuildIMAPFolderNames(onlyServer, "", key, sizeof(key), name, sizeof(name));
+    account = FindIMAPGroup(key);
+    if(account != NULL && MoveIMAPAccountFolders(account, FALSE) == FALSE)
+      return FALSE;
+  }
+  return TRUE;
+}
+
 // Decode IMAP modified UTF-7 into UTF-8; mailbox identifiers remain unchanged.
 static BOOL DecodeIMAPMailboxUTF8(const char *src, char *dst, size_t size)
 {
@@ -1165,6 +1325,7 @@ static BOOL PlaceIMAPFolder(struct Folder *folder, struct Folder *account, struc
 static BOOL IMAPDirInUse(const char *dir)
 {
   struct FolderNode *fnode;
+  struct MailServerNode *server;
   BOOL used = FALSE;
   int i;
 
@@ -1177,12 +1338,25 @@ static BOOL IMAPDirInUse(const char *dir)
   LockFolderListShared(G->folders);
   ForEachFolderNode(G->folders, fnode)
   {
-    if((isGroupFolder(fnode->folder) && stricmp(fnode->folder->imapAccountDir, dir) == 0) ||
-       stricmp(fnode->folder->Path, dir) == 0)
+    if(isGroupFolder(fnode->folder) && stricmp(fnode->folder->imapAccountDir, dir) == 0)
     {
-      used = TRUE;
-      break;
+      IterateList(&C->imapServerList, struct MailServerNode *, server)
+      {
+        char accountKey[SIZE_PATHFILE], name[SIZE_NAME];
+        BuildIMAPFolderNames(server, "", accountKey, sizeof(accountKey), name, sizeof(name));
+        if(strcmp(accountKey, fnode->folder->imapAccountKey) == 0)
+        {
+          used = TRUE;
+          break;
+        }
+      }
+      if(used)
+        break;
     }
+    if(stricmp(fnode->folder->Path, dir) == 0)
+      used = TRUE;
+    if(used)
+      break;
   }
   UnlockFolderList(G->folders);
 
@@ -1376,6 +1550,7 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
     }
     if((group = EnsureIMAPGroup(path, displayName, group)) == NULL)
       goto out;
+    strlcpy(group->imapAccountDir, account->imapAccountDir, sizeof(group->imapAccountDir));
     if(strcmp(group->Name, component) == 0 && strcmp(group->Name, displayName) != 0)
     {
       strlcpy(group->Name, displayName, sizeof(group->Name));
@@ -1547,6 +1722,16 @@ OVERLOAD(MUIM_ThreadFinished)
 DECLARE(ProcessIMAPSyncRequest) // struct IMAPSyncRequest *request
 {
   return ProcessIMAPSyncRequest(msg->request);
+}
+
+///
+/// DECLARE(UpdateIMAPAccountFolderTree)
+DECLARE(UpdateIMAPAccountFolderTree) // ULONG flattenSingleAccount
+{
+  BOOL success = UpdateIMAPAccountFolderTree(msg->flattenSingleAccount);
+  if(success == FALSE)
+    ER_NewError(tr(MSG_FO_LAYOUT_FAILED));
+  return success;
 }
 
 ///

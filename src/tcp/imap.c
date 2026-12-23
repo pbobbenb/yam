@@ -6318,6 +6318,10 @@ static BOOL ProcessIMAPMailboxes(struct MailServerNode *msn, BOOL download)
 
   ENTER();
 
+  if(G->AccountFolderLayout &&
+     PushMethodOnStackWait(G->App, 2, MUIM_YAMApplication_UpdateIMAPAccountFolderTree, FALSE) == FALSE)
+    return FALSE;
+
   if((conn = ConnectToIMAPServer(msn, &commandNumber)) != NULL &&
      SendIMAPCommand(conn, &commandNumber, "LIST \"\" \"*\"", FALSE, CollectMailbox, &mailboxes) == TRUE)
   {
@@ -6347,6 +6351,10 @@ static BOOL ProcessIMAPMailboxes(struct MailServerNode *msn, BOOL download)
 
   if(conn != NULL)
     DeleteConnection(conn);
+
+  if(G->AccountFolderLayout &&
+     PushMethodOnStackWait(G->App, 2, MUIM_YAMApplication_UpdateIMAPAccountFolderTree, TRUE) == FALSE)
+    success = FALSE;
 
   D(DBF_NET, "IMAP mailbox %s for '%s' %s", download ? "synchronization" : "discovery",
     msn != NULL ? msn->hostname : "(null)", success == TRUE ? "succeeded" : "failed");

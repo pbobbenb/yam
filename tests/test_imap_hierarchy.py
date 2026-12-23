@@ -26,6 +26,213 @@ def run_c(source):
 
 
 class IMAPHierarchyTest(unittest.TestCase):
+    def test_account_folder_tree_flattens_and_regroups_without_losing_hierarchy(self):
+        source = (ROOT / "src/mui/YAMApplication.c").read_text()
+        code = section(source, "static BOOL IsFolderBelowIMAPAccount(",
+                       "// Decode IMAP modified UTF-7")
+        harness = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+typedef int BOOL;
+typedef long IPTR;
+typedef unsigned long ULONG;
+typedef struct Tree Object;
+#define TRUE 1
+#define FALSE 0
+#define MUIF_NONE 0
+#define TNF_LIST 1
+#define TNF_OPEN 2
+#define MUIM_NListtree_GetEntry 1
+#define MUIM_NListtree_Move 2
+#define MUIV_NListtree_GetEntry_ListNode_Root NULL
+#define MUIV_NListtree_GetEntry_Position_Head 0
+#define MUIV_NListtree_GetEntry_Flag_SameLevel 1
+#define MUIV_NListtree_Move_OldListNode_Root NULL
+#define MUIV_NListtree_Move_NewListNode_Root NULL
+#define MUIV_NListtree_Move_NewTreeNode_Tail (-1)
+#define MUIA_NListtree_Active 1
+#define MUIA_MainFolderListtree_TreeChanged 2
+#define SIZE_PATHFILE 128
+#define SIZE_NAME 64
+#define isGroupFolder(folder) ((folder)->group)
+#define ForEachFolderNode(list, node) for((node)=(list); (node)!=NULL; (node)=(node)->next)
+#define IterateList(list, type, node) for((node)=(list)->first; (node)!=NULL; (node)=(node)->next)
+#define isServerActive(server) ((server)!=NULL)
+#define LockFolderListShared(list) ((void)0)
+#define UnlockFolderList(list) ((void)0)
+#define set(...) ((void)0)
+#define E(...) ((void)0)
+static size_t strlcpy(char *dest, const char *src, size_t size) {
+  size_t len = strlen(src);
+  if (size) { size_t n = len < size - 1 ? len : size - 1; memcpy(dest, src, n); dest[n] = 0; }
+  return len;
+}
+struct Folder;
+struct FolderNode { struct FolderNode *next; struct Folder *folder; };
+#define TreeNode MUI_NListtree_TreeNode
+struct MUI_NListtree_TreeNode {
+  struct FolderNode *tn_User;
+  struct TreeNode *parent, *child, *next;
+};
+struct Tree { struct TreeNode *root; };
+struct Folder {
+  int group, hiddenFromTree;
+  char imapAccountDir[32], imapAccountKey[32], imapMailbox[32];
+  struct FolderNode *parent, *self;
+  struct TreeNode *Treenode;
+};
+struct MailServerNode { char hostname[32]; struct MailServerNode *next; };
+struct ServerList { struct MailServerNode *first; };
+struct MainWindow { struct { Object *LT_FOLDERS; } GUI; };
+struct Global { struct FolderNode *folders; struct MainWindow *MA; int AccountFolderLayout; };
+static struct { struct ServerList imapServerList; } config, *C=&config;
+static struct Tree tree;
+static struct MainWindow main_window;
+static struct Global global={NULL,&main_window,0}, *G=&global;
+static struct Folder *current;
+static struct TreeNode *active;
+static BOOL saveTree=TRUE, saveConfig=TRUE;
+static int saveCalls;
+static void BuildIMAPFolderNames(const struct MailServerNode *server, const char *mailbox,
+                                 char *path, size_t pathSize, char *name, size_t nameSize) {
+  snprintf(path, pathSize, "key:%s%s%s", server->hostname, *mailbox ? ":" : "", mailbox);
+  snprintf(name, nameSize, "%s", mailbox);
+}
+static struct Folder *FindIMAPGroup(const char *key) {
+  struct FolderNode *node;
+  ForEachFolderNode(G->folders, node)
+    if(isGroupFolder(node->folder) && !strcmp(node->folder->imapAccountKey,key))
+      return node->folder;
+  return NULL;
+}
+static struct FolderNode *AddFolder(struct Folder *folder) {
+  struct FolderNode *node=calloc(1,sizeof(*node)), **tail=&G->folders;
+  assert(node); node->folder=folder; folder->self=node;
+  while(*tail) tail=&(*tail)->next;
+  *tail=node; return node;
+}
+static struct TreeNode *AddNode(struct TreeNode *parent, struct Folder *folder) {
+  struct TreeNode *node=calloc(1,sizeof(*node)), **tail;
+  assert(node); node->tn_User=folder->self; node->parent=parent;
+  folder->Treenode=node; folder->parent=parent ? parent->tn_User : NULL;
+  tail=parent ? &parent->child : &tree.root;
+  while(*tail) tail=&(*tail)->next;
+  *tail=node; return node;
+}
+static IPTR DoMethod(void *obj, int method, ...) {
+  va_list ap; struct TreeNode *list, *node;
+  (void)obj; va_start(ap,method);
+  if(method==MUIM_NListtree_GetEntry) {
+    list=va_arg(ap,struct TreeNode *);
+    if(list==NULL) list=(struct TreeNode *)&tree;
+    {
+      int position=va_arg(ap,int);
+      node=list==(struct TreeNode *)&tree ? tree.root : list->child;
+      while(node && position-- > 0) node=node->next;
+    }
+    va_end(ap); return (IPTR)node;
+  }
+  if(method==MUIM_NListtree_Move) {
+    struct TreeNode *oldParent=va_arg(ap,struct TreeNode *);
+    node=va_arg(ap,struct TreeNode *);
+    struct TreeNode *newParent=va_arg(ap,struct TreeNode *);
+    struct TreeNode **link=oldParent ? &oldParent->child : &tree.root;
+    while(*link && *link!=node) link=&(*link)->next;
+    assert(*link==node); *link=node->next;
+    node->parent=newParent; node->next=NULL;
+    link=newParent ? &newParent->child : &tree.root;
+    while(*link) link=&(*link)->next;
+    *link=node;
+    node->tn_User->folder->parent=newParent ? newParent->tn_User : NULL;
+    va_end(ap); return TRUE;
+  }
+  va_end(ap); return 0;
+}
+static IPTR xget(Object *obj, int attr) { (void)obj; assert(attr==MUIA_NListtree_Active); return (IPTR)active; }
+static struct Folder *GetCurrentFolder(void) { return current; }
+static void MA_ClearFolderSelection(void) { current=NULL; active=NULL; }
+static BOOL FO_SaveConfig(struct Folder *folder) { (void)folder; return saveConfig; }
+static BOOL FO_SaveTree(void) { saveCalls++; return saveTree; }
+static BOOL FO_SetFolderTreeVisible(struct Folder *folder, BOOL visible) {
+  if(visible) {
+    if(!folder->hiddenFromTree) return folder->Treenode!=NULL;
+    if(folder->Treenode) return FALSE;
+    AddNode(NULL,folder); folder->hiddenFromTree=FALSE;
+  } else {
+    struct TreeNode **link=&tree.root;
+    if(folder->hiddenFromTree) return folder->Treenode==NULL;
+    if(folder->Treenode->child) return FALSE;
+    while(*link && *link!=folder->Treenode) link=&(*link)->next;
+    assert(*link==folder->Treenode); *link=folder->Treenode->next;
+    folder->Treenode=NULL; folder->hiddenFromTree=TRUE;
+  }
+  return TRUE;
+}
+'''
+        main = r'''
+int main(void) {
+  struct Folder account={.group=1}, inbox={0}, hierarchy={.group=1},
+    child={0}, foreign={0}, local={0}, secondAccount={.group=1};
+  struct MailServerNode server1={"host1",NULL}, server2={"host2",NULL};
+  struct TreeNode *accountNode, *hierarchyNode, *childNode;
+  strcpy(account.imapAccountDir,"imap-one");
+  strcpy(account.imapAccountKey,"key:host1");
+  strcpy(inbox.imapAccountDir,"imap-one");
+  strcpy(inbox.imapAccountKey,"key:host1");
+  strcpy(inbox.imapMailbox,"INBOX");
+  strcpy(child.imapAccountDir,"imap-one");
+  strcpy(child.imapAccountKey,"key:host1");
+  strcpy(child.imapMailbox,"Archive/Child");
+  strcpy(foreign.imapAccountDir,"imap-two");
+  AddFolder(&account); accountNode=AddNode(NULL,&account);
+  AddFolder(&inbox); AddNode(accountNode,&inbox);
+  AddFolder(&hierarchy); hierarchyNode=AddNode(accountNode,&hierarchy);
+  AddFolder(&child); childNode=AddNode(hierarchyNode,&child);
+  AddFolder(&foreign); AddNode(NULL,&foreign);
+  AddFolder(&local); AddNode(NULL,&local);
+  assert(MoveIMAPAccountFolders(&account,FALSE));
+  assert(account.hiddenFromTree && account.Treenode==NULL);
+  assert(inbox.parent==NULL && inbox.Treenode!=NULL);
+  assert(hierarchy.parent==NULL && hierarchy.Treenode==hierarchyNode);
+  assert(child.parent==hierarchy.self && child.Treenode==childNode);
+  assert(foreign.parent==NULL && local.parent==NULL);
+  assert(!strcmp(hierarchy.imapAccountDir,"imap-one"));
+  assert(MoveIMAPAccountFolders(&account,TRUE));
+  assert(!account.hiddenFromTree && account.Treenode!=NULL);
+  assert(inbox.parent==account.self && hierarchy.parent==account.self);
+  assert(child.parent==hierarchy.self && foreign.parent==NULL && local.parent==NULL);
+  assert(MoveIMAPAccountFolders(&account,TRUE));
+  assert(inbox.parent==account.self && hierarchy.parent==account.self);
+  assert(saveCalls>=2);
+  assert(MoveIMAPAccountFolders(&account,TRUE));
+  saveConfig=FALSE;
+  inbox.imapAccountDir[0]='\0';
+  inbox.parent=account.self;
+  inbox.Treenode->parent=account.Treenode;
+  assert(!MoveIMAPAccountFolders(&account,FALSE));
+  assert(inbox.imapAccountDir[0]=='\0');
+  saveConfig=TRUE;
+  assert(MoveIMAPAccountFolders(&account,TRUE));
+  G->AccountFolderLayout=TRUE;
+  C->imapServerList.first=&server1;
+  assert(UpdateIMAPAccountFolderTree(TRUE));
+  assert(account.hiddenFromTree && inbox.parent==NULL && hierarchy.parent==NULL);
+  strcpy(secondAccount.imapAccountDir,"imap-two");
+  strcpy(secondAccount.imapAccountKey,"key:host2");
+  AddFolder(&secondAccount); AddNode(NULL,&secondAccount);
+  server1.next=&server2;
+  assert(UpdateIMAPAccountFolderTree(FALSE));
+  assert(!account.hiddenFromTree && inbox.parent==account.self && hierarchy.parent==account.self);
+  assert(foreign.parent==secondAccount.self);
+  return 0;
+}
+'''
+        run_c(harness + code + main)
+
     def test_modified_utf7_mailbox_decoding(self):
         source = (ROOT / "src/mui/YAMApplication.c").read_text()
         code = section(source, "static BOOL DecodeIMAPMailboxUTF8(",
@@ -154,8 +361,10 @@ int main(void) {
 
     def test_existing_mailboxes_are_reused_and_nested(self):
         source = (ROOT / "src/mui/YAMApplication.c").read_text()
-        code = section(source, "static struct Folder *FindIMAPGroup(",
-                       "///\n/// OVERLOAD(MUIM_ThreadFinished)")
+        code = (section(source, "static struct Folder *FindIMAPGroup(",
+                        "static BOOL IsFolderBelowIMAPAccount(") +
+                section(source, "static BOOL DecodeIMAPMailboxUTF8(",
+                        "///\n/// OVERLOAD(MUIM_ThreadFinished)"))
         imap = (ROOT / "src/tcp/imap.c").read_text()
         path_code = section(imap, "// make a string safe for use as one directory name",
                             "///\n// restore the previous checkpoint")
@@ -204,9 +413,9 @@ static const char *translations[] = { "Inkorg", "Utkast", "Skickat", "Papperskor
 #define tr(id) translations[id]
 struct Folder;
 struct FolderNode { struct FolderNode *next; struct Folder *folder; };
-struct MUI_NListtree_TreeNode { struct FolderNode *user; };
+struct MUI_NListtree_TreeNode { struct FolderNode *tn_User; };
 struct Folder {
-  int ID, type, marker, imageUpdates, imapEditing;
+  int ID, type, marker, imageUpdates, imapEditing, hiddenFromTree;
   enum FolderType imapIconType;
   char Name[SIZE_NAME], Path[SIZE_PATHFILE], Fullpath[SIZE_PATHFILE], imapAccountKey[40], imapAccountDir[SIZE_FILE];
   char imapMailbox[SIZE_PATHFILE];
@@ -214,15 +423,20 @@ struct Folder {
   struct FolderNode *self, *parent;
   struct MUI_NListtree_TreeNode *Treenode;
 };
-struct MailServerNode { char description[30], hostname[30]; };
+struct MailServerNode { char description[30], hostname[30]; struct MailServerNode *next; };
+struct ServerList { struct MailServerNode *first; };
+#define IterateList(list, type, node) for((node)=(list)->first; (node)!=NULL; (node)=(node)->next)
+#define isServerActive(server) ((server)!=NULL)
 enum FType { FT_X };
 static const char *const FolderName[FT_NUM] = { "incoming", "sent", NULL };
 static char renamed_from[SIZE_PATHFILE], renamed_to[SIZE_PATHFILE];
 struct Msg { const struct MailServerNode *msn; const char *mailbox; unsigned long delimiter, kind; };
-struct Global { struct FolderNode *folders; struct { struct { void *LT_FOLDERS; } GUI; } *MA; void *localCodeset; };
-static struct Global global;
+struct MainWindow { struct { void *LT_FOLDERS; } GUI; };
+struct Global { struct FolderNode *folders; struct MainWindow *MA; void *localCodeset; };
+static struct MainWindow main_window;
+static struct Global global={NULL,&main_window,NULL};
 static struct Global *G = &global;
-static struct { int MapForeignChars; } config, *C = &config;
+static struct { int MapForeignChars; struct ServerList imapServerList; } config, *C = &config;
 #define CSA_Source 1
 #define CSA_DestCodeset 2
 #define CSA_MapForeignChars 3
@@ -275,7 +489,7 @@ static IPTR DoMethod(void *obj, int method, ...) {
     struct FolderNode *n;
     (void)va_arg(ap, const char *);
     n = va_arg(ap, struct FolderNode *);
-    tn = calloc(1, sizeof(*tn)); assert(tn); tn->user = n;
+    tn = calloc(1, sizeof(*tn)); assert(tn);     tn->tn_User = n;
     va_end(ap); return (IPTR)tn;
   }
   if (method == MUIM_NListtree_Move) {
@@ -283,7 +497,7 @@ static IPTR DoMethod(void *obj, int method, ...) {
     (void)va_arg(ap, void *);
     tn = va_arg(ap, struct MUI_NListtree_TreeNode *);
     parent = va_arg(ap, struct MUI_NListtree_TreeNode *);
-    tn->user->folder->parent = parent->user;
+    tn->tn_User->folder->parent = parent->tn_User;
   }
   va_end(ap); return 1;
 }
@@ -316,7 +530,7 @@ static BOOL FO_CreateFolder(int type, const char *path, const char *name) {
   BuildFolderPath(f->Fullpath, path, sizeof(f->Fullpath));
   n = AddNewFolderNode(G->folders, f); f->self = n;
   f->Treenode = calloc(1, sizeof(*f->Treenode)); assert(f->Treenode);
-  f->Treenode->user = n; return TRUE;
+  f->Treenode->tn_User = n; return TRUE;
 }
 static int fail_save;
 static enum FolderType saved_icon_type;
@@ -332,11 +546,12 @@ static void FO_UpdateTreeStatistics(struct Folder *f, BOOL b) { (void)f; (void)b
 '''
         main = r'''
 int main(void) {
-  struct MailServerNode server = { "Account", "host" };
+  struct MailServerNode server = { "Account", "host", NULL };
   struct Msg msg = { &server, "Arkiv", '.', IMAP_MAILBOX_OTHER };
   struct Folder *account, *arkiv, *fau, *group, *nested, *custom, *inbox;
   static struct { struct { void *LT_FOLDERS; } GUI; } main_window;
-  G->MA = (void *)&main_window;
+  G->MA = (struct MainWindow *)&main_window;
+  C->imapServerList.first=&server;
   arkiv = (struct Folder *)EnsureIMAPFolder(&msg); assert(arkiv);
   assert(arkiv->ID == 100);
   arkiv->marker = 123;
@@ -498,10 +713,13 @@ int main(void) {
   assert(EnsureIMAPAccountDir(&server, account));
   assert(!strcmp(account->imapAccountDir, "Account"));
   {
-    struct MailServerNode longserver = { "abcdefghijklmnopqrstuvwxyz123", "host" };
+    struct MailServerNode longserver = { "abcdefghijklmnopqrstuvwxyz123", "host", NULL };
     struct Folder *one = EnsureIMAPGroup("long-one", "One", NULL);
     struct Folder *two = EnsureIMAPGroup("long-two", "Two", NULL);
-    assert(one && two && EnsureIMAPAccountDir(&longserver, one));
+    assert(one && two);
+    strcpy(one->imapAccountKey, "key:");
+    strcpy(two->imapAccountKey, "key:");
+    assert(EnsureIMAPAccountDir(&longserver, one));
     assert(EnsureIMAPAccountDir(&longserver, two));
     assert(strlen(one->imapAccountDir) == 25 && strlen(two->imapAccountDir) <= 30);
     assert(strcmp(one->imapAccountDir, two->imapAccountDir));
