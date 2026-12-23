@@ -2185,6 +2185,51 @@ enum NewMailMode CheckNewMailQualifier(const enum NewMailMode mode, const ULONG 
 ///
 /// MA_DeleteMessage
 //  Deletes selected messages
+static void MA_DiscardIMAPDraftList(struct MailList *mlist)
+{
+  struct MailNode *mnode;
+
+  ForEachMailNode(mlist, mnode)
+  {
+    struct Mail *mail = mnode->mail;
+    struct IMAPDraftDiscardTarget target;
+    enum LocalDraftDiscardResult result;
+
+    if(mail == NULL || mail->Folder == NULL)
+      continue;
+    if(IsIMAPMailUploadInProgress(mail))
+    {
+      ER_NewError(tr(MSG_CO_IMAP_UPLOAD_STATUS_BUSY), mail->Folder->Name);
+      continue;
+    }
+    if(IsIMAPMailMoveInProgress(mail))
+    {
+      ER_NewError(tr(MSG_CO_IMAP_MOVE_STATUS_BUSY), mail->Folder->Name);
+      continue;
+    }
+
+    result = PrepareLocalDraftDiscard(mail, &target);
+    if(result == LOCAL_DRAFT_DISCARD_READY)
+      MA_DeleteSingle(mail, DELF_AT_ONCE);
+    else if(result == LOCAL_DRAFT_DISCARD_REMOTE)
+    {
+      char draftKey[18];
+      strlcpy(draftKey, mail->MailFile, sizeof(draftKey));
+      if(DoAction(G->App, TA_DiscardIMAPDraft,
+                  TT_DiscardIMAPDraft_FolderID, target.folderID,
+                  TT_DiscardIMAPDraft_TrashFolderID, target.trashFolderID,
+                  TT_DiscardIMAPDraft_Mailbox, target.mailbox,
+                  TT_DiscardIMAPDraft_TrashMailbox, target.trashMailbox,
+                  TT_DiscardIMAPDraft_DraftKey, draftKey,
+                  TT_DiscardIMAPDraft_AccountKey, target.accountKey,
+                  TAG_DONE) == NULL)
+        ER_NewError(tr(MSG_WR_IMAP_DRAFT_DISCARD_FAILED));
+    }
+    else
+      ER_NewError(tr(MSG_WR_IMAP_DRAFT_DISCARD_FAILED));
+  }
+}
+
 void MA_DeleteMessage(BOOL delatonce, BOOL force)
 {
   struct Folder *delfolder;
@@ -2227,7 +2272,14 @@ void MA_DeleteMessage(BOOL delatonce, BOOL force)
 
         if(folder != NULL && folder->imapMailbox[0] != '\0')
         {
-          if(delatonce == TRUE || C->RemoveAtOnce == TRUE || folder->imapIconType == FT_TRASH)
+          if(IMAP_DRAFT_UPLOADS_ENABLED == TRUE && isDraftsFolder(folder))
+          {
+            MA_DiscardIMAPDraftList(mlist);
+            DeleteMailList(mlist);
+            LEAVE();
+            return;
+          }
+          else if(delatonce == TRUE || C->RemoveAtOnce == TRUE || folder->imapIconType == FT_TRASH)
             ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), folder->Name);
           else
           {

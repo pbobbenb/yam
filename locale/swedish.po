@@ -11684,8 +11684,8 @@ msgid "Server draft uploads are temporarily unavailable. This draft was saved lo
 msgstr "Uppladdning av utkast till servern är tillfälligt otillgänglig. Utkastet sparades endast lokalt."
 
 msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_WARNING (2623//)"
-msgid "YAM could not confirm the server draft upload. Check the server before retrying."
-msgstr "YAM kunde inte bekräfta uppladdningen av utkastet till servern. Kontrollera servern innan du försöker igen."
+msgid "YAM could not confirm the server draft upload. The upload does not delete the local draft. Check the server before retrying."
+msgstr "YAM kunde inte bekräfta uppladdningen av utkastet till servern. Uppladdningen tar inte bort det lokala utkastet. Kontrollera servern innan du försöker igen."
 
 msgctxt "MSG_CO_IMAP_DRAFT_EDIT_COPY (2624//)"
 msgid "This server draft will be opened as a new editable copy. Sending the copy will not change or remove the server draft. Continue?"

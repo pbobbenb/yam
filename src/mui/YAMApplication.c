@@ -1507,6 +1507,42 @@ out:
 }
 
 ///
+/// OVERLOAD(MUIM_ThreadFinished)
+OVERLOAD(MUIM_ThreadFinished)
+{
+  struct MUIP_ThreadFinished *tf = (struct MUIP_ThreadFinished *)msg;
+
+  if(tf->action == TA_DiscardIMAPDraft)
+  {
+    int folderID = GetTagData(TT_DiscardIMAPDraft_FolderID, 0, tf->actionTags);
+    const char *draftKey = (const char *)GetTagData(TT_DiscardIMAPDraft_DraftKey,
+                                                     (IPTR)NULL, tf->actionTags);
+    struct Folder *folder = folderID != 0 ? FindFolderByID(G->folders, folderID) : NULL;
+
+    if(tf->result == TRUE && folder != NULL && isDraftsFolder(folder) && draftKey != NULL)
+    {
+      struct MailNode *node;
+
+      LockMailListShared(folder->messages);
+      node = FindMailByFilename(folder->messages, draftKey);
+      if(node != NULL)
+      {
+        ReferenceMail(node->mail);
+        UnlockMailList(folder->messages);
+        MA_DeleteSingle(node->mail, DELF_AT_ONCE);
+        DereferenceMail(node->mail);
+      }
+      else
+        UnlockMailList(folder->messages);
+    }
+    else if(tf->result != TRUE)
+      ER_NewError(tr(MSG_WR_IMAP_DRAFT_DISCARD_FAILED));
+    return 0;
+  }
+  return DoSuperMethodA(cl, obj, msg);
+}
+
+///
 /// DECLARE(ProcessIMAPSyncRequest)
 DECLARE(ProcessIMAPSyncRequest) // struct IMAPSyncRequest *request
 {

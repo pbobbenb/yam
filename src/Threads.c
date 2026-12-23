@@ -411,8 +411,19 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
           {
             matched = TRUE;
             result = SyncIMAPFolder(msn, mailbox, delimiter, folderID);
-            if(result == TRUE)
-              ProcessPendingIMAPDraftUploads(msn, mailbox, folderID);
+            if(result == TRUE && IMAP_DRAFT_UPLOADS_ENABLED == TRUE)
+            {
+              enum IMAPUploadExecutionStatus draftResult =
+                ProcessPendingIMAPDraftUploads(msn, mailbox, folderID);
+              if(draftResult != IMAP_UPLOAD_EXECUTION_FINISHED &&
+                 draftResult != IMAP_UPLOAD_FOLDER_BUSY)
+              {
+                if(pollToken == 0)
+                  ER_NewError(tr(MSG_CO_IMAP_DRAFT_UPLOAD_WARNING));
+                else
+                  W(DBF_THREAD, "automatic IMAP draft upload failed");
+              }
+            }
             if(result != TRUE && result != IMAP_SYNC_BUSY && pollToken == 0)
               ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), msn->hostname);
             else if(result != TRUE && result != IMAP_SYNC_BUSY)

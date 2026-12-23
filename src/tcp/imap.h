@@ -66,6 +66,19 @@ enum IMAPDraftUploadReadiness
   IMAP_DRAFT_UPLOAD_ALREADY_CONFIRMED
 };
 
+struct IMAPDraftDiscardTarget
+{
+  int folderID, trashFolderID;
+  char mailbox[SIZE_PATHFILE], trashMailbox[SIZE_PATHFILE], accountKey[SIZE_PATHFILE];
+};
+
+enum LocalDraftDiscardResult
+{
+  LOCAL_DRAFT_DISCARD_ERROR,
+  LOCAL_DRAFT_DISCARD_READY,
+  LOCAL_DRAFT_DISCARD_REMOTE
+};
+
 struct IMAPUploadRecord
 {
   struct IMAPUploadRecord *next;
@@ -310,6 +323,8 @@ enum IMAPDraftDiscardStatus InspectIMAPDraftDiscard(
     const struct IMAPUploadQueue *queue, const char *draftKey,
     const struct IMAPUploadRecord **candidate,
     const struct IMAPUploadRecord **latest);
+enum LocalDraftDiscardResult PrepareLocalDraftDiscard(
+    const struct Mail *draftMail, struct IMAPDraftDiscardTarget *target);
 BOOL IsIMAPDraftSnapshotName(const char *filename);
 // Worker-side discard: verifies the local snapshot and candidate server copy,
 // then moves only the server copy to Trash and reports success.

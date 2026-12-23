@@ -14,6 +14,10 @@ class IMAPUploadQueueTest(unittest.TestCase):
         source = (ROOT / "src/tcp/imap.c").read_text()
         code = source[source.index("static BOOL ValidIMAPUploadRecord("):
                       source.index("// Copy an unpacked message")]
+        if "enum LocalDraftDiscardResult PrepareLocalDraftDiscard(" in code:
+            prepare = code.index("enum LocalDraftDiscardResult PrepareLocalDraftDiscard(")
+            save_move = code.index("static BOOL SaveUncertainIMAPDraftMove(", prepare)
+            code = code[:prepare] + code[save_move:]
         harness = r'''
 #include <assert.h>
 #include <ctype.h>

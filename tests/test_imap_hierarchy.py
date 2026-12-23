@@ -155,7 +155,7 @@ int main(void) {
     def test_existing_mailboxes_are_reused_and_nested(self):
         source = (ROOT / "src/mui/YAMApplication.c").read_text()
         code = section(source, "static struct Folder *FindIMAPGroup(",
-                       "///\n/// DECLARE(ProcessIMAPSyncRequest)")
+                       "///\n/// OVERLOAD(MUIM_ThreadFinished)")
         imap = (ROOT / "src/tcp/imap.c").read_text()
         path_code = section(imap, "// make a string safe for use as one directory name",
                             "///\n// restore the previous checkpoint")

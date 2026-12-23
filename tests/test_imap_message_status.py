@@ -10,10 +10,28 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPMessageStatusTest(unittest.TestCase):
+    def test_local_draft_list_delete_uses_discard_workflow(self):
+        source = (ROOT / "src/YAM_MA.c").read_text()
+        helper = source[source.index("static void MA_DiscardIMAPDraftList("):
+                        source.index("void MA_DeleteMessage(", source.index("static void MA_DiscardIMAPDraftList("))]
+        self.assertIn("PrepareLocalDraftDiscard(mail, &target)", helper)
+        self.assertIn("LOCAL_DRAFT_DISCARD_READY", helper)
+        self.assertIn("LOCAL_DRAFT_DISCARD_REMOTE", helper)
+        self.assertIn("TA_DiscardIMAPDraft", helper)
+
+        application = (ROOT / "src/mui/YAMApplication.c").read_text()
+        callback_start = application.index("OVERLOAD(MUIM_ThreadFinished)")
+        callback = application[callback_start:
+                               application.index("DECLARE(ProcessIMAPSyncRequest)",
+                                                 callback_start)]
+        self.assertIn("tf->action == TA_DiscardIMAPDraft", callback)
+        self.assertIn("MA_DeleteSingle(node->mail, DELF_AT_ONCE)", callback)
+        self.assertIn("MSG_WR_IMAP_DRAFT_DISCARD_FAILED", callback)
+
     def test_discard_checks_all_account_journals_before_cancelling(self):
-        source = (ROOT / "src/mui/WriteWindow.c").read_text()
-        start = source.index("struct IMAPDraftDiscardTarget\n")
-        end = source.index("static APTR QueueIMAPDraftDiscard(", start)
+        source = (ROOT / "src/tcp/imap.c").read_text()
+        start = source.index("enum LocalDraftDiscardResult PrepareLocalDraftDiscard(\n")
+        end = source.index("static BOOL SaveUncertainIMAPDraftMove(", start)
         harness = r'''
 #include <assert.h>
 #include <stdio.h>
@@ -35,6 +53,13 @@ enum IMAPDraftCancellationResult { IMAP_DRAFT_CANCEL_ERROR, IMAP_DRAFT_CANCEL_NO
                                    IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE, IMAP_DRAFT_CANCEL_REMOTE_REMAINS };
 enum IMAPDraftDiscardStatus { IMAP_DRAFT_DISCARD_BLOCKED, IMAP_DRAFT_DISCARD_NOT_FOUND,
                               IMAP_DRAFT_DISCARD_NO_REMOTE, IMAP_DRAFT_DISCARD_CANDIDATE };
+enum LocalDraftDiscardResult { LOCAL_DRAFT_DISCARD_ERROR,
+                              LOCAL_DRAFT_DISCARD_READY,
+                              LOCAL_DRAFT_DISCARD_REMOTE };
+struct IMAPDraftDiscardTarget {
+  int folderID, trashFolderID;
+  char mailbox[128], trashMailbox[128], accountKey[128];
+};
 struct IMAPUploadRecord {
   struct IMAPUploadRecord *next; char draftKey[18];
   enum IMAPUploadPhase phase; unsigned long previousUid, uid;

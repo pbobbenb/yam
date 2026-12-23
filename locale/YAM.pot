@@ -10062,8 +10062,8 @@ msgid "Server draft uploads are temporarily unavailable. This draft was saved lo
 msgstr "Server draft uploads are temporarily unavailable. This draft was saved locally only."
 
 msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_WARNING (2623//)"
-msgid "YAM could not confirm the server draft upload. Check the server before retrying."
-msgstr "YAM could not confirm the server draft upload. Check the server before retrying."
+msgid "YAM could not confirm the server draft upload. The upload does not delete the local draft. Check the server before retrying."
+msgstr "YAM could not confirm the server draft upload. The upload does not delete the local draft. Check the server before retrying."
 
 msgctxt "MSG_CO_IMAP_DRAFT_EDIT_COPY (2624//)"
 msgid "This server draft will be opened as a new editable copy. Sending the copy will not change or remove the server draft. Continue?"
