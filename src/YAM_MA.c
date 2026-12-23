@@ -168,6 +168,7 @@ void MA_ChangeSelected(BOOL forceUpdate)
     ULONG numSelected = 0;
     BOOL active;
     BOOL folderEnabled;
+    BOOL composeEnabled;
 
     lastMail = mail;
 
@@ -215,7 +216,9 @@ void MA_ChangeSelected(BOOL forceUpdate)
 
     // now we have to make sure that all toolbar and menu items are
     // enabled and disabled according to the folder/mail status
-    folderEnabled = !isGroupFolder(folder);
+    folderEnabled = folder != NULL && !isGroupFolder(folder);
+    composeEnabled = folderEnabled ||
+      (folder == NULL && G->AccountFolderLayout && FO_GetFolderByType(FT_INCOMING, NULL) != NULL);
 
     // deal with the toolbar and disable/enable certain buttons
     if(gui->TO_TOOLBAR != NULL)
@@ -225,7 +228,7 @@ void MA_ChangeSelected(BOOL forceUpdate)
       DoMethod(gui->TO_TOOLBAR, MUIM_TheBar_SetAttr, TB_MAIN_MOVE,    MUIA_TheBar_Attr_Disabled, !folderEnabled || (!active && numSelected == 0));
       DoMethod(gui->TO_TOOLBAR, MUIM_TheBar_SetAttr, TB_MAIN_DELETE,  MUIA_TheBar_Attr_Disabled, !folderEnabled || (!active && numSelected == 0));
       DoMethod(gui->TO_TOOLBAR, MUIM_TheBar_SetAttr, TB_MAIN_GETADDR, MUIA_TheBar_Attr_Disabled, !folderEnabled || (!active && numSelected == 0));
-      DoMethod(gui->TO_TOOLBAR, MUIM_TheBar_SetAttr, TB_MAIN_NEWMAIL, MUIA_TheBar_Attr_Disabled, !folderEnabled);
+      DoMethod(gui->TO_TOOLBAR, MUIM_TheBar_SetAttr, TB_MAIN_NEWMAIL, MUIA_TheBar_Attr_Disabled, !composeEnabled);
       DoMethod(gui->TO_TOOLBAR, MUIM_TheBar_SetAttr, TB_MAIN_REPLY,   MUIA_TheBar_Attr_Disabled, !folderEnabled || (!active && numSelected == 0) || isOutgoingFolder(folder) || isSpamFolder(folder));
       DoMethod(gui->TO_TOOLBAR, MUIM_TheBar_SetAttr, TB_MAIN_FORWARD, MUIA_TheBar_Attr_Disabled, !folderEnabled || (!active && numSelected == 0));
       DoMethod(gui->TO_TOOLBAR, MUIM_TheBar_SetAttr, TB_MAIN_FILTER,  MUIA_TheBar_Attr_Disabled, !folderEnabled || numEntries == 0);
@@ -324,8 +327,8 @@ void MA_ChangeSelected(BOOL forceUpdate)
                                                            gui->MI_UPDINDEX,
                                                            gui->MI_IMPORT,
                                                            gui->MI_EXPORT,
-                                                           gui->MI_NEW,
                                                            NULL);
+    set(gui->MI_NEW, MUIA_Menuitem_Enabled, composeEnabled);
 
 
     // Enable if:
@@ -670,7 +673,7 @@ struct MailList *MA_CreateMarkedList(Object *lv, BOOL onlyNew)
   ENTER();
 
   // we first have to check whether this is a valid folder or not
-  if(isGroupFolder(GetCurrentFolder()) == FALSE)
+  if(GetCurrentFolder() != NULL && isGroupFolder(GetCurrentFolder()) == FALSE)
   {
     LONG selected;
 
@@ -2863,7 +2866,9 @@ BOOL MA_Send(enum SendMailMode mode, ULONG flags)
 
   ENTER();
 
-  D(DBF_MAIL, "send mails from outgoing folder '%s', current folder is '%s', mode %ld", outfolder->Name, GetCurrentFolder()->Name, mode);
+  D(DBF_MAIL, "send mails from outgoing folder '%s', current folder is '%s', mode %ld",
+    outfolder != NULL ? outfolder->Name : "",
+    GetCurrentFolder() != NULL ? GetCurrentFolder()->Name : "", mode);
 
   // make sure the mail server nodes do not vanish
   ObtainSemaphoreShared(G->configSemaphore);
@@ -3046,7 +3051,8 @@ BOOL MA_Send(enum SendMailMode mode, ULONG flags)
     DeleteMailList(mlist);
   }
   else
-    W(DBF_MAIL, "failed to create mail list for folder '%s'", outfolder->Name);
+    W(DBF_MAIL, "failed to create mail list for folder '%s'",
+      outfolder != NULL ? outfolder->Name : "");
 
   // now we are done
   ReleaseSemaphore(G->configSemaphore);

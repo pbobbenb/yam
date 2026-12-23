@@ -1210,6 +1210,12 @@ struct Mail *FindMailByMsgID(struct Folder *folder, const char *msgid)
 
   ENTER();
 
+  if(folder == NULL)
+  {
+    W(DBF_MAIL, "cannot find a message without a folder");
+    return NULL;
+  }
+
   msgidCRC = CompressMsgID(msgid);
 
   LockMailList(folder->messages);

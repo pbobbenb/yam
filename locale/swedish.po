@@ -24,6 +24,10 @@ msgctxt "MSG_Folder (0//)"
 msgid "Folder"
 msgstr "Mapp"
 
+msgctxt "MSG_FO_SELECT_FOLDER_FIRST (2630//)"
+msgid "Please select a folder first."
+msgstr "Välj en mapp först."
+
 msgctxt "MSG_Message (1//)"
 msgid "Message"
 msgstr "Meddelande"

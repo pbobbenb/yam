@@ -975,9 +975,17 @@ DECLARE(NewFolder)
     case 1: break;
     case 2:
     {
+      struct Folder *current = GetCurrentFolder();
+
+      if(current == NULL)
+      {
+        ER_NewError(tr(MSG_FO_SELECT_FOLDER_FIRST));
+        openEditWindow = FALSE;
+        break;
+      }
       // as the user decided to use the settings from the current folder, we copy
       // the current one to our new one.
-      memcpy(&data->newFolder, GetCurrentFolder(), sizeof(data->newFolder));
+      memcpy(&data->newFolder, current, sizeof(data->newFolder));
 
       if(isGroupFolder(&data->newFolder))
       {
@@ -1053,8 +1061,14 @@ DECLARE(EditFolder) // ULONG wasDoubleClick
   {
     struct Folder *folder = GetCurrentFolder();
 
+    if(folder == NULL)
+    {
+      ER_NewError(tr(MSG_FO_SELECT_FOLDER_FIRST));
+      return 0;
+    }
+
     // copy the current folder as this will be used for editing
-    memcpy(&data->newFolder, GetCurrentFolder(), sizeof(data->newFolder));
+    memcpy(&data->newFolder, folder, sizeof(data->newFolder));
     if(isGroupFolder(folder))
     {
       // don't edit folder groups on double click
@@ -1159,6 +1173,11 @@ DECLARE(DeleteFolder)
   ENTER();
 
   folder = GetCurrentFolder();
+  if(folder == NULL)
+  {
+    ER_NewError(tr(MSG_FO_SELECT_FOLDER_FIRST));
+    return 0;
+  }
   if(folder->imapEditing)
   {
     ER_NewError(tr(MSG_CO_IMAP_SETTINGS_IN_USE));

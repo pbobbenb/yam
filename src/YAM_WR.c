@@ -1838,13 +1838,22 @@ static struct WriteMailData *CreateWriteWindow(const enum NewMailMode mailMode, 
   return NULL;
 }
 
+static struct Folder *NewMailContextFolder(void)
+{
+  struct Folder *folder = GetCurrentFolder();
+
+  if(folder == NULL && G->AccountFolderLayout)
+    folder = FO_GetFolderByType(FT_INCOMING, NULL);
+  return folder;
+}
+
 ///
 /// NewWriteMailWindow()
 //  Creates a new, empty write message
 struct WriteMailData *NewWriteMailWindow(struct Mail *mail, const int flags)
 {
   BOOL quiet = hasQuietFlag(flags);
-  struct Folder *folder = GetCurrentFolder();
+  struct Folder *folder = NewMailContextFolder();
   struct WriteMailData *wmData = NULL;
 
   ENTER();
