@@ -97,6 +97,8 @@ enum { MUIM_NList_GetEntry, ShowSSLCertWarnings };
 #define hasServerPurge(s) 0
 #define MSF2SMTPSecMethod(s) (hasServerSSL(s) ? 2 : hasServerTLS(s) ? 1 : 0)
 #define MSF2SMTPAuthMethod(s) 0
+#define CE NULL
+#define RefreshServerInfo(...) ((void)0)
 #define set(o, attr, val) ((o)->value[(attr)] = (intptr_t)(val))
 #define nnset(o, attr, val) set(o, attr, val)
 #define xset(o, a, b, c, d, e, f) (set(o, c, d), set(o, e, f))
@@ -294,7 +296,7 @@ int main(void) {
     def test_removing_incoming_server_clears_only_matching_associations(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
         start = source.index("static void ClearIncomingServerAssociations(")
-        end = source.index("/* Overloaded Methods */", start)
+        end = source.index("static BOOL IsServerIdentity(", start)
         implementation = source[start:end]
         harness = r'''
 #include <assert.h>
@@ -586,7 +588,7 @@ typedef unsigned long ULONG;
 enum { MST_UNKNOWN, MST_SMTP, MST_POP3, MST_IMAP };
 enum { MUIA_Cycle_Active, MUIA_Group_ActivePage, MUIA_MailServerChooser_CreateIndex, MUIA_ConfigWindow_ServerPage };
 enum { MUIM_NList_GetEntry, MUIM_TCPIPConfigPage_CreateServer, MUIM_TCPIPConfigPage_SelectIncomingType, MUIM_ConfigWindow_ChangePage, IdentityToGUI };
-enum { cp_Servers, MSG_CO_SERVER_CREATE_FAILED };
+enum { cp_Servers, MSG_CO_SERVER_CREATE_FAILED, MUIA_ConfigPage_ConfigUpdate };
 enum { MUIV_NList_GetEntry_Active };
 typedef struct Object { ULONG active, createIndex; } Object;
 struct MailServerNode { struct MailServerNode *next; int id; };
@@ -607,6 +609,7 @@ static Object *window, *serverPage;
 #define tr(x) (x)
 #define ER_NewError(x) assert(0)
 #define GetMUICycle(o) ((o)->active)
+#define set(o, a, v) ((void)(o), (void)(a), (void)(v))
 static ULONG xget(Object *o, int attr) {
   if(attr == MUIA_ConfigWindow_ServerPage) return (ULONG)serverPage;
   return attr == MUIA_MailServerChooser_CreateIndex ? o->createIndex : o->active;
@@ -750,81 +753,112 @@ int main(void) {
                             str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
 
-    def test_server_tabs_follow_identity_type_and_preserve_smtp(self):
+    def test_servers_page_has_one_tab_for_each_protocol(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
-        pop_tabs = source.index("RG_POP3_TABS = RegisterGroup(pop3Tabs)")
-        pop_editor = source.index("GR_POP3_VIRTROOT = VGroupV", pop_tabs)
-        pop_smtp = source.index("GR_POP3_SMTP = VGroup", pop_editor)
-        smtp_editor = source.index("SC_SMTP = ScrollgroupObject", pop_smtp)
-        imap_tabs = source.index("RG_IMAP_TABS = RegisterGroup(imapTabs)", smtp_editor)
-        imap_editor = source.index("GR_IMAP_VIRTROOT = VGroupV", imap_tabs)
-        source.index("GR_IMAP_SMTP = VGroup", imap_editor)
-        start = source.index("DECLARE(SelectIncomingType) // ULONG type")
-        end = source.index("\n///", start)
+        self.assertIn("serverTabs[0] = tr(MSG_CO_IMAP)", source)
+        self.assertIn("serverTabs[1] = tr(MSG_CO_POP3_TAB)", source)
+        self.assertIn("serverTabs[2] = tr(MSG_CO_SMTP_TAB)", source)
+        self.assertIn("RegisterGroup(serverTabs)", source)
+        imap = source.index("GR_IMAP_VIRTROOT = VGroupV")
+        pop3 = source.index("GR_POP3_VIRTROOT = VGroupV")
+        smtp = source.index("GR_SMTP_VIRTROOT = VGroupV")
+        self.assertLess(imap, pop3)
+        self.assertLess(pop3, smtp)
+        self.assertNotIn("CY_PROTOCOL", source)
+        self.assertNotIn("SelectIncomingType", source)
+        self.assertNotIn("SC_SMTP", source)
+
+    def test_server_info_shows_linked_identities_port_and_security(self):
+        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        start = source.index("static BOOL IsServerIdentity(")
+        end = source.index("/* Overloaded Methods */", start)
         implementation = source[start:end]
         harness = r'''
 #include <assert.h>
 #include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
 typedef int BOOL;
-typedef unsigned long ULONG;
-typedef struct Object { ULONG active; int has_smtp; } Object;
-enum { MUIA_Group_ActivePage, MUIA_Cycle_Active };
-enum { MST_POP3 = 2, MST_IMAP };
-enum { MUIM_Group_InitChange, MUIM_Group_ExitChange, OM_REMMEMBER, OM_ADDMEMBER };
-struct Data { Object *PG_PROTOCOL_TABS, *RG_POP3_TABS, *RG_IMAP_TABS, *GR_POP3_SMTP, *GR_IMAP_SMTP, *SC_SMTP, *smtpParent, *CY_PROTOCOL; };
-struct Message { ULONG type; };
-static struct Data *current;
-static Object *fail_init;
-static Object *fail_add;
-#define GETDATA struct Data *data = current
-#define DECLARE(name) static int name(struct Message *msg)
-#define xget(obj, attr) ((void)(attr), (obj)->active)
-#define DBF_GUI 0
-#define E(...) ((void)0)
-#define FALSE 0
+typedef unsigned long IPTR;
+enum { MST_POP3 = 1, MST_IMAP, MST_SMTP };
+enum { MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, MUIA_Text_Contents };
+#define MSG_CO_SMTP_SECURITY_TLS "STARTTLS"
+#define MSG_CO_SMTP_SECURITY_SSL "SSL/TLS"
+#define MSG_CO_SMTP_SECURITY_NONE "No Security"
+#define MSG_CO_POP_SECURITY_TLS "STARTTLS"
+#define MSG_CO_POP_SECURITY_SSL "SSL/TLS"
+#define MSG_CO_POP_SECURITY_NONE "No Security"
 #define TRUE 1
-static int DoMethod(Object *o, int method, ...) {
-  if(method == MUIM_Group_InitChange) return o != fail_init;
-  if(method == OM_REMMEMBER) { assert(o->has_smtp); o->has_smtp = 0; }
-  if(method == OM_ADDMEMBER) {
-    if(o == fail_add) return 0;
-    assert(!o->has_smtp); o->has_smtp = 1;
+#define FALSE 0
+#define hasServerTLS(server) ((server)->security == 1)
+#define hasServerSSL(server) ((server)->security == 2)
+#define tr(text) (text)
+#define strlcat test_strlcat
+struct MailServerNode { int type, id, port, security; };
+struct UserIdentityNode {
+  struct UserIdentityNode *next;
+  struct MailServerNode *smtpServer;
+  int incomingType, incomingServerID;
+  char description[32];
+};
+struct MinList { struct UserIdentityNode *first; };
+struct Config { struct MinList userIdentityList; };
+typedef struct Object { struct MailServerNode *server; const char *text; } Object;
+#define IterateList(list, type, var) for((var) = (list)->first; (var); (var) = (var)->next)
+static size_t strlcat(char *dest, const char *src, size_t size) {
+  size_t used = strlen(dest), length = strlen(src);
+  if(used < size) {
+    size_t copy = size - used - 1;
+    if(copy > length) copy = length;
+    memcpy(dest + used, src, copy);
+    dest[used + copy] = '\0';
   }
-  return 1;
+  return used + length;
 }
-static void set(Object *obj, int attr, ULONG value) {
-  (void)attr; obj->active = value;
+static void set(Object *object, int attribute, ...) {
+  va_list args;
+  (void)attribute;
+  va_start(args, attribute);
+  object->text = va_arg(args, const char *);
+  va_end(args);
 }
-#define nnset set
+static void DoMethod(Object *list, int method, ...) {
+  va_list args;
+  va_start(args, method);
+  assert(method == MUIM_NList_GetEntry);
+  (void)va_arg(args, int);
+  *va_arg(args, struct MailServerNode **) = list->server;
+  va_end(args);
+}
 '''
         main = r'''
 int main(void) {
-  Object protocols = {0}, pop = {0}, imap = {0}, popGroup = {0, 1}, imapGroup = {0}, smtp = {0}, cycle = {0};
-  struct Data data = { &protocols, &pop, &imap, &popGroup, &imapGroup, &smtp, &popGroup, &cycle };
-  struct Message msg = {MST_IMAP};
-  current = &data;
-  assert(SelectIncomingType(&msg));
-  assert(protocols.active == 1 && cycle.active == 1 && !popGroup.has_smtp && imapGroup.has_smtp);
-  assert(pop.active == 0 && imap.active == 0);
-  imap.active = 1; msg.type = MST_POP3;
-  assert(SelectIncomingType(&msg));
-  assert(protocols.active == 0 && popGroup.has_smtp && !imapGroup.has_smtp);
-  assert(pop.active == 1 && imap.active == 1);
-  fail_init = &imapGroup; msg.type = MST_IMAP;
-  assert(!SelectIncomingType(&msg));
-  assert(protocols.active == 0 && popGroup.has_smtp && !imapGroup.has_smtp);
-  fail_init = 0; fail_add = &imapGroup;
-  assert(!SelectIncomingType(&msg));
-  assert(protocols.active == 0 && popGroup.has_smtp && !imapGroup.has_smtp);
-  fail_add = 0; pop.active = 0;
-  assert(SelectIncomingType(&msg));
-  assert(protocols.active == 1 && imapGroup.has_smtp && pop.active == 0 && imap.active == 0);
+  struct MailServerNode pop = {MST_POP3, 5, 110, 0}, smtp = {MST_SMTP, 0, 587, 1};
+  struct UserIdentityNode second = {0, 0, MST_POP3, 5, "Secondary"};
+  struct UserIdentityNode first = {&second, 0, MST_POP3, 5, "Primary"};
+  struct UserIdentityNode unrelated = {&first, &smtp, MST_IMAP, 5, "Outgoing"};
+  struct Config config = {{&unrelated}};
+  Object list = {&pop, 0}, identities = {0, 0}, port = {0, 0}, security = {0, 0};
+  char names[128], portNumber[8];
+  RefreshServerInfo(&list, &identities, &port, &security, names, sizeof(names),
+                    portNumber, sizeof(portNumber), &config);
+  assert(strcmp(identities.text, "Primary, Secondary") == 0);
+  assert(strcmp(port.text, "110") == 0 && strcmp(security.text, "No Security") == 0);
+  list.server = &smtp;
+  RefreshServerInfo(&list, &identities, &port, &security, names, sizeof(names),
+                    portNumber, sizeof(portNumber), &config);
+  assert(strcmp(identities.text, "Outgoing") == 0);
+  assert(strcmp(port.text, "587") == 0 && strcmp(security.text, "STARTTLS") == 0);
+  list.server = 0;
+  RefreshServerInfo(&list, &identities, &port, &security, names, sizeof(names),
+                    portNumber, sizeof(portNumber), &config);
+  assert(strcmp(identities.text, "") == 0 && strcmp(port.text, "") == 0);
   return 0;
 }
 '''
         with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / "visibility.c"
-            executable = pathlib.Path(tmp) / "visibility"
+            path = pathlib.Path(tmp) / "server-info.c"
+            executable = pathlib.Path(tmp) / "server-info"
             path.write_text(harness + implementation + main)
             subprocess.run(
                 ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
@@ -845,11 +879,11 @@ int main(void) {
 typedef unsigned long ULONG;
 enum { MST_POP3 = 2, MST_IMAP, MST_SMTP };
 enum { MUIA_Group_ActivePage, MUIA_NList_Entries };
-enum { SelectIncomingType, AddPOP3Entry, AddIMAPEntry, AddSMTPEntry, MUIM_NList_GetEntry };
+enum { AddPOP3Entry, AddIMAPEntry, AddSMTPEntry, MUIM_NList_GetEntry };
 enum { MUIV_NList_GetEntry_Active };
 typedef struct Object { ULONG active, count; } Object;
 struct MailServerNode { int type; } server;
-struct Data { Object *LV_POP3, *LV_IMAP, *LV_SMTP, *RG_POP3_TABS, *RG_IMAP_TABS, *GR_POP3_SMTP, *GR_IMAP_SMTP, *smtpParent; };
+struct Data { Object *LV_POP3, *LV_IMAP, *LV_SMTP, *RG_SERVER_TABS; };
 struct Message { ULONG type; struct MailServerNode **server; };
 static struct Data *current;
 #define GETDATA struct Data *data = current
@@ -868,10 +902,6 @@ static int DoMethod(Object *target, int method, ...) {
   if(method == AddPOP3Entry) current->LV_POP3->count++;
   else if(method == AddIMAPEntry) current->LV_IMAP->count++;
   else if(method == AddSMTPEntry) current->LV_SMTP->count++;
-  else if(method == SelectIncomingType) {
-    ULONG type = va_arg(args, int);
-    current->smtpParent = type == MST_IMAP ? current->GR_IMAP_SMTP : current->GR_POP3_SMTP;
-  }
   else if(method == MUIM_NList_GetEntry) {
     (void)va_arg(args, int);
     *va_arg(args, struct MailServerNode **) = &server;
@@ -883,19 +913,19 @@ static int DoMethod(Object *target, int method, ...) {
 '''
         main = r'''
 int main(void) {
-  Object pop = {0}, imap = {0}, smtp = {0}, popTabs = {1, 0}, imapTabs = {1, 0}, popGroup = {0}, imapGroup = {0};
-  struct Data data = { &pop, &imap, &smtp, &popTabs, &imapTabs, &popGroup, &imapGroup, &popGroup };
+  Object pop = {0}, imap = {0}, smtp = {0}, tabs = {0};
+  struct Data data = { &pop, &imap, &smtp, &tabs };
   struct MailServerNode *selected = NULL;
   struct Message msg = {MST_IMAP, &selected};
   current = &data;
   CreateServer(&msg);
-  assert(selected == &server && imap.count == 1 && imapTabs.active == 0);
+  assert(selected == &server && imap.count == 1 && tabs.active == 0);
   msg.type = MST_SMTP; selected = NULL;
   CreateServer(&msg);
-  assert(selected == &server && smtp.count == 1 && imapTabs.active == 1);
+  assert(selected == &server && smtp.count == 1 && tabs.active == 2);
   msg.type = MST_POP3; selected = NULL;
   CreateServer(&msg);
-  assert(selected == &server && pop.count == 1 && popTabs.active == 0);
+  assert(selected == &server && pop.count == 1 && tabs.active == 1);
   return 0;
 }
 '''

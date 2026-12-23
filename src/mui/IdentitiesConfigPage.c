@@ -852,6 +852,7 @@ DECLARE(IncomingTypeChanged)
     {
       uin->incomingType = type;
       uin->incomingServerID = 0;
+      set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Servers);
     }
     DoMethod(obj, METHOD(IdentityToGUI));
   }
@@ -890,6 +891,7 @@ DECLARE(IncomingServerChanged)
   EnsureIncomingServerID(server, servers);
   uin->incomingType = type;
   uin->incomingServerID = server != NULL ? server->id : 0;
+  set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Servers);
   DoMethod(obj, METHOD(IdentityToGUI));
   return 0;
 }
@@ -913,11 +915,7 @@ DECLARE(SMTPServerChanged)
 
     DoMethod(_win(obj), MUIM_ConfigWindow_ChangePage, cp_Servers);
     serverPage = (Object *)xget(_win(obj), MUIA_ConfigWindow_ServerPage);
-    if(DoMethod(serverPage, MUIM_TCPIPConfigPage_SelectIncomingType,
-                uin->incomingType == MST_IMAP ? MST_IMAP : MST_POP3))
-      DoMethod(serverPage, MUIM_TCPIPConfigPage_CreateServer, MST_SMTP, &server);
-    else
-      ER_NewError(tr(MSG_CO_SERVER_CREATE_FAILED));
+    DoMethod(serverPage, MUIM_TCPIPConfigPage_CreateServer, MST_SMTP, &server);
     if(server == NULL)
     {
       DoMethod(obj, METHOD(IdentityToGUI));
@@ -928,6 +926,7 @@ DECLARE(SMTPServerChanged)
     server = GetMailServer(&CE->smtpServerList, selected - 1);
 
   uin->smtpServer = server;
+  set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Servers);
   DoMethod(data->CY_IDENTITY_MAILSERVER, MUIM_MailServerChooser_UpdateMailServers);
   DoMethod(obj, METHOD(IdentityToGUI));
   return 0;
@@ -1098,6 +1097,7 @@ DECLARE(GUIToIdentity)
 
       // redraw the list
       DoMethod(data->LV_IDENTITY, MUIM_NList_Redraw, p);
+      set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Servers);
     }
   }
 
@@ -1124,6 +1124,7 @@ DECLARE(AddIdentityEntry)
 
     // add the server to the list
     AddTail((struct List *)&CE->userIdentityList, (struct Node *)uin);
+    set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Servers);
 
     // set the new entry active and make sure that the email gadget will be
     // set as the new active object of the window as that gadget will be used
@@ -1157,6 +1158,7 @@ DECLARE(DeleteIdentityEntry)
     Remove((struct Node *)uin);
 
     FreeSysObject(ASOT_NODE, uin);
+    set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Servers);
   }
 
   RETURN(0);
