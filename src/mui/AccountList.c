@@ -56,7 +56,7 @@ OVERLOAD(OM_NEW)
     InputListFrame,
     MUIA_NList_Title,        FALSE,
     MUIA_NList_DragType,     MUIV_NList_DragType_Immediate,
-    MUIA_NList_DragSortable, TRUE,
+    MUIA_NList_DragSortable, FALSE,
 
     TAG_MORE, inittags(msg));
 
