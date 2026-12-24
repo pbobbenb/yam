@@ -10039,69 +10039,6 @@ msgstr ""
 "'Sent' folder. This is disabled by default. The local sent copy is kept\n"
 "if the server upload fails or its result is uncertain."
 
-#. CONFIG
-msgctxt "MSG_CO_IDENTITY_UPLOADDRAFTMAIL (2619//)"
-msgid "Save drafts on the server."
-msgstr "Save drafts on the server."
-
-#. HELP
-msgctxt "MSG_HELP_CO_CH_IDENTITY_UPLOADDRAFTMAIL (2620//)"
-msgid ""
-"If enabled, YAM saves drafts on the selected IMAP server. The local draft\n"
-"is kept when the server upload fails or its result is uncertain."
-msgstr ""
-"If enabled, YAM saves drafts on the selected IMAP server. The local draft\n"
-"is kept when the server upload fails or its result is uncertain."
-
-msgctxt "MSG_CO_IDENTITY_UPLOADDRAFT_PAUSED (2621//)"
-msgid "Save drafts on the server (temporarily unavailable)."
-msgstr "Save drafts on the server (temporarily unavailable)."
-
-msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_PAUSED (2622//)"
-msgid "Server draft uploads are temporarily unavailable. This draft was saved locally only."
-msgstr "Server draft uploads are temporarily unavailable. This draft was saved locally only."
-
-msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_WARNING (2623//)"
-msgid "YAM could not confirm the server draft upload. The upload does not delete the local draft. Check the server before retrying."
-msgstr "YAM could not confirm the server draft upload. The upload does not delete the local draft. Check the server before retrying."
-
-msgctxt "MSG_CO_IMAP_DRAFT_EDIT_COPY (2624//)"
-msgid "This server draft will be opened as a new editable copy. Sending the copy will not change or remove the server draft. Continue?"
-msgstr "This server draft will be opened as a new editable copy. Sending the copy will not change or remove the server draft. Continue?"
-
-msgctxt "MSG_CO_IMAP_DRAFT_EDIT_UNAVAILABLE (2625//)"
-msgid "The selected server draft is no longer available in the current folder. Try again."
-msgstr "The selected server draft is no longer available in the current folder. Try again."
-
-msgctxt "MSG_WR_DRAFT_CLEANUP_PAUSED (2626//)"
-msgid "Messages were sent, but their original drafts were kept because automatic cleanup is temporarily unavailable."
-msgstr "Messages were sent, but their original drafts were kept because automatic cleanup is temporarily unavailable."
-
-msgctxt "MSG_WR_IMAP_DRAFT_DISCARD_PAUSED (2627//)"
-msgid "Discarding saved drafts is temporarily unavailable while experimental IMAP draft uploads are enabled. The draft has been kept."
-msgstr "Discarding saved drafts is temporarily unavailable while experimental IMAP draft uploads are enabled. The draft has been kept."
-
-msgctxt "MSG_WR_IMAP_DRAFT_DISCARD_FAILED (2628//)"
-msgid "The saved IMAP draft could not be discarded safely. The draft has been kept."
-msgstr "The saved IMAP draft could not be discarded safely. The draft has been kept."
-
-msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_START_FAILED (2629//)"
-msgid "The draft was saved locally, but YAM could not start its IMAP upload."
-msgstr "The draft was saved locally, but YAM could not start its IMAP upload."
-
-msgctxt "MSG_FO_SELECT_FOLDER_FIRST (2630//)"
-msgid "Please select a folder first."
-msgstr "Please select a folder first."
-
-msgctxt "MSG_FO_LAYOUT_FAILED (2631//)"
-msgid "YAM could not update the folder tree."
-msgstr "YAM could not update the folder tree."
-
-#. FOLDER
-msgctxt "MSG_FO_LOCAL_FOLDERS (2632//)"
-msgid "Local folders"
-msgstr "Local folders"
-
 #. FOLDER
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_WARNING (2598//)"
 msgid "The message was sent, but its copy in the IMAP 'Sent' folder could not be confirmed. Check the server before retrying."
@@ -10178,6 +10115,65 @@ msgstr "Create new signature..."
 msgctxt "MSG_CO_SIGNATURE_CREATE_FAILED (2618//)"
 msgid "Could not create the signature."
 msgstr "Could not create the signature."
+
+#. CONFIG
+msgctxt "MSG_CO_IDENTITY_UPLOADDRAFTMAIL (2619//)"
+msgid "Save drafts on the server."
+msgstr "Save drafts on the server."
+
+#. HELP
+msgctxt "MSG_HELP_CO_CH_IDENTITY_UPLOADDRAFTMAIL (2620//)"
+msgid ""
+"If enabled, YAM saves drafts on the selected IMAP server. The local draft\n"
+"is kept when the server upload fails or its result is uncertain."
+msgstr ""
+"If enabled, YAM saves drafts on the selected IMAP server. The local draft\n"
+"is kept when the server upload fails or its result is uncertain."
+
+msgctxt "MSG_CO_IDENTITY_UPLOADDRAFT_PAUSED (2621//)"
+msgid "Save drafts on the server (temporarily unavailable)."
+msgstr "Save drafts on the server (temporarily unavailable)."
+
+msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_PAUSED (2622//)"
+msgid "Server draft uploads are temporarily unavailable. This draft was saved locally only."
+msgstr "Server draft uploads are temporarily unavailable. This draft was saved locally only."
+
+msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_WARNING (2623//)"
+msgid "YAM could not confirm the server draft upload. The upload does not delete the local draft. Check the server before retrying."
+msgstr "YAM could not confirm the server draft upload. The upload does not delete the local draft. Check the server before retrying."
+
+msgctxt "MSG_CO_IMAP_DRAFT_EDIT_COPY (2624//)"
+msgid "This server draft will be opened as a new editable copy. Sending the copy will not change or remove the server draft. Continue?"
+msgstr "This server draft will be opened as a new editable copy. Sending the copy will not change or remove the server draft. Continue?"
+
+msgctxt "MSG_CO_IMAP_DRAFT_EDIT_UNAVAILABLE (2625//)"
+msgid "The selected server draft is no longer available in the current folder. Try again."
+msgstr "The selected server draft is no longer available in the current folder. Try again."
+
+msgctxt "MSG_WR_DRAFT_CLEANUP_PAUSED (2626//)"
+msgid "Messages were sent, but their original drafts were kept because automatic cleanup is temporarily unavailable."
+msgstr "Messages were sent, but their original drafts were kept because automatic cleanup is temporarily unavailable."
+
+msgctxt "MSG_WR_IMAP_DRAFT_DISCARD_FAILED (2628//)"
+msgid "The saved IMAP draft could not be discarded safely. The draft has been kept."
+msgstr "The saved IMAP draft could not be discarded safely. The draft has been kept."
+
+msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_START_FAILED (2629//)"
+msgid "The draft was saved locally, but YAM could not start its IMAP upload."
+msgstr "The draft was saved locally, but YAM could not start its IMAP upload."
+
+msgctxt "MSG_FO_SELECT_FOLDER_FIRST (2630//)"
+msgid "Please select a folder first."
+msgstr "Please select a folder first."
+
+msgctxt "MSG_FO_LAYOUT_FAILED (2631//)"
+msgid "YAM could not update the folder tree."
+msgstr "YAM could not update the folder tree."
+
+#. FOLDER
+msgctxt "MSG_FO_LOCAL_FOLDERS (2632//)"
+msgid "Local folders"
+msgstr "Local folders"
 
 msgctxt "MSG_CO_SERVER_INFO_ACCOUNT (2633//)"
 msgid "Connected to account:"

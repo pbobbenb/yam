@@ -24,14 +24,6 @@ msgctxt "MSG_Folder (0//)"
 msgid "Folder"
 msgstr "Mapp"
 
-msgctxt "MSG_FO_SELECT_FOLDER_FIRST (2630//)"
-msgid "Please select a folder first."
-msgstr "Välj en mapp först."
-
-msgctxt "MSG_FO_LAYOUT_FAILED (2631//)"
-msgid "YAM could not update the folder tree."
-msgstr "YAM kunde inte uppdatera mappträdet."
-
 msgctxt "MSG_Message (1//)"
 msgid "Message"
 msgstr "Meddelande"
@@ -11674,47 +11666,6 @@ msgctxt "MSG_CO_IDENTITY_UPLOADDRAFTMAIL (2619//)"
 msgid "Save drafts on the server."
 msgstr "Spara utkast på servern."
 
-#. HELP
-msgctxt "MSG_HELP_CO_CH_IDENTITY_UPLOADDRAFTMAIL (2620//)"
-msgid ""
-"If enabled, YAM saves drafts on the selected IMAP server. The local draft\n"
-"is kept when the server upload fails or its result is uncertain."
-msgstr ""
-"Om aktiverat sparar YAM utkast på den valda IMAP-servern. Det lokala\n"
-"utkastet behålls om uppladdningen misslyckas eller resultatet är osäkert."
-
-msgctxt "MSG_CO_IDENTITY_UPLOADDRAFT_PAUSED (2621//)"
-msgid "Save drafts on the server (temporarily unavailable)."
-msgstr "Spara utkast på servern (tillfälligt otillgängligt)."
-
-msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_PAUSED (2622//)"
-msgid "Server draft uploads are temporarily unavailable. This draft was saved locally only."
-msgstr "Uppladdning av utkast till servern är tillfälligt otillgänglig. Utkastet sparades endast lokalt."
-
-msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_WARNING (2623//)"
-msgid "YAM could not confirm the server draft upload. The upload does not delete the local draft. Check the server before retrying."
-msgstr "YAM kunde inte bekräfta uppladdningen av utkastet till servern. Uppladdningen tar inte bort det lokala utkastet. Kontrollera servern innan du försöker igen."
-
-msgctxt "MSG_CO_IMAP_DRAFT_EDIT_COPY (2624//)"
-msgid "This server draft will be opened as a new editable copy. Sending the copy will not change or remove the server draft. Continue?"
-msgstr "Serverutkastet öppnas som en ny redigerbar kopia. Serverutkastet ändras inte och tas inte bort när du skickar kopian. Vill du fortsätta?"
-
-msgctxt "MSG_CO_IMAP_DRAFT_EDIT_UNAVAILABLE (2625//)"
-msgid "The selected server draft is no longer available in the current folder. Try again."
-msgstr "Det valda serverutkastet är inte längre tillgängligt i den aktuella mappen. Försök igen."
-
-msgctxt "MSG_WR_DRAFT_CLEANUP_PAUSED (2626//)"
-msgid "Messages were sent, but their original drafts were kept because automatic cleanup is temporarily unavailable."
-msgstr "Breven skickades, men de ursprungliga utkasten behölls eftersom automatisk borttagning tillfälligt inte är tillgänglig."
-
-msgctxt "MSG_WR_IMAP_DRAFT_DISCARD_PAUSED (2627//)"
-msgid "Discarding saved drafts is temporarily unavailable while experimental IMAP draft uploads are enabled. The draft has been kept."
-msgstr "Det går tillfälligt inte att kasta sparade utkast när experimentell uppladdning av IMAP-utkast är aktiverad. Utkastet har behållits."
-
-msgctxt "MSG_WR_IMAP_DRAFT_DISCARD_FAILED (2628//)"
-msgid "The saved IMAP draft could not be discarded safely. The draft has been kept."
-msgstr "Det sparade IMAP-utkastet kunde inte tas bort säkert. Utkastet har behållits."
-
 #. FOLDER
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_WARNING (2598//)"
 msgid ""
@@ -11811,6 +11762,55 @@ msgstr "Skapa ny signatur..."
 msgctxt "MSG_CO_SIGNATURE_CREATE_FAILED (2618//)"
 msgid "Could not create the signature."
 msgstr "Kunde inte skapa signaturen."
+
+#. HELP
+msgctxt "MSG_HELP_CO_CH_IDENTITY_UPLOADDRAFTMAIL (2620//)"
+msgid ""
+"If enabled, YAM saves drafts on the selected IMAP server. The local draft\n"
+"is kept when the server upload fails or its result is uncertain."
+msgstr ""
+"Om aktiverat sparar YAM utkast på den valda IMAP-servern. Det lokala\n"
+"utkastet behålls om uppladdningen misslyckas eller resultatet är osäkert."
+
+msgctxt "MSG_CO_IDENTITY_UPLOADDRAFT_PAUSED (2621//)"
+msgid "Save drafts on the server (temporarily unavailable)."
+msgstr "Spara utkast på servern (tillfälligt otillgängligt)."
+
+msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_PAUSED (2622//)"
+msgid "Server draft uploads are temporarily unavailable. This draft was saved locally only."
+msgstr "Uppladdning av utkast till servern är tillfälligt otillgänglig. Utkastet sparades endast lokalt."
+
+msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_WARNING (2623//)"
+msgid "YAM could not confirm the server draft upload. The upload does not delete the local draft. Check the server before retrying."
+msgstr "YAM kunde inte bekräfta uppladdningen av utkastet till servern. Uppladdningen tar inte bort det lokala utkastet. Kontrollera servern innan du försöker igen."
+
+msgctxt "MSG_CO_IMAP_DRAFT_EDIT_COPY (2624//)"
+msgid "This server draft will be opened as a new editable copy. Sending the copy will not change or remove the server draft. Continue?"
+msgstr "Serverutkastet öppnas som en ny redigerbar kopia. Serverutkastet ändras inte och tas inte bort när du skickar kopian. Vill du fortsätta?"
+
+msgctxt "MSG_CO_IMAP_DRAFT_EDIT_UNAVAILABLE (2625//)"
+msgid "The selected server draft is no longer available in the current folder. Try again."
+msgstr "Det valda serverutkastet är inte längre tillgängligt i den aktuella mappen. Försök igen."
+
+msgctxt "MSG_WR_DRAFT_CLEANUP_PAUSED (2626//)"
+msgid "Messages were sent, but their original drafts were kept because automatic cleanup is temporarily unavailable."
+msgstr "Breven skickades, men de ursprungliga utkasten behölls eftersom automatisk borttagning tillfälligt inte är tillgänglig."
+
+msgctxt "MSG_WR_IMAP_DRAFT_DISCARD_PAUSED (2627//)"
+msgid "Discarding saved drafts is temporarily unavailable while experimental IMAP draft uploads are enabled. The draft has been kept."
+msgstr "Det går tillfälligt inte att kasta sparade utkast när experimentell uppladdning av IMAP-utkast är aktiverad. Utkastet har behållits."
+
+msgctxt "MSG_WR_IMAP_DRAFT_DISCARD_FAILED (2628//)"
+msgid "The saved IMAP draft could not be discarded safely. The draft has been kept."
+msgstr "Det sparade IMAP-utkastet kunde inte tas bort säkert. Utkastet har behållits."
+
+msgctxt "MSG_FO_SELECT_FOLDER_FIRST (2630//)"
+msgid "Please select a folder first."
+msgstr "Välj en mapp först."
+
+msgctxt "MSG_FO_LAYOUT_FAILED (2631//)"
+msgid "YAM could not update the folder tree."
+msgstr "YAM kunde inte uppdatera mappträdet."
 
 msgctxt "MSG_CO_SERVER_INFO_ACCOUNT (2633//)"
 msgid "Connected to account:"
