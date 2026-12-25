@@ -79,6 +79,7 @@ struct Data
   struct MailServerNode *guidedIMAPServer;
   struct MailServerNode *guidedSMTPServer;
   struct MailServerNode *pendingSMTPFocus;
+  ULONG smtpFocusRetries;
   struct MUI_EventHandlerNode resizeHandler;
   Object *GR_POP3_VIRTROOT;
   Object *LV_POP3;
@@ -868,6 +869,7 @@ OVERLOAD(OM_NEW)
     data->guidedIMAPServer =        NULL;
     data->guidedSMTPServer =        NULL;
     data->pendingSMTPFocus =        NULL;
+    data->smtpFocusRetries =        0;
     set(BT_POP3_APPLY, MUIA_HorizWeight, 0);
     set(BT_IMAP_APPLY, MUIA_HorizWeight, 0);
     set(BT_SMTP_APPLY, MUIA_HorizWeight, 0);
@@ -1075,7 +1077,7 @@ OVERLOAD(MUIM_Setup)
   {
     data->resizeHandler.ehn_Class = cl;
     data->resizeHandler.ehn_Object = obj;
-    data->resizeHandler.ehn_Events = IDCMP_NEWSIZE;
+    data->resizeHandler.ehn_Events = IDCMP_NEWSIZE | IDCMP_INTUITICKS | IDCMP_RAWKEY | IDCMP_MOUSEBUTTONS;
     data->resizeHandler.ehn_Flags = MUI_EHF_GUIMODE;
     data->resizeHandler.ehn_Priority = -1;
     DoMethod(_win(obj), MUIM_Window_AddEventHandler, &data->resizeHandler);
@@ -1103,10 +1105,26 @@ OVERLOAD(MUIM_HandleEvent)
   GETDATA;
   struct MUIP_HandleEvent *event = (struct MUIP_HandleEvent *)msg;
 
-  if(event->imsg != NULL && event->imsg->Class == IDCMP_NEWSIZE && data->pendingSMTPFocus != NULL)
+  if(event->imsg != NULL && data->pendingSMTPFocus != NULL)
   {
-    D(DBF_GUI, "SMTP setup focus: resize received, queuing retry");
-    DoMethod(_app(obj), MUIM_Application_PushMethod, obj, 2, METHOD(FocusSetupSMTP), data->pendingSMTPFocus);
+    if(event->imsg->Class == IDCMP_RAWKEY || event->imsg->Class == IDCMP_MOUSEBUTTONS)
+    {
+      D(DBF_GUI, "SMTP setup focus: user input cancels retry");
+      data->pendingSMTPFocus = NULL;
+    }
+    else if(event->imsg->Class == IDCMP_INTUITICKS || event->imsg->Class == IDCMP_NEWSIZE)
+    {
+      if(data->smtpFocusRetries < 20)
+      {
+        data->smtpFocusRetries++;
+        DoMethod(_app(obj), MUIM_Application_PushMethod, obj, 2, METHOD(FocusSetupSMTP), data->pendingSMTPFocus);
+      }
+      else
+      {
+        D(DBF_GUI, "SMTP setup focus: retries exhausted");
+        data->pendingSMTPFocus = NULL;
+      }
+    }
   }
   return 0;
 }
@@ -1418,8 +1436,9 @@ DECLARE(ApplyIncomingSetup) // ULONG type, ULONG tested
     (long)xget(data->ST_SMTPDESC, MUIA_Disabled),
     (long)xget(_win(obj), MUIA_ConfigWindow_VisiblePage),
     (long)xget(data->RG_SERVER_TABS, MUIA_Group_ActivePage));
-  // A first-time layout can need IDCMP_NEWSIZE before MUI will accept focus.
+  // The new tab may not yet be ready for focus, even without a window resize.
   data->pendingSMTPFocus = smtp;
+  data->smtpFocusRetries = 0;
   DoMethod(_app(obj), MUIM_Application_PushMethod, obj, 2, METHOD(FocusSetupSMTP), smtp);
   return 0;
 }

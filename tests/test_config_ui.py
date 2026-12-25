@@ -1265,6 +1265,7 @@ struct Data {
   struct UserIdentityNode *setupIdentity;
   BOOL setupSMTP;
   struct MailServerNode *pendingSMTPFocus;
+  ULONG smtpFocusRetries;
   Object *LV_IMAP, *LV_POP3, *LV_SMTP, *GR_SMTP_SETUP, *RG_SERVER_TABS, *ST_SMTPDESC;
 } state;
 struct Message { ULONG type, tested; struct MailServerNode *server; };
@@ -1450,7 +1451,7 @@ int main(void) {
                             str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
 
-    def test_smtp_focus_is_retried_after_window_resize(self):
+    def test_smtp_focus_retries_are_bounded_and_cancelled_by_input(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
         handler = source[source.index("\nOVERLOAD(MUIM_HandleEvent)\n") + 1:
                          source.index("/// OVERLOAD(MUIM_ConfigPage_ConfigToGUI)")]
@@ -1458,9 +1459,10 @@ int main(void) {
 #include <assert.h>
 #include <stddef.h>
 #include <stdarg.h>
-enum { IDCMP_NEWSIZE = 1, MUIM_Application_PushMethod, FocusSetupSMTP };
+enum { IDCMP_NEWSIZE = 1, IDCMP_INTUITICKS, IDCMP_RAWKEY, IDCMP_MOUSEBUTTONS,
+       MUIM_Application_PushMethod, FocusSetupSMTP };
 struct MailServerNode { int unused; } server;
-struct Data { struct MailServerNode *pendingSMTPFocus; } data_storage;
+struct Data { struct MailServerNode *pendingSMTPFocus; unsigned long smtpFocusRetries; } data_storage;
 struct IntuiMessage { int Class; };
 struct MUIP_HandleEvent { struct IntuiMessage *imsg; };
 static int queued;
@@ -1486,16 +1488,32 @@ static int DoMethod(void *app, int method, ...) {
 '''
         main = r'''
 int main(void) {
-  struct IntuiMessage resize = {IDCMP_NEWSIZE}, other = {0};
+  struct IntuiMessage resize = {IDCMP_NEWSIZE}, tick = {IDCMP_INTUITICKS},
+                      key = {IDCMP_RAWKEY}, mouse = {IDCMP_MOUSEBUTTONS}, other = {0};
   struct MUIP_HandleEvent event = {&resize};
   assert(HandleEvent(&event) == 0 && queued == 0);
   data_storage.pendingSMTPFocus = &server;
   assert(HandleEvent(&event) == 0 && queued == 1);
+  event.imsg = &tick;
+  HandleEvent(&event);
+  assert(queued == 2);
   event.imsg = &other;
   HandleEvent(&event);
   event.imsg = NULL;
   HandleEvent(&event);
-  assert(queued == 1);
+  assert(queued == 2);
+  event.imsg = &key;
+  HandleEvent(&event);
+  assert(data_storage.pendingSMTPFocus == NULL);
+  data_storage.pendingSMTPFocus = &server;
+  event.imsg = &mouse;
+  HandleEvent(&event);
+  assert(data_storage.pendingSMTPFocus == NULL);
+  data_storage.pendingSMTPFocus = &server;
+  data_storage.smtpFocusRetries = 20;
+  event.imsg = &tick;
+  HandleEvent(&event);
+  assert(data_storage.pendingSMTPFocus == NULL && queued == 2);
   return 0;
 }
 '''
