@@ -73,7 +73,7 @@ static struct { void *sslCtx; } globals, *G = &globals;
 enum { MUIA_Disabled, MUIA_Selected, MUIA_String_Contents, MUIA_String_Integer,
        MUIA_Numeric_Value, MUIA_Cycle_Active, MUIA_Text_Contents, MUIA_FolderRequestPopup_FolderID,
        MUIA_NoNotify = 100 };
-enum { MUIM_NList_GetEntry, ShowSSLCertWarnings };
+enum { MUIM_NList_GetEntry, ShowSSLCertWarnings, RefreshIncomingSetup, RefreshSetupSMTP };
 #define MUIV_NList_GetEntry_Active 0
 #define DOWNLOAD_INTERVAL_DEFAULT 10
 #define FALSE 0
@@ -587,7 +587,7 @@ int main(void) {
 typedef unsigned long ULONG;
 enum { MST_UNKNOWN, MST_SMTP, MST_POP3, MST_IMAP };
 enum { MUIA_Cycle_Active, MUIA_Group_ActivePage, MUIA_MailServerChooser_CreateIndex, MUIA_ConfigWindow_ServerPage };
-enum { MUIM_NList_GetEntry, MUIM_TCPIPConfigPage_CreateServer, MUIM_TCPIPConfigPage_SelectIncomingType, MUIM_ConfigWindow_ChangePage, IdentityToGUI };
+enum { MUIM_NList_GetEntry, MUIM_TCPIPConfigPage_CreateServer, MUIM_TCPIPConfigPage_BeginIdentitySetup, MUIM_ConfigWindow_ChangePage, IdentityToGUI };
 enum { cp_Servers, MSG_CO_SERVER_CREATE_FAILED, MUIA_ConfigPage_ConfigUpdate };
 enum { MUIV_NList_GetEntry_Active };
 typedef struct Object { ULONG active, createIndex; } Object;
@@ -599,7 +599,7 @@ struct Data { Object *CY_INCOMING_TYPE, *CY_INCOMING_SERVER, *CY_IDENTITY_MAILSE
 static struct Data *current;
 static struct UserIdentityNode *identity;
 static struct MailServerNode *created;
-static int createdType, refreshes;
+static int createdType, refreshes, setupStarts;
 static Object *window, *serverPage;
 #define GETDATA struct Data *data = current
 #define DECLARE(name) static int name(void)
@@ -634,6 +634,10 @@ static int DoMethod(Object *target, int method, ...) {
   } else if(method == MUIM_TCPIPConfigPage_CreateServer) {
     createdType = va_arg(args, int);
     *va_arg(args, struct MailServerNode **) = created;
+  } else if(method == MUIM_TCPIPConfigPage_BeginIdentitySetup) {
+    assert(target == serverPage && va_arg(args, struct UserIdentityNode *) == identity);
+    assert(identity->incomingType == createdType && identity->incomingServerID == created->id);
+    setupStarts++;
   } else if(method == MUIM_ConfigWindow_ChangePage) {
     assert(target == window && va_arg(args, int) == cp_Servers);
     window->active = 1;
@@ -660,7 +664,7 @@ int main(void) {
   incoming.active = 3; created = NULL; IncomingServerChanged();
   assert(uin.incomingServerID == 33 && createdType == MST_IMAP);
   imap.next = &newServer; created = &newServer; IncomingServerChanged();
-  assert(uin.incomingServerID != 0 && uin.incomingType == MST_IMAP && sections.active == 1);
+  assert(uin.incomingServerID != 0 && uin.incomingType == MST_IMAP && sections.active == 1 && setupStarts == 1);
   smtp.active = 0; SMTPServerChanged(); assert(uin.smtpServer == NULL);
   smtp.active = 1; SMTPServerChanged(); assert(uin.smtpServer == &out);
   smtp.active = 2; created = &newServer; SMTPServerChanged();
@@ -1003,6 +1007,157 @@ int main(void) {
                             str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
 
+    def test_guided_server_setup_validates_and_links_only_the_originating_identity(self):
+        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        matching = source[source.index("static BOOL IsServerIdentity("):
+                          source.index("static void RefreshServerInfo(")]
+        start = source.index("\nDECLARE(ApplyIncomingSetup)") + 1
+        end = source.index("/// OVERLOAD(MUIM_ConfigPage_GUIToConfig)", start)
+        methods = source[start:end]
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+#include <stdarg.h>
+typedef int BOOL;
+typedef long LONG;
+typedef unsigned long ULONG;
+enum { MST_SMTP = 1, MST_POP3, MST_IMAP };
+enum { GUIToIMAP, GUIToPOP3, GUIToSMTP, MUIM_NList_GetEntry, MUIM_NList_GetPos,
+       FinishIdentitySetup, CreateServer, RefreshIncomingSetup, RefreshSetupSMTP };
+enum { MUIA_ShowMe, MUIA_Group_ActivePage, MUIA_NList_Active, MUIA_Window_ActiveObject,
+       MUIA_Cycle_Active, MUIA_MailServerChooser_CreateIndex, MUIA_MailServerChooser_MailServer };
+enum { MSG_CO_SETUP_INCOMING_REQUIRED = 1, MSG_CO_SETUP_SMTP_REQUIRED, MSG_CO_SETUP_INCOMING_REMOVED,
+       MSG_YesNoReq2, MSG_CO_SETUP_SMTP_ASK };
+#define MUIV_NList_Active_Off (-1)
+#define MUIV_NList_GetEntry_Active (-1)
+#define TRUE 1
+#define MUIF_NONE 0
+struct MailServerNode {
+  struct MailServerNode *next;
+  int type, id, auth;
+  char hostname[16], username[16], password[16];
+};
+struct UserIdentityNode { int incomingType, incomingServerID; struct MailServerNode *smtpServer; };
+struct MinList { struct MailServerNode *first; };
+struct Config { struct MinList smtpServerList, imapServerList, pop3ServerList; } config, *CE = &config;
+typedef struct { struct MailServerNode *selected; } Object;
+struct Data {
+  struct UserIdentityNode *setupIdentity;
+  BOOL setupSMTP;
+  Object *LV_IMAP, *LV_POP3, *LV_SMTP, *GR_SMTP_SETUP, *RG_SERVER_TABS, *CY_SMTP_SETUP, *ST_SMTPHOST;
+} state;
+struct Message { ULONG type; };
+static int answer, prompts, finishes, creates, lastError;
+static struct MailServerNode *created;
+static ULONG cycleActive;
+#define GETDATA struct Data *data = &state
+#define DECLARE(name) static int name(struct Message *msg __attribute__((unused)))
+#define METHOD(name) name
+#define obj NULL
+#define _app(o) NULL
+#define _win(o) NULL
+#define tr(x) (x)
+#define ER_NewError(x) (lastError = (x))
+#define hasServerAuth(s) ((s)->auth)
+#define set(o, a, v) ((void)(o), (void)(a), (void)(v))
+#define IterateList(list, type, var) for((var) = (list)->first; (var); (var) = (var)->next)
+static struct MailServerNode *FindMailServer(const struct MinList *list, int id) {
+  struct MailServerNode *server;
+  IterateList(list, struct MailServerNode *, server) if(server->id == id) return server;
+  return NULL;
+}
+static struct MailServerNode *GetMailServer(const struct MinList *list, ULONG index) {
+  struct MailServerNode *server = list->first;
+  while(server && index--) server = server->next;
+  return server;
+}
+static ULONG xget(Object *o, int attr) {
+  if(attr == MUIA_Cycle_Active) return cycleActive;
+  if(attr == MUIA_MailServerChooser_CreateIndex) return 3;
+  assert(attr == MUIA_MailServerChooser_MailServer);
+  return (ULONG)o->selected;
+}
+static int MUI_Request(void *app, void *win, int flags, void *title, int buttons, int message) {
+  (void)app; (void)win; (void)flags; (void)title; (void)buttons;
+  assert(message == MSG_CO_SETUP_SMTP_ASK);
+  prompts++;
+  return answer;
+}
+static int DoMethod(Object *o, int method, ...) {
+  va_list args;
+  va_start(args, method);
+  if(method == MUIM_NList_GetEntry) {
+    (void)va_arg(args, int);
+    *va_arg(args, struct MailServerNode **) = o->selected;
+  } else if(method == MUIM_NList_GetPos) {
+    o->selected = va_arg(args, struct MailServerNode *);
+    *va_arg(args, LONG *) = 0;
+  } else if(method == RefreshSetupSMTP) {
+    state.CY_SMTP_SETUP->selected = state.LV_SMTP->selected;
+  } else if(method == FinishIdentitySetup) {
+    finishes++;
+    state.setupSMTP = 0;
+  } else if(method == CreateServer) {
+    assert(va_arg(args, int) == MST_SMTP);
+    *va_arg(args, struct MailServerNode **) = created;
+    creates++;
+  }
+  va_end(args);
+  return 0;
+}
+'''
+        main = r'''
+int main(void) {
+  struct MailServerNode imap = {NULL, MST_IMAP, 1, 0, "imap", "user", ""},
+    unrelated = {NULL, MST_IMAP, 2, 0, "imap", "user", "secret"},
+    alternative = {NULL, MST_SMTP, 5, 0, "other.smtp", "", ""},
+    smtp = {&alternative, MST_SMTP, 3, 1, "smtp", "user", ""},
+    blank = {NULL, MST_SMTP, 4, 0, "", "", ""};
+  Object imapList = {&unrelated}, smtpList = {NULL}, cycle = {NULL};
+  struct UserIdentityNode target = {MST_IMAP, 1, NULL}, other = {MST_IMAP, 2, &smtp};
+  struct Message msg = {MST_IMAP};
+  CE->imapServerList.first = &imap;
+  state.LV_IMAP = &imapList;
+  state.LV_SMTP = &smtpList;
+  state.CY_SMTP_SETUP = &cycle;
+  state.setupIdentity = &target;
+  ApplyIncomingSetup(&msg);
+  assert(!lastError && !prompts && !state.setupSMTP);
+  imapList.selected = &imap;
+  ApplyIncomingSetup(&msg);
+  assert(lastError == MSG_CO_SETUP_INCOMING_REQUIRED && !prompts);
+  imap.password[0] = 'x';
+  ApplyIncomingSetup(&msg);
+  assert(prompts == 1 && finishes == 1 && !creates && target.smtpServer == NULL);
+  answer = 1;
+  created = &blank;
+  ApplyIncomingSetup(&msg);
+  assert(prompts == 2 && creates == 1 && state.setupSMTP && cycle.selected == &blank);
+  ApplySMTPSetup(&msg);
+  assert(lastError == MSG_CO_SETUP_SMTP_REQUIRED && finishes == 1 && target.smtpServer == NULL);
+  state.setupSMTP = 0;
+  CE->smtpServerList.first = &smtp;
+  ApplyIncomingSetup(&msg);
+  assert(state.setupSMTP && prompts == 2 && cycle.selected == &smtp);
+  ApplySMTPSetup(&msg);
+  assert(finishes == 1 && target.smtpServer == NULL);
+  cycleActive = 2;
+  SelectSetupSMTP(&msg);
+  assert(smtpList.selected == &alternative);
+  cycle.selected = smtpList.selected;
+  ApplySMTPSetup(&msg);
+  assert(finishes == 2 && target.smtpServer == &alternative && other.smtpServer == &smtp);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "server-setup.c"
+            executable = pathlib.Path(tmp) / "server-setup"
+            path.write_text(harness + matching + methods + main)
+            subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_create_server_opens_matching_tab(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
         start = source.index("DECLARE(CreateServer) // ULONG type")
@@ -1084,6 +1239,7 @@ int main(void) {
         harness = r'''
 #include <assert.h>
 #include <stddef.h>
+#include <stdarg.h>
 typedef struct MailServerNode {
   struct MailServerNode *next;
 } Node;
@@ -1110,14 +1266,17 @@ static struct Data data_storage;
 #define ASOT_NODE 0
 #define cp_Identities 0
 #define obj NULL
+#define METHOD(name) name
+#define RefreshSetupSMTP 5
 #define IterateList(list, type, var) for((var) = *(list); (var); (var) = (var)->next)
-static void DoMethod(void *list, int method, int index, ...) {
-  (void)list; (void)index;
+static void DoMethod(void *list, int method, ...) {
+  (void)list;
   if(method == MUIM_NList_GetEntry) {
-    __builtin_va_list args;
-    __builtin_va_start(args, index);
-    *(__builtin_va_arg(args, Node **)) = selected;
-    __builtin_va_end(args);
+    va_list args;
+    va_start(args, method);
+    (void)va_arg(args, int);
+    *va_arg(args, Node **) = selected;
+    va_end(args);
   }
 }
 static void Remove(struct Node *entry) {

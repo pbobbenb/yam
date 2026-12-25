@@ -10194,3 +10194,27 @@ msgstr "Change incoming account..."
 msgctxt "MSG_CO_CHANGE_INCOMING_WARNING (2637//)"
 msgid "Changing the incoming account does not move or convert mail. Sent mail settings and the destination for draft uploads may be affected. Continue?"
 msgstr "Changing the incoming account does not move or convert mail. Sent mail settings and the destination for draft uploads may be affected. Continue?"
+
+msgctxt "MSG_CO_SETUP_APPLY (2638//)"
+msgid "Apply"
+msgstr "Apply"
+
+msgctxt "MSG_CO_SETUP_SMTP_SELECT (2639//)"
+msgid "Choose an SMTP server for this identity:"
+msgstr "Choose an SMTP server for this identity:"
+
+msgctxt "MSG_CO_SETUP_SMTP_ASK (2640//)"
+msgid "No SMTP server is configured. Would you like to set one up now?"
+msgstr "No SMTP server is configured. Would you like to set one up now?"
+
+msgctxt "MSG_CO_SETUP_INCOMING_REQUIRED (2641//)"
+msgid "Enter the incoming server name, username and password before continuing."
+msgstr "Enter the incoming server name, username and password before continuing."
+
+msgctxt "MSG_CO_SETUP_SMTP_REQUIRED (2642//)"
+msgid "Choose an SMTP server with a server name and, if authentication is enabled, enter its username and password."
+msgstr "Choose an SMTP server with a server name and, if authentication is enabled, enter its username and password."
+
+msgctxt "MSG_CO_SETUP_INCOMING_REMOVED (2643//)"
+msgid "The incoming server was removed. Choose an incoming server for this identity before continuing."
+msgstr "The incoming server was removed. Choose an incoming server for this identity before continuing."

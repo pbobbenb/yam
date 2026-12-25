@@ -912,6 +912,7 @@ DECLARE(IncomingTypeChanged)
 DECLARE(IncomingServerChanged)
 {
   GETDATA;
+  Object *serverPage = NULL;
   struct UserIdentityNode *uin = NULL;
   struct MailServerNode *server = NULL;
   int type = GetMUICycle(data->CY_INCOMING_TYPE) == 1 ? MST_IMAP : MST_POP3;
@@ -925,8 +926,8 @@ DECLARE(IncomingServerChanged)
   if(selected == xget(data->CY_INCOMING_SERVER, MUIA_MailServerChooser_CreateIndex))
   {
     DoMethod(_win(obj), MUIM_ConfigWindow_ChangePage, cp_Servers);
-    DoMethod((Object *)xget(_win(obj), MUIA_ConfigWindow_ServerPage),
-             MUIM_TCPIPConfigPage_CreateServer, type, &server);
+    serverPage = (Object *)xget(_win(obj), MUIA_ConfigWindow_ServerPage);
+    DoMethod(serverPage, MUIM_TCPIPConfigPage_CreateServer, type, &server);
     if(server == NULL)
     {
       DoMethod(obj, METHOD(IdentityToGUI));
@@ -939,6 +940,8 @@ DECLARE(IncomingServerChanged)
   EnsureIncomingServerID(server, servers);
   uin->incomingType = type;
   uin->incomingServerID = server != NULL ? server->id : 0;
+  if(serverPage != NULL)
+    DoMethod(serverPage, MUIM_TCPIPConfigPage_BeginIdentitySetup, uin);
   set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Servers);
   DoMethod(obj, METHOD(IdentityToGUI));
   return 0;
@@ -1161,6 +1164,19 @@ DECLARE(FocusDescription)
 
   set(data->RG_IDENTITY_SETTINGS, MUIA_Group_ActivePage, 0);
   set(_win(obj), MUIA_Window_ActiveObject, data->ST_IDENTITY_DESCRIPTION);
+  return 0;
+}
+
+///
+/// DECLARE(SelectIdentity)
+DECLARE(SelectIdentity) // struct UserIdentityNode *identity
+{
+  GETDATA;
+  LONG pos = MUIV_NList_Active_Off;
+
+  DoMethod(data->LV_IDENTITY, MUIM_NList_GetPos, msg->identity, &pos);
+  if(pos >= 0)
+    set(data->LV_IDENTITY, MUIA_NList_Active, pos);
   return 0;
 }
 

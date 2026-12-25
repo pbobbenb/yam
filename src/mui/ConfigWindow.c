@@ -448,6 +448,17 @@ DECLARE(FocusIdentityDescription)
 }
 
 ///
+/// DECLARE(ReturnToIdentity)
+DECLARE(ReturnToIdentity) // struct UserIdentityNode *identity
+{
+  GETDATA;
+
+  DoMethod(obj, METHOD(ChangePage), cp_Identities);
+  DoMethod(data->PG_PAGES[cp_Identities], MUIM_IdentitiesConfigPage_SelectIdentity, msg->identity);
+  return 0;
+}
+
+///
 /// DECLARE(CreateSignature)
 // opens the signature page and adds a signature
 DECLARE(CreateSignature)
