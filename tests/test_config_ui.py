@@ -238,6 +238,47 @@ int main(void) {
             )
             subprocess.run([str(executable)], check=True)
 
+    def test_blank_unknown_identity_displays_imap_by_default(self):
+        source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        start = source.index("static int GetDisplayedIncomingType(")
+        end = source.index("static struct MailServerNode *FindIncomingServer(", start)
+        implementation = source[start:end]
+        identity_to_gui = source[
+            source.index("\nDECLARE(IdentityToGUI)\n"):
+            source.index("\nDECLARE(UnlockIncoming)\n")
+        ]
+        self.assertIn("int incomingType = GetDisplayedIncomingType(uin);", identity_to_gui)
+        self.assertIn("incomingType == MST_IMAP ? 0 : 1", identity_to_gui)
+        harness = r'''
+#include <assert.h>
+enum { MST_UNKNOWN, MST_POP3, MST_IMAP };
+struct UserIdentityNode { int incomingType, incomingServerID; char address[64]; };
+'''
+        main = r'''
+int main(void) {
+  struct UserIdentityNode identity = {MST_UNKNOWN, 0, ""};
+  assert(GetDisplayedIncomingType(&identity) == MST_IMAP);
+  strcpy(identity.address, "legacy@example.com");
+  assert(GetDisplayedIncomingType(&identity) == MST_UNKNOWN);
+  identity.incomingType = MST_POP3;
+  assert(GetDisplayedIncomingType(&identity) == MST_POP3);
+  identity.incomingType = MST_IMAP;
+  assert(GetDisplayedIncomingType(&identity) == MST_IMAP);
+  return 0;
+}
+'''
+        harness += "#include <string.h>\n" + implementation + main
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "identity-default.c"
+            executable = pathlib.Path(tmp) / "identity-default"
+            path.write_text(harness)
+            subprocess.run(
+                ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                 str(path), "-o", str(executable)],
+                check=True,
+            )
+            subprocess.run([str(executable)], check=True)
+
     def test_incoming_association_persists_independent_of_key_order(self):
         source = (ROOT / "src/Config.c").read_text()
         lines = source.splitlines()

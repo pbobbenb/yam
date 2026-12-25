@@ -703,6 +703,16 @@ OVERLOAD(MUIM_ConfigPage_ConfigUpdate)
   return 0;
 }
 
+static int GetDisplayedIncomingType(const struct UserIdentityNode *identity)
+{
+  if(identity->incomingType == MST_UNKNOWN &&
+     identity->incomingServerID == 0 &&
+     identity->address[0] == '\0')
+    return MST_IMAP;
+
+  return identity->incomingType;
+}
+
 static struct MailServerNode *FindIncomingServer(const struct MinList *servers, int id)
 {
   struct MailServerNode *server;
@@ -754,7 +764,8 @@ DECLARE(IdentityToGUI)
 
   if(uin != NULL)
   {
-    struct MinList *incomingList = uin->incomingType == MST_IMAP ? &CE->imapServerList : &CE->pop3ServerList;
+    int incomingType = GetDisplayedIncomingType(uin);
+    struct MinList *incomingList = incomingType == MST_IMAP ? &CE->imapServerList : &CE->pop3ServerList;
     struct MailServerNode *incoming = FindIncomingServer(incomingList, uin->incomingServerID);
 
     // all notifies here are nnset() notifies so that we don't trigger any additional
@@ -765,8 +776,8 @@ DECLARE(IdentityToGUI)
     nnset(data->ST_IDENTITY_REALNAME,      MUIA_String_Contents,             uin->realname);
     nnset(data->ST_IDENTITY_EMAIL,         MUIA_String_Contents,             uin->address);
     nnset(data->ST_IDENTITY_ORGANIZATION,  MUIA_String_Contents,             uin->organization);
-    nnset(data->CY_INCOMING_TYPE,          MUIA_Cycle_Active,                uin->incomingType == MST_IMAP ? 0 : 1);
-    set(data->TX_INCOMING_SERVER, MUIA_Text_Contents, tr(uin->incomingType == MST_IMAP ? MSG_CO_SERVER_IMAP : MSG_CO_SERVER_POP3));
+    nnset(data->CY_INCOMING_TYPE,          MUIA_Cycle_Active,                incomingType == MST_IMAP ? 0 : 1);
+    set(data->TX_INCOMING_SERVER, MUIA_Text_Contents, tr(incomingType == MST_IMAP ? MSG_CO_SERVER_IMAP : MSG_CO_SERVER_POP3));
     set(data->CY_INCOMING_SERVER, MUIA_MailServerChooser_MailServerList, incomingList);
     nnset(data->CY_INCOMING_SERVER, MUIA_MailServerChooser_MailServer, incoming);
     nnset(data->ST_IDENTITY_CC,            MUIA_String_Contents,             uin->mailCC);
@@ -778,7 +789,7 @@ DECLARE(IdentityToGUI)
     nnset(data->CH_IDENTITY_UPLOADSENTMAIL,MUIA_Selected,                    uin->uploadSentMail);
     nnset(data->CH_IDENTITY_UPLOADDRAFTMAIL,MUIA_Selected,                   uin->uploadDraftMail);
     nnset(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID, uin->sentFolderID);
-    if(uin->incomingType != MST_IMAP)
+    if(incomingType != MST_IMAP)
     {
       int popSentFolderID = uin->sentFolderID;
 
@@ -793,7 +804,7 @@ DECLARE(IdentityToGUI)
 
       nnset(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_FolderRequestPopup_FolderID, popSentFolderID);
     }
-    set(data->PG_SENT_FOLDERS, MUIA_Group_ActivePage, uin->incomingType == MST_IMAP ? 1 : 0);
+    set(data->PG_SENT_FOLDERS, MUIA_Group_ActivePage, incomingType == MST_IMAP ? 1 : 0);
     nnset(data->CH_IDENTITY_QUOTEMAILS,    MUIA_Selected,                    uin->quoteMails);
     nnset(data->CY_IDENTITY_QUOTEPOS,      MUIA_Cycle_Active,                uin->quotePosition);
     nnset(data->CY_IDENTITY_SIGPOS,        MUIA_Cycle_Active,                uin->signaturePosition);
@@ -848,7 +859,7 @@ DECLARE(IdentityToGUI)
     data->PO_IDENTITY_ALTSENTFOLDER,
     NULL);
   set(data->CH_IDENTITY_UPLOADDRAFTMAIL, MUIA_Disabled,
-      uin == NULL || uin->incomingType != MST_IMAP || IMAP_DRAFT_UPLOADS_ENABLED == FALSE);
+      uin == NULL || GetDisplayedIncomingType(uin) != MST_IMAP || IMAP_DRAFT_UPLOADS_ENABLED == FALSE);
   set(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_Disabled, uin == NULL || uin->saveSentMail == FALSE);
 
   RETURN(0);
