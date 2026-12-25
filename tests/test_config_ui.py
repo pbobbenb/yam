@@ -1234,9 +1234,10 @@ typedef long LONG;
 typedef unsigned long ULONG;
 enum { MST_SMTP = 1, MST_POP3, MST_IMAP };
 enum { GUIToIMAP, GUIToPOP3, GUIToSMTP, MUIM_NList_GetEntry, MUIM_NList_GetPos,
-       FinishIdentitySetup, CreateServer, RefreshIncomingSetup, FocusSetupSMTP, MUIM_Application_PushMethod };
+       FinishIdentitySetup, CreateServer, RefreshIncomingSetup, FocusSetupSMTP, MUIM_Application_PushMethod,
+       MUIM_Window_ToFront };
 enum { MUIA_ShowMe, MUIA_Group_ActivePage, MUIA_NList_Active, MUIA_Window_ActiveObject,
-       MUIA_ConfigWindow_VisiblePage, MUIA_Disabled };
+       MUIA_ConfigWindow_VisiblePage, MUIA_Disabled, MUIA_Window_Activate };
 enum { cp_Servers = 1 };
 enum { MSG_CO_SETUP_INCOMING_REQUIRED = 1, MSG_CO_SETUP_SMTP_REQUIRED, MSG_CO_SETUP_INCOMING_REMOVED,
        MSG_YesNoReq2, MSG_CO_SETUP_SMTP_ASK, MSG_CO_CONFIG_IS_LOCKED };
@@ -1270,7 +1271,7 @@ struct Data {
 } state;
 struct Message { ULONG type, tested; struct MailServerNode *server; };
 static int answer, prompts, cyclePrompts, finishes, creates, lastError;
-static int focusCalls, rejectFocus;
+static int focusCalls, rejectFocus, windowActive, broughtToFront;
 static Object *activeObject;
 static struct MailServerNode *created, *focusServer;
 static Object window, tabs, description;
@@ -1288,7 +1289,9 @@ static ULONG cycleChoice;
   Object *target = (o); \
   intptr_t value = (intptr_t)(v); \
   if((a) == MUIA_Group_ActivePage) target->value = (int)value; \
+  else if((a) == MUIA_Window_Activate) { assert(broughtToFront); windowActive = (int)value; } \
   else if((a) == MUIA_Window_ActiveObject) { \
+    assert(windowActive); \
     assert(value == (intptr_t)&description); focusCalls++; \
     if(!rejectFocus) activeObject = &description; \
   } \
@@ -1318,7 +1321,10 @@ static int MUI_Request(void *app, void *win, int flags, void *title, int buttons
 static int DoMethod(Object *o, int method, ...) {
   va_list args;
   va_start(args, method);
-  if(method == MUIM_NList_GetEntry) {
+  if(method == MUIM_Window_ToFront) {
+    assert(o == &window);
+    broughtToFront++;
+  } else if(method == MUIM_NList_GetEntry) {
     (void)va_arg(args, int);
     *va_arg(args, struct MailServerNode **) = o->selected;
   } else if(method == MUIM_NList_GetPos) {
@@ -1382,6 +1388,7 @@ int main(void) {
   rejectFocus = 0;
   fn_FocusSetupSMTP(&msg);
   assert(focusCalls == 2 && state.pendingSMTPFocus == NULL && activeObject == &description);
+  assert(windowActive && broughtToFront == 2);
   fn_FocusSetupSMTP(&msg);
   assert(focusCalls == 2);
   state.pendingSMTPFocus = &blank;

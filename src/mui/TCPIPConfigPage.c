@@ -1472,8 +1472,11 @@ DECLARE(FocusSetupSMTP) // struct MailServerNode *server
   }
   else if(xget(data->ST_SMTPDESC, MUIA_Disabled) == FALSE)
   {
+    DoMethod(_win(obj), MUIM_Window_ToFront);
+    set(_win(obj), MUIA_Window_Activate, TRUE);
     set(_win(obj), MUIA_Window_ActiveObject, data->ST_SMTPDESC);
-    D(DBF_GUI, "SMTP setup focus: activation accepted=%ld",
+    D(DBF_GUI, "SMTP setup focus: windowActive=%ld activation accepted=%ld",
+      (long)xget(_win(obj), MUIA_Window_Activate),
       (long)((Object *)xget(_win(obj), MUIA_Window_ActiveObject) == data->ST_SMTPDESC));
     if((Object *)xget(_win(obj), MUIA_Window_ActiveObject) == data->ST_SMTPDESC)
       data->pendingSMTPFocus = NULL;
