@@ -32,6 +32,7 @@ the MUI-based user interface allowed to implement functionality which are common
   Once settings are applied, an identity's incoming type and server are locked against accidental changes. Use **Change incoming account...** to unlock them after reviewing the warning; this does not move or convert mail.
 * Configure IMAP, POP3 and SMTP servers on separate tabs of the **Shared mail servers** page. The selected server's linked identities, port and connection security are shown below its list.
   When creating an incoming server from an identity, a successful connection test offers SMTP setup; a successful SMTP test returns to the identity. Choose **Continue without testing** to proceed offline. **Use** or **Save** still applies the configuration.
+  When a new IMAP server matches disconnected folders from a previously removed server, **Use** or **Save** offers to reconnect them. Matching requires the same server name and username; declining leaves the existing folders untouched and creates separate folders.
 * Searchable address book supporting groups and distribution lists.
 * Full POP3 support allowing to check/download mails on startup, on demand or at regular time intervals.
 * Configure an unlimited amount of POP3 accounts.

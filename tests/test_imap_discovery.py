@@ -24,6 +24,124 @@ def run_c(source):
 
 
 class IMAPDiscoveryTest(unittest.TestCase):
+    def test_reconnects_only_confirmed_unclaimed_matching_folders(self):
+        source = (ROOT / "src/mui/ConfigWindow.c").read_text()
+        code = section(source, "static int FindNextDisconnectedIMAPAccount(",
+                       "static BOOL IMAPAccountNeedsDiscovery(")
+        imap = (ROOT / "src/tcp/imap.c").read_text()
+        names = section(imap, "void BuildIMAPFolderNames(",
+                        "///\n// make a string safe")
+        harness = r'''
+#include <assert.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef int BOOL;
+typedef void Object;
+#define TRUE 1
+#define FALSE 0
+#define SIZE_PATHFILE 256
+#define SIZE_NAME 128
+#define MST_IMAP 3
+#define MST_POP3 1
+#define MUIF_NONE 0
+#define MSG_MA_ConfirmReq 1
+#define MSG_YesNoReq2 2
+#define MSG_CO_IMAP_RECONNECT_FOLDERS 3
+#define tr(x) (x)
+#define _app(x) (x)
+struct MailServerNode {
+  struct MailServerNode *next;
+  int id;
+  char hostname[64], username[64], description[64];
+};
+struct UserIdentityNode {
+  struct UserIdentityNode *next;
+  int incomingType, incomingServerID;
+};
+struct Folder {
+  char imapAccountKey[40], imapAccountDir[64], Path[64];
+};
+struct FolderNode { struct FolderNode *next; struct Folder *folder; };
+struct Config { struct MailServerNode *imapServerList; struct UserIdentityNode *userIdentityList; };
+static struct Config current, edited, *C = &current, *CE = &edited;
+static struct { struct FolderNode *folders; } globals, *G = &globals;
+#define IterateList(list, type, node) for ((node) = *(list); (node); (node) = (node)->next)
+#define ForEachFolderNode(list, node) for ((node) = (list); (node); (node) = (node)->next)
+#define LockFolderListShared(list) ((void)(list))
+#define UnlockFolderList(list) ((void)(list))
+static size_t strlcpy(char *dst, const char *src, size_t size) {
+  size_t len = strlen(src), n = len < size - 1 ? len : size - 1;
+  memcpy(dst, src, n); dst[n] = 0; return len;
+}
+static BOOL IsUniqueMailServerID(struct MailServerNode **list, int id) {
+  struct MailServerNode *server;
+  IterateList(list, struct MailServerNode *, server)
+    if(server->id == id) return FALSE;
+  return TRUE;
+}
+static int responses[8], requests;
+static int MUI_Request(void *app, void *window, int flags, int title, int buttons,
+                       int message, const char *user, const char *host, const char *dir,
+                       unsigned long accountID) {
+  (void)app; (void)window; (void)flags; (void)title; (void)buttons; (void)message;
+  assert(!strcmp(user, "alice") && !strcmp(host, "mail.example") && *dir && accountID);
+  return responses[requests++];
+}
+'''
+        main = r'''
+int main(void) {
+  struct MailServerNode replacement = {NULL, 99, "mail.example", "alice", ""};
+  struct MailServerNode original = {NULL, 10, "mail.example", "alice", ""};
+  struct MailServerNode other = {NULL, 20, "mail.example", "alice", ""};
+  struct MailServerNode unrelated = {NULL, 30, "mail.example", "bob", ""};
+  struct UserIdentityNode pop = {NULL, MST_POP3, 99};
+  struct UserIdentityNode identity = {&pop, MST_IMAP, 99};
+  struct Folder a = {{0}, "old", ""}, b = {{0}, "old-2", ""}, c = {{0}, "other", ""};
+  struct FolderNode nc = {NULL, &c}, nb = {&nc, &b}, na = {&nb, &a};
+  char name[SIZE_NAME], dir[SIZE_PATHFILE];
+  BuildIMAPFolderNames(&original, "", a.imapAccountKey, sizeof(a.imapAccountKey), name, sizeof(name));
+  BuildIMAPFolderNames(&other, "", b.imapAccountKey, sizeof(b.imapAccountKey), name, sizeof(name));
+  BuildIMAPFolderNames(&unrelated, "", c.imapAccountKey, sizeof(c.imapAccountKey), name, sizeof(name));
+  edited.imapServerList = &replacement; edited.userIdentityList = &identity; G->folders = &na;
+  assert(FindNextDisconnectedIMAPAccount(&replacement, 0, dir, sizeof(dir)) == 10);
+  assert(!strcmp(dir, "old"));
+  responses[0] = 0; responses[1] = 1;
+  OfferIMAPFolderReconnection(NULL);
+  assert(requests == 2 && replacement.id == 20 && identity.incomingServerID == 20);
+  assert(pop.incomingServerID == 99);
+
+  replacement.id = 99; identity.incomingServerID = 99; requests = 0;
+  responses[0] = responses[1] = 0;
+  OfferIMAPFolderReconnection(NULL);
+  assert(requests == 2 && replacement.id == 99 && identity.incomingServerID == 99);
+
+  other.id = 10; replacement.next = &other; requests = 0; responses[0] = 1;
+  OfferIMAPFolderReconnection(NULL);
+  assert(requests == 1 && replacement.id == 20 && identity.incomingServerID == 20);
+
+  replacement.id = 99; replacement.next = NULL; identity.incomingServerID = 99; requests = 0;
+  original.id = 99; current.imapServerList = &original;
+  OfferIMAPFolderReconnection(NULL);
+  assert(requests == 0 && replacement.id == 99);
+
+  original.id = 10; requests = 0; responses[0] = 1;
+  OfferIMAPFolderReconnection(NULL);
+  assert(requests == 1 && replacement.id == 10 && identity.incomingServerID == 10);
+
+  replacement.id = 99; identity.incomingServerID = 99; requests = 0;
+  strcpy(replacement.hostname, "other.example");
+  OfferIMAPFolderReconnection(NULL);
+  assert(requests == 0 && replacement.id == 99 && identity.incomingServerID == 99);
+  strcpy(replacement.hostname, "mail.example"); replacement.id = 0;
+  OfferIMAPFolderReconnection(NULL);
+  assert(requests == 0 && replacement.id == 0 && identity.incomingServerID == 99);
+  return 0;
+}
+'''
+        run_c(harness + names + code + main)
+
     def test_uid_search_results_are_ordered_before_checkpointing(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         code = section(source, "static BOOL CollectSearchResults(",

@@ -900,7 +900,7 @@ struct Globals { int Terminating; void *configSemaphore, *App, *ConfigWinObject;
 struct Data { void *PG_PAGES[2]; int visiblePage; BOOL visitedPages[2]; } data_storage;
 struct Message { int how; };
 static struct Config original, edited, *C = &original, *CE = &edited;
-static int answer, requests, focus, closed, released, saved, validated;
+static int answer, requests, focus, closed, released, saved, validated, offers;
 static struct UserIdentityNode *GetUserIdentity(const struct List *l, int n, int active) {
   (void)n; (void)active; return l->first;
 }
@@ -920,6 +920,7 @@ static int OtherServerSettingsInUse(void) { return FALSE; }
 static int AttemptSemaphore(void *s) { (void)s; return TRUE; }
 static void ReleaseSemaphore(void *s) { (void)s; released++; }
 static int CompareConfigs(struct Config *a, struct Config *b) { (void)a; (void)b; return FALSE; }
+static void OfferIMAPFolderReconnection(void *o) { (void)o; offers++; }
 static int PrepareLocalFoldersForConfigChange(BOOL *v) { (void)v; return TRUE; }
 static int CheckConfigDiffs(BOOL *v) { (void)v; return FALSE; }
 static void StopAllIMAPIdleSupervisors(void) {}
@@ -946,10 +947,10 @@ int main(void) {
   answer = TRUE;
   Close(&msg);
   assert(requests == 1 && focus == 1 && released == 1);
-  assert(!closed && !saved && !validated && C == &original && CE == &edited);
+  assert(!closed && !saved && !validated && !offers && C == &original && CE == &edited);
   answer = FALSE;
   Close(&msg);
-  assert(requests == 2 && focus == 1 && closed == 1 && saved == 1 && validated == 1);
+  assert(requests == 2 && focus == 1 && closed == 1 && saved == 1 && validated == 1 && offers == 1);
   assert(C == &edited && CE == NULL && released == 2);
 
   C = &original; CE = &edited; answer = TRUE; msg.how = MUIV_ConfigWindow_Close_Use;
@@ -960,7 +961,7 @@ int main(void) {
   strcpy(identity.address, "a@example.org"); strcpy(identity.realname, "Example");
   msg.how = MUIV_ConfigWindow_Close_Save;
   Close(&msg);
-  assert(requests == 3 && focus == 2 && closed == 2 && saved == 2 && validated == 2);
+  assert(requests == 3 && focus == 2 && closed == 2 && saved == 2 && validated == 2 && offers == 2);
   assert(C == &edited && CE == NULL && released == 4);
   return 0;
 }

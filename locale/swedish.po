@@ -11859,3 +11859,7 @@ msgstr "Den inkommande servern togs bort. Välj en inkommande server för den h�
 msgctxt "MSG_CO_SETUP_WITHOUT_TEST (2644//)"
 msgid "Continue without testing"
 msgstr "Fortsätt utan att testa"
+
+msgctxt "MSG_CO_IMAP_RECONNECT_FOLDERS (2645//)"
+msgid "Existing IMAP folders match %s on %s:\n%s (account ID %08lx)\n\nReconnect these folders? Choose No to look for other matches or create new folders."
+msgstr "Befintliga IMAP-mappar matchar %s på %s:\n%s (konto-ID %08lx)\n\nÅteranslut dessa mappar? Välj Nej för att söka efter andra matchningar eller skapa nya mappar."

@@ -28,6 +28,8 @@
 
 #include "ConfigWindow_cl.h"
 
+#include <limits.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <proto/muimaster.h>
@@ -60,11 +62,14 @@
 
 #include "Config.h"
 #include "FileInfo.h"
+#include "FolderList.h"
 #include "Locale.h"
 #include "MailServers.h"
 #include "Requesters.h"
 #include "Threads.h"
 #include "Timer.h"
+#include "UserIdentity.h"
+#include "tcp/imap.h"
 
 #include "Debug.h"
 
@@ -137,6 +142,90 @@ static BOOL OtherServerSettingsInUse(void)
     }
   }
   return FALSE;
+}
+
+// Find unclaimed folder ownership matching the server's hostname and username.
+static int FindNextDisconnectedIMAPAccount(const struct MailServerNode *server, int after,
+                                           char *dir, size_t dirSize)
+{
+  struct MailServerNode candidate;
+  struct FolderNode *node;
+  int found = 0;
+
+  memset(&candidate, 0, sizeof(candidate));
+  strlcpy(candidate.hostname, server->hostname, sizeof(candidate.hostname));
+  strlcpy(candidate.username, server->username, sizeof(candidate.username));
+
+  LockFolderListShared(G->folders);
+  ForEachFolderNode(G->folders, node)
+  {
+    const struct Folder *folder = node->folder;
+    const char *key = folder->imapAccountKey;
+    char *end;
+    unsigned long id;
+    char expected[SIZE_PATHFILE], name[SIZE_NAME];
+
+    if(strncmp(key, "IMAP", 4) != 0)
+      continue;
+    id = strtoul(key + 4, &end, 16);
+    if(end != key + 12 || *end != '-' || id == 0 || id > INT_MAX ||
+       id <= (unsigned long)after || (found != 0 && id >= (unsigned long)found) ||
+       IsUniqueMailServerID(&CE->imapServerList, (int)id) == FALSE)
+      continue;
+
+    candidate.id = (int)id;
+    BuildIMAPFolderNames(&candidate, "", expected, sizeof(expected), name, sizeof(name));
+    if(strcmp(key, expected) == 0)
+    {
+      found = (int)id;
+      strlcpy(dir, folder->imapAccountDir[0] != '\0' ? folder->imapAccountDir : folder->Path, dirSize);
+    }
+  }
+  UnlockFolderList(G->folders);
+  return found;
+}
+
+static void OfferIMAPFolderReconnection(Object *window)
+{
+  struct MailServerNode *server;
+
+  IterateList(&CE->imapServerList, struct MailServerNode *, server)
+  {
+    struct MailServerNode *old;
+    BOOL existing = FALSE;
+    int candidate = 0;
+    char dir[SIZE_PATHFILE];
+
+    IterateList(&C->imapServerList, struct MailServerNode *, old)
+    {
+      if(old->id == server->id)
+      {
+        existing = TRUE;
+        break;
+      }
+    }
+    if(existing || server->id == 0 || server->hostname[0] == '\0' || server->username[0] == '\0')
+      continue;
+
+    while((candidate = FindNextDisconnectedIMAPAccount(server, candidate, dir, sizeof(dir))) != 0)
+    {
+      if(MUI_Request(_app(window), window, MUIF_NONE, tr(MSG_MA_ConfirmReq), tr(MSG_YesNoReq2),
+                     tr(MSG_CO_IMAP_RECONNECT_FOLDERS), server->username, server->hostname,
+                     dir, (unsigned long)candidate) != 0)
+      {
+        struct UserIdentityNode *identity;
+        int previous = server->id;
+
+        server->id = candidate;
+        IterateList(&CE->userIdentityList, struct UserIdentityNode *, identity)
+        {
+          if(identity->incomingType == MST_IMAP && identity->incomingServerID == previous)
+            identity->incomingServerID = candidate;
+        }
+        break;
+      }
+    }
+  }
 }
 
 static BOOL IMAPAccountNeedsDiscovery(const struct Config *oldConfig, const struct MailServerNode *msn)
@@ -700,6 +789,8 @@ DECLARE(Close) // ULONG how
         if(configsEqual == FALSE)
         {
           D(DBF_CONFIG, "configuration found to be different");
+
+          OfferIMAPFolderReconnection(obj);
 
           if(PrepareLocalFoldersForConfigChange(data->visitedPages) == FALSE)
           {
