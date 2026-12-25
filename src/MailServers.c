@@ -338,7 +338,8 @@ static BOOL CompareMailServerNodes(const struct Node *n1, const struct Node *n2)
             (msn1->downloadInterval != msn2->downloadInterval ||
              msn1->imapTrashFolderID != msn2->imapTrashFolderID ||
              msn1->imapJunkFolderID != msn2->imapJunkFolderID ||
-             msn1->imapArchiveFolderID != msn2->imapArchiveFolderID))
+             msn1->imapArchiveFolderID != msn2->imapArchiveFolderID ||
+             msn1->imapUseServerFolders != msn2->imapUseServerFolders))
       equal = FALSE;
   }
 

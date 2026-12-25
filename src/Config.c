@@ -1371,6 +1371,7 @@ int LoadConfig(struct Config *co, const char *fname)
                 else if(stricmp(q, "Enabled") == 0)       Txt2Bool(value) == TRUE ? setFlag(msn->flags, MSF_ACTIVE) : clearFlag(msn->flags, MSF_ACTIVE);
                 else if(stricmp(q, "DownloadPeriodically") == 0) Txt2Bool(value) == TRUE ? setFlag(msn->flags, MSF_DOWNLOAD_PERIODICALLY) : clearFlag(msn->flags, MSF_DOWNLOAD_PERIODICALLY);
                 else if(stricmp(q, "IMAPIdle") == 0) Txt2Bool(value) == TRUE ? setFlag(msn->flags, MSF_IMAP_IDLE) : clearFlag(msn->flags, MSF_IMAP_IDLE);
+                else if(stricmp(q, "UseServerFolders") == 0) msn->imapUseServerFolders = Txt2Bool(value);
                 else if(stricmp(q, "TrashFolderID") == 0) msn->imapTrashFolderID = strtoul(value, NULL, 16);
                 else if(stricmp(q, "JunkFolderID") == 0) msn->imapJunkFolderID = strtoul(value, NULL, 16);
                 else if(stricmp(q, "ArchiveFolderID") == 0) msn->imapArchiveFolderID = strtoul(value, NULL, 16);
@@ -2527,6 +2528,7 @@ BOOL SaveConfig(struct Config *co, const char *fname, BOOL savePrivateData)
       fprintf(fh, "IMAP%02d.Enabled         = %s\n", i, Bool2Txt(isServerActive(msn)));
       fprintf(fh, "IMAP%02d.DownloadPeriodically = %s\n", i, Bool2Txt(hasServerDownloadPeriodically(msn)));
       fprintf(fh, "IMAP%02d.IMAPIdle         = %s\n", i, Bool2Txt(hasServerIMAPIdle(msn)));
+      fprintf(fh, "IMAP%02d.UseServerFolders = %s\n", i, Bool2Txt(msn->imapUseServerFolders));
       fprintf(fh, "IMAP%02d.TrashFolderID    = %08x\n", i, msn->imapTrashFolderID);
       fprintf(fh, "IMAP%02d.JunkFolderID     = %08x\n", i, msn->imapJunkFolderID);
       fprintf(fh, "IMAP%02d.ArchiveFolderID  = %08x\n", i, msn->imapArchiveFolderID);

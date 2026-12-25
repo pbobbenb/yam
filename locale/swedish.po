@@ -11875,3 +11875,11 @@ msgstr "Välj en brevlåda som tillhör detta IMAP-konto."
 msgctxt "MSG_CO_IMAP_SERVER_FOLDERS (2648//)"
 msgid "Server folders"
 msgstr "Servermappar"
+
+msgctxt "MSG_CO_IMAP_USE_SERVER_FOLDERS (2649//)"
+msgid "Use server folders"
+msgstr "Använd servermappar"
+
+msgctxt "MSG_CO_IMAP_FOLDER_AUTOFILL_MISSING (2650//)"
+msgid "Some server folders could not be identified uniquely. Select the missing folders manually."
+msgstr "Vissa servermappar kunde inte identifieras entydigt. Välj de saknade mapparna manuellt."

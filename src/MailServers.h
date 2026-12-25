@@ -140,6 +140,7 @@ struct MailServerNode
   int imapTrashFolderID;                 // [MST_IMAP]: reserved folder preferences; 0 means automatic
   int imapJunkFolderID;
   int imapArchiveFolderID;
+  BOOL imapUseServerFolders;             // [MST_IMAP]: reserved for future mail operations
 
   // mail server type specific flags
   unsigned int smtpFlags;                // [MST_SMTP]: runtime SMTP flags found during connection

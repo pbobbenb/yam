@@ -11,7 +11,97 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class ConfigUITest(unittest.TestCase):
-    def test_imap_folder_selection_is_account_scoped_and_resettable(self):
+    def test_imap_server_folder_autofill_preserves_choices_and_handles_ambiguity(self):
+        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        start = source.index("static int FindAutomaticIMAPSpecialFolder(")
+        end = source.index("/// DECLARE(GUIToIMAP)", start)
+        code = source[start:end]
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+#include <string.h>
+#include <strings.h>
+typedef int BOOL;
+typedef struct Object { int value, disabled; } Object;
+#define FALSE 0
+#define TRUE 1
+#define FT_TRASH 1
+#define FT_SPAM 2
+#define SIZE_PATHFILE 128
+#define SIZE_NAME 64
+#define MUIA_FolderRequestPopup_FolderID 1
+#define MUIA_Disabled 2
+#define MUIM_NList_GetEntry 3
+#define MUIV_NList_GetEntry_Active 0
+#define MSG_OkayReq 4
+#define MSG_CO_IMAP_FOLDER_AUTOFILL_MISSING 5
+#define MUIF_NONE 0
+#define stricmp strcasecmp
+#define tr(x) (x)
+#define _app(x) NULL
+#define _win(x) NULL
+#define obj NULL
+#define GETDATA struct Data *data = current
+#define DECLARE(name) static int name(void)
+struct MailServerNode { int useCount, imapUseServerFolders, imapTrashFolderID, imapJunkFolderID, imapArchiveFolderID; };
+struct Folder { int ID, group, imapIconType; char imapAccountKey[32], imapMailbox[32], imapDelimiter; };
+struct FolderNode { struct FolderNode *next; struct Folder *folder; };
+struct Data { Object *LV_IMAP, *CH_IMAPSERVERFOLDERS, *PO_IMAPTRASH, *PO_IMAPJUNK, *PO_IMAPARCHIVE; };
+static struct Data *current;
+static struct MailServerNode *selected;
+static struct { struct FolderNode *folders; } globals, *G = &globals;
+static int warnings;
+#define ForEachFolderNode(list, node) for((node) = (list); (node); (node) = (node)->next)
+#define LockFolderListShared(list) ((void)(list))
+#define UnlockFolderList(list) ((void)(list))
+#define isGroupFolder(f) ((f)->group)
+#define GetMUICheck(o) ((o)->value)
+#define nnset(o, attr, val) ((void)(attr), (o)->value = (val))
+#define set(o, attr, val) ((void)(attr), (o)->disabled = (val))
+static void DoMethod(Object *o, int method, int index, struct MailServerNode **server) {
+  (void)o; (void)method; (void)index; *server = selected;
+}
+static void BuildIMAPFolderNames(const struct MailServerNode *s, const char *mailbox,
+                                 char *key, size_t keySize, char *name, size_t nameSize) {
+  (void)s; (void)mailbox; (void)keySize; (void)nameSize;
+  strcpy(key, "account"); name[0] = 0;
+}
+static void MUI_Request(void *a, void *b, int c, void *d, int e, int f) {
+  (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; warnings++;
+}
+'''
+        main = r'''
+int main(void) {
+  Object list = {0}, check = {1, 0}, trash = {0}, junk = {0}, archive = {0};
+  struct Data data = {&list, &check, &trash, &junk, &archive};
+  struct MailServerNode server = {0};
+  struct Folder a = {1, 0, FT_TRASH, "account", "Trash", '/'};
+  struct Folder b = {2, 0, FT_SPAM, "account", "Junk", '/'};
+  struct Folder c = {3, 0, 0, "account", "INBOX/Archive", '/'};
+  struct Folder d = {4, 0, FT_TRASH, "other", "Trash", '/'};
+  struct FolderNode nd = {NULL, &d}, nc = {&nd, &c}, nb = {&nc, &b}, na = {&nb, &a};
+  current = &data; selected = &server; G->folders = &na;
+  IMAPServerFoldersChanged();
+  assert(server.imapUseServerFolders && server.imapTrashFolderID == 1 &&
+         server.imapJunkFolderID == 2 && server.imapArchiveFolderID == 3 && !warnings);
+  check.value = 0; IMAPServerFoldersChanged();
+  assert(!server.imapUseServerFolders && trash.disabled && junk.disabled && archive.disabled);
+  assert(server.imapTrashFolderID == 1 && server.imapJunkFolderID == 2 && server.imapArchiveFolderID == 3);
+  server.imapTrashFolderID = 0; strcpy(d.imapAccountKey, "account");
+  check.value = 1; IMAPServerFoldersChanged();
+  assert(!server.imapTrashFolderID && server.imapJunkFolderID == 2 && warnings == 1);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "imap-folder-autofill.c"
+            executable = pathlib.Path(tmp) / "imap-folder-autofill"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
+    def test_imap_folder_selection_is_account_scoped(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
         start = source.index("\nDECLARE(IMAPFolderChanged) //") + 1
         end = source.index("\n///", start)
@@ -33,10 +123,10 @@ typedef struct Object { int value; } Object;
 #define GETDATA struct Data *data = current
 #define DECLARE(name) static int name(struct Message *msg)
 #define obj NULL
-struct MailServerNode { int useCount, imapTrashFolderID, imapJunkFolderID, imapArchiveFolderID; };
+struct MailServerNode { int useCount, imapTrashFolderID, imapJunkFolderID, imapArchiveFolderID, imapUseServerFolders; };
 struct Folder { int group; char imapMailbox[32], imapAccountKey[32]; };
 struct Data { Object *LV_IMAP, *PO_IMAPTRASH, *PO_IMAPJUNK, *PO_IMAPARCHIVE; };
-struct Message { int role, automatic; };
+struct Message { int role; };
 static struct Data *current;
 static struct MailServerNode *selected;
 static struct Folder folder;
@@ -63,8 +153,9 @@ int main(void) {
   Object list = {0}, trash = {12}, junk = {12}, archive = {12};
   struct Data data = {&list, &trash, &junk, &archive};
   struct MailServerNode server = {0};
-  struct Message msg = {0, 0};
+  struct Message msg = {0};
   current = &data; selected = &server;
+  server.imapUseServerFolders = TRUE;
   strcpy(folder.imapMailbox, "Trash"); strcpy(folder.imapAccountKey, "account");
   IMAPFolderChanged(&msg); assert(server.imapTrashFolderID == 12 && !errors);
   msg.role = 1; IMAPFolderChanged(&msg); assert(server.imapJunkFolderID == 12);
@@ -74,8 +165,6 @@ int main(void) {
   assert(errors == 1 && server.imapArchiveFolderID == 12 && archive.value == 12);
   archive.value = 0; IMAPFolderChanged(&msg);
   assert(errors == 2 && archive.value == 12);
-  msg.automatic = TRUE; IMAPFolderChanged(&msg);
-  assert(!server.imapArchiveFolderID && !archive.value);
   server.useCount = 1; msg.role = 0; IMAPFolderChanged(&msg);
   assert(server.imapTrashFolderID == 12);
   return 0;
@@ -154,7 +243,7 @@ int main(void) {
             imap,
             r"MakeCheckGroup\(&CH_IMAPIDLE, tr\(MSG_CO_IMAP_IDLE\)\),\s*"
             r"Child, HSpace\(1\),\s*Child, HBarT\(tr\(MSG_CO_IMAP_SERVER_FOLDERS\)\), End,\s*"
-            r"Child, HSpace\(1\),\s*Child, LLabel\(tr\(MSG_CO_IMAP_FOLDER_PENDING\)\)",
+            r"Child, HSpace\(1\),\s*Child, MakeCheckGroup\(&CH_IMAPSERVERFOLDERS, tr\(MSG_CO_IMAP_USE_SERVER_FOLDERS\)\)",
         )
 
     def test_incoming_account_change_is_in_options_below_signature(self):

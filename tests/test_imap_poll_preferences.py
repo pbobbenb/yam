@@ -76,6 +76,7 @@ struct MailServerNode {
   int useCount;
   unsigned long imapPollToken, imapIdleToken;
   int imapTrashFolderID, imapJunkFolderID, imapArchiveFolderID;
+  BOOL imapUseServerFolders;
   BOOL imapSyncPending, imapSyncIncludesIdle, imapSyncRetry;
   void *downloadedMails;
   int preselection, downloadInterval, largeMailSizeLimit;
@@ -140,7 +141,9 @@ int main(void) {
   assert(!CompareMailServerNodes((struct Node *)a, (struct Node *)b));
   b->imapJunkFolderID = 0; b->imapArchiveFolderID = 3;
   assert(!CompareMailServerNodes((struct Node *)a, (struct Node *)b));
-  b->imapArchiveFolderID = 0;
+  b->imapArchiveFolderID = 0; b->imapUseServerFolders = TRUE;
+  assert(!CompareMailServerNodes((struct Node *)a, (struct Node *)b));
+  b->imapUseServerFolders = FALSE;
   b->downloadInterval = 11;
   assert(!CompareMailServerNodes((struct Node *)a, (struct Node *)b));
   b->downloadInterval = 10; b->flags |= MSF_DOWNLOAD_PERIODICALLY;
@@ -172,9 +175,11 @@ int main(void) {
                          'fprintf(fh, "IMAP%02d.IMAPIdle')
         interval_writer = section(CONFIG, 'fprintf(fh, "IMAP%02d.DownloadInterval',
                                   'fprintf(fh, "IMAP%02d.Description')
+        use_writer = section(CONFIG, 'fprintf(fh, "IMAP%02d.UseServerFolders',
+                             'fprintf(fh, "IMAP%02d.TrashFolderID')
         folder_writer = section(CONFIG, 'fprintf(fh, "IMAP%02d.TrashFolderID',
                                 'fprintf(fh, "IMAP%02d.DownloadInterval')
-        writer = writer + interval_writer + folder_writer
+        writer = writer + interval_writer + use_writer + folder_writer
         harness = r'''
 #include <assert.h>
 #include <ctype.h>
@@ -197,7 +202,7 @@ typedef int BOOL;
 #define hasServerIMAPIdle(v) (((v)->flags & MSF_IMAP_IDLE) != 0)
 struct MailServerNode {
   unsigned int flags;
-  int downloadInterval, imapTrashFolderID, imapJunkFolderID, imapArchiveFolderID;
+  int downloadInterval, imapTrashFolderID, imapJunkFolderID, imapArchiveFolderID, imapUseServerFolders;
 };
 static int Txt2Bool(const char *v) { return strcmp(v, "Y") == 0; }
 static const char *Bool2Txt(int v) { return v ? "Y" : "N"; }
@@ -233,12 +238,16 @@ int main(void) {
   parse(&s, "TrashFolderID", "00000011");
   parse(&s, "JunkFolderID", "00000022");
   parse(&s, "ArchiveFolderID", "00000033");
+  parse(&s, "UseServerFolders", "Y"); assert(s.imapUseServerFolders);
   save(&s);
   assert(sscanf(output, "IMAP00.DownloadPeriodically = %7s\nIMAP00.DownloadInterval = %31s",
                 enabled, interval) == 2);
   parse(&loaded, "DownloadPeriodically", enabled);
   parse(&loaded, "DownloadInterval", interval);
   assert(loaded.flags == s.flags && loaded.downloadInterval == s.downloadInterval);
+  assert(strstr(output, "IMAP00.UseServerFolders = Y\n"));
+  parse(&loaded, "UseServerFolders", "Y"); assert(loaded.imapUseServerFolders);
+  parse(&s, "UseServerFolders", "N"); assert(!s.imapUseServerFolders);
   assert(sscanf(strstr(output, "IMAP00.TrashFolderID"),
                 "IMAP00.TrashFolderID = %x\nIMAP00.JunkFolderID = %x\nIMAP00.ArchiveFolderID = %x",
                 &trash, &junk, &archive) == 3);
