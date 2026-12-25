@@ -1355,7 +1355,24 @@ DECLARE(ApplyIncomingSetup) // ULONG type, ULONG tested
   DoMethod(data->LV_SMTP, MUIM_NList_GetPos, smtp, &pos);
   if(pos >= 0)
     set(data->LV_SMTP, MUIA_NList_Active, pos);
-  set(_win(obj), MUIA_Window_ActiveObject, data->ST_SMTPDESC);
+  // Focus after the requester and tab change have finished processing.
+  DoMethod(_app(obj), MUIM_Application_PushMethod, obj, 2, METHOD(FocusSetupSMTP), smtp);
+  return 0;
+}
+
+///
+/// DECLARE(FocusSetupSMTP)
+DECLARE(FocusSetupSMTP) // struct MailServerNode *server
+{
+  GETDATA;
+  struct MailServerNode *selected = NULL;
+
+  DoMethod(data->LV_SMTP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &selected);
+  if(data->setupIdentity != NULL && data->setupSMTP && selected != NULL && selected == msg->server &&
+     xget(_win(obj), MUIA_ConfigWindow_VisiblePage) == cp_Servers &&
+     xget(data->RG_SERVER_TABS, MUIA_Group_ActivePage) == 2 &&
+     xget(data->ST_SMTPDESC, MUIA_Disabled) == FALSE)
+    set(_win(obj), MUIA_Window_ActiveObject, data->ST_SMTPDESC);
   return 0;
 }
 

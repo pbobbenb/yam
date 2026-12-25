@@ -1225,6 +1225,7 @@ int main(void) {
 #include <assert.h>
 #include <stddef.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1233,8 +1234,10 @@ typedef long LONG;
 typedef unsigned long ULONG;
 enum { MST_SMTP = 1, MST_POP3, MST_IMAP };
 enum { GUIToIMAP, GUIToPOP3, GUIToSMTP, MUIM_NList_GetEntry, MUIM_NList_GetPos,
-       FinishIdentitySetup, CreateServer, RefreshIncomingSetup };
-enum { MUIA_ShowMe, MUIA_Group_ActivePage, MUIA_NList_Active, MUIA_Window_ActiveObject };
+       FinishIdentitySetup, CreateServer, RefreshIncomingSetup, FocusSetupSMTP, MUIM_Application_PushMethod };
+enum { MUIA_ShowMe, MUIA_Group_ActivePage, MUIA_NList_Active, MUIA_Window_ActiveObject,
+       MUIA_ConfigWindow_VisiblePage, MUIA_Disabled };
+enum { cp_Servers = 1 };
 enum { MSG_CO_SETUP_INCOMING_REQUIRED = 1, MSG_CO_SETUP_SMTP_REQUIRED, MSG_CO_SETUP_INCOMING_REMOVED,
        MSG_YesNoReq2, MSG_CO_SETUP_SMTP_ASK, MSG_CO_CONFIG_IS_LOCKED };
 #define MSG_CO_CREATE_SERVER "Create new server..."
@@ -1246,6 +1249,7 @@ enum { MSG_CO_SETUP_INCOMING_REQUIRED = 1, MSG_CO_SETUP_SMTP_REQUIRED, MSG_CO_SE
 #define MUIV_NList_Active_Off (-1)
 #define MUIV_NList_GetEntry_Active (-1)
 #define TRUE 1
+#define FALSE 0
 #define MUIF_NONE 0
 struct MailServerNode {
   struct MailServerNode *next;
@@ -1255,26 +1259,34 @@ struct MailServerNode {
 struct UserIdentityNode { int incomingType, incomingServerID; struct MailServerNode *smtpServer; };
 struct MinList { struct MailServerNode *first; };
 struct Config { struct MinList smtpServerList, imapServerList, pop3ServerList; } config, *CE = &config;
-typedef struct { struct MailServerNode *selected; } Object;
+typedef struct { struct MailServerNode *selected; int value; } Object;
 struct Data {
   struct UserIdentityNode *setupIdentity;
   BOOL setupSMTP;
   Object *LV_IMAP, *LV_POP3, *LV_SMTP, *GR_SMTP_SETUP, *RG_SERVER_TABS, *ST_SMTPDESC;
 } state;
-struct Message { ULONG type, tested; };
+struct Message { ULONG type, tested; struct MailServerNode *server; };
 static int answer, prompts, cyclePrompts, finishes, creates, lastError;
-static struct MailServerNode *created;
+static int focusCalls;
+static struct MailServerNode *created, *focusServer;
+static Object window, tabs, description;
 static ULONG cycleChoice;
 #define GETDATA struct Data *data = &state
-#define DECLARE(name) static int name(struct Message *msg __attribute__((unused)))
+#define DECLARE(name) static int fn_##name(struct Message *msg __attribute__((unused)))
 #define METHOD(name) name
 #define obj NULL
 #define _app(o) NULL
-#define _win(o) NULL
+#define _win(o) (&window)
 #define tr(x) (x)
 #define ER_NewError(x) (lastError = (x))
 #define hasServerAuth(s) ((s)->auth)
-#define set(o, a, v) ((void)(o), (void)(a), (void)(v))
+#define set(o, a, v) do { \
+  Object *target = (o); \
+  intptr_t value = (intptr_t)(v); \
+  if((a) == MUIA_Group_ActivePage) target->value = (int)value; \
+  else if((a) == MUIA_Window_ActiveObject) { assert(value == (intptr_t)&description); focusCalls++; } \
+} while(0)
+#define xget(o, a) ((void)(a), (o)->value)
 #define IterateList(list, type, var) for((var) = (list)->first; (var); (var) = (var)->next)
 static struct MailServerNode *FindMailServer(const struct MinList *list, int id) {
   struct MailServerNode *server;
@@ -1312,6 +1324,11 @@ static int DoMethod(Object *o, int method, ...) {
     assert(va_arg(args, int) == MST_SMTP);
     *va_arg(args, struct MailServerNode **) = created;
     creates++;
+  } else if(method == MUIM_Application_PushMethod) {
+    (void)va_arg(args, Object *);
+    assert(va_arg(args, int) == 2);
+    assert(va_arg(args, int) == FocusSetupSMTP);
+    focusServer = va_arg(args, struct MailServerNode *);
   }
   va_end(args);
   return 0;
@@ -1324,60 +1341,87 @@ int main(void) {
     alternative = {NULL, MST_SMTP, 5, 0, 0, "other.smtp", "", "", ""},
     smtp = {&alternative, MST_SMTP, 3, 1, 0, "smtp", "user", "", ""},
     blank = {NULL, MST_SMTP, 4, 0, 0, "", "", "", ""};
-  Object imapList = {&unrelated}, smtpList = {NULL};
+  Object imapList = {&unrelated, 0}, smtpList = {NULL, 0};
   struct UserIdentityNode target = {MST_IMAP, 1, NULL}, other = {MST_IMAP, 2, &smtp};
-  struct Message msg = {MST_IMAP, 0};
+  struct Message msg = {MST_IMAP, 0, NULL};
   CE->imapServerList.first = &imap;
   state.LV_IMAP = &imapList;
   state.LV_SMTP = &smtpList;
+  state.RG_SERVER_TABS = &tabs;
+  state.ST_SMTPDESC = &description;
+  window.value = cp_Servers;
   state.setupIdentity = &target;
-  ApplyIncomingSetup(&msg);
+  fn_ApplyIncomingSetup(&msg);
   assert(!lastError && !prompts && !state.setupSMTP);
   imapList.selected = &imap;
   imap.useCount = 1;
-  ApplyIncomingSetup(&msg);
+  fn_ApplyIncomingSetup(&msg);
   assert(lastError == MSG_CO_CONFIG_IS_LOCKED && !prompts);
   imap.useCount = 0;
-  ApplyIncomingSetup(&msg);
+  fn_ApplyIncomingSetup(&msg);
   assert(lastError == MSG_CO_SETUP_INCOMING_REQUIRED && !prompts);
   imap.password[0] = 'x';
-  ApplyIncomingSetup(&msg);
+  fn_ApplyIncomingSetup(&msg);
   assert(prompts == 1 && finishes == 1 && !creates && target.smtpServer == NULL);
   answer = 1;
   created = &blank;
-  ApplyIncomingSetup(&msg);
+  fn_ApplyIncomingSetup(&msg);
   assert(prompts == 2 && creates == 1 && state.setupSMTP && smtpList.selected == &blank && !cyclePrompts);
+  assert(focusCalls == 0 && focusServer == &blank);
+  msg.server = focusServer;
+  fn_FocusSetupSMTP(&msg);
+  assert(focusCalls == 1);
+  smtpList.selected = &smtp;
+  fn_FocusSetupSMTP(&msg);
+  assert(focusCalls == 1);
+  smtpList.selected = &blank;
+  window.value = 0;
+  fn_FocusSetupSMTP(&msg);
+  assert(focusCalls == 1);
+  window.value = cp_Servers;
+  description.value = 1;
+  fn_FocusSetupSMTP(&msg);
+  assert(focusCalls == 1);
+  description.value = 0;
+  tabs.value = 0;
+  fn_FocusSetupSMTP(&msg);
+  assert(focusCalls == 1);
+  tabs.value = 2;
+  state.setupSMTP = 0;
+  fn_FocusSetupSMTP(&msg);
+  assert(focusCalls == 1);
+  state.setupSMTP = 1;
   blank.useCount = 1;
-  ApplySMTPSetup(&msg);
+  fn_ApplySMTPSetup(&msg);
   assert(lastError == MSG_CO_CONFIG_IS_LOCKED && finishes == 1);
   blank.useCount = 0;
-  ApplySMTPSetup(&msg);
+  fn_ApplySMTPSetup(&msg);
   assert(lastError == MSG_CO_SETUP_SMTP_REQUIRED && finishes == 1 && target.smtpServer == NULL);
   state.setupSMTP = 0;
   CE->smtpServerList.first = &smtp;
   answer = 0;
-  ApplyIncomingSetup(&msg);
+  fn_ApplyIncomingSetup(&msg);
   assert(!state.setupSMTP && cyclePrompts == 1 && finishes == 1 && target.smtpServer == NULL);
   answer = 1;
-  ApplyIncomingSetup(&msg);
+  fn_ApplyIncomingSetup(&msg);
   assert(!state.setupSMTP && prompts == 2 && cyclePrompts == 2);
   assert(finishes == 2 && target.smtpServer == &alternative && other.smtpServer == &smtp);
   cycleChoice = 1;
-  ApplyIncomingSetup(&msg);
+  fn_ApplyIncomingSetup(&msg);
   assert(state.setupSMTP && cyclePrompts == 3 && creates == 2);
   strcpy(blank.hostname, "new.smtp");
-  ApplySMTPSetup(&msg);
+  fn_ApplySMTPSetup(&msg);
   assert(finishes == 3 && target.smtpServer == &blank && other.smtpServer == &smtp);
   state.setupSMTP = 0;
   CE->smtpServerList.first = NULL;
   answer = 0;
   imap.password[0] = '\0';
   msg.tested = 1;
-  ApplyIncomingSetup(&msg);
+  fn_ApplyIncomingSetup(&msg);
   assert(prompts == 3 && finishes == 4);
   state.setupSMTP = 1;
   blank.hostname[0] = '\0';
-  ApplySMTPSetup(&msg);
+  fn_ApplySMTPSetup(&msg);
   assert(finishes == 5 && target.smtpServer == &blank);
   return 0;
 }
