@@ -28,6 +28,8 @@
 
 #include "TCPIPConfigPage_cl.h"
 
+#include <stdlib.h>
+
 #include <proto/asl.h>
 #include <proto/muimaster.h>
 #if defined(__amigaos4__)
@@ -46,7 +48,6 @@
 #include "mui/ConfigPageList.h"
 #include "mui/ConfigWindow.h"
 #include "mui/FolderRequestPopup.h"
-#include "mui/MailServerChooser.h"
 
 #include "Config.h"
 #include "MailServers.h"
@@ -66,7 +67,6 @@ struct Data
   Object *BT_POP3_APPLY;
   Object *BT_IMAP_APPLY;
   Object *GR_SMTP_SETUP;
-  Object *CY_SMTP_SETUP;
   struct UserIdentityNode *setupIdentity;
   BOOL setupSMTP;
   Object *GR_POP3_VIRTROOT;
@@ -236,7 +236,6 @@ OVERLOAD(OM_NEW)
   Object *BT_POP3_APPLY;
   Object *BT_IMAP_APPLY;
   Object *GR_SMTP_SETUP;
-  Object *CY_SMTP_SETUP;
   Object *BT_SMTP_APPLY;
   Object *GR_POP3_VIRTROOT;
   Object *LV_POP3;
@@ -798,10 +797,6 @@ OVERLOAD(OM_NEW)
                     Child, HSpace(1),
                     Child, GR_SMTP_SETUP = VGroup,
                       MUIA_ShowMe, FALSE,
-                      Child, Label2(tr(MSG_CO_SETUP_SMTP_SELECT)),
-                      Child, CY_SMTP_SETUP = MailServerChooserObject,
-                        MUIA_MailServerChooser_MailServerList, &CE->smtpServerList,
-                      End,
                       Child, HGroup,
                         Child, HSpace(0),
                         Child, BT_SMTP_APPLY = MakeButton(tr(MSG_CO_SETUP_APPLY)),
@@ -842,7 +837,6 @@ OVERLOAD(OM_NEW)
     data->BT_POP3_APPLY =             BT_POP3_APPLY;
     data->BT_IMAP_APPLY =             BT_IMAP_APPLY;
     data->GR_SMTP_SETUP =             GR_SMTP_SETUP;
-    data->CY_SMTP_SETUP =             CY_SMTP_SETUP;
     data->setupIdentity =           NULL;
     data->setupSMTP =               FALSE;
     set(BT_POP3_APPLY, MUIA_HorizWeight, 0);
@@ -1031,7 +1025,6 @@ OVERLOAD(OM_NEW)
 
     DoMethod(BT_POP3_APPLY, MUIM_Notify, MUIA_Pressed, FALSE, obj, 2, METHOD(ApplyIncomingSetup), MST_POP3);
     DoMethod(BT_IMAP_APPLY, MUIM_Notify, MUIA_Pressed, FALSE, obj, 2, METHOD(ApplyIncomingSetup), MST_IMAP);
-    DoMethod(CY_SMTP_SETUP, MUIM_Notify, MUIA_Cycle_Active, MUIV_EveryTime, obj, 1, METHOD(SelectSetupSMTP));
     DoMethod(BT_SMTP_APPLY, MUIM_Notify, MUIA_Pressed, FALSE, obj, 1, METHOD(ApplySMTPSetup));
 
     set(BT_POP3_NOTIFY_SOUND, MUIA_CycleChain, TRUE);
@@ -1208,20 +1201,70 @@ DECLARE(FinishIdentitySetup)
   return 0;
 }
 
-///
-/// DECLARE(RefreshSetupSMTP)
-DECLARE(RefreshSetupSMTP)
+static BOOL IsConfiguredSMTPServer(const struct MailServerNode *server)
 {
-  GETDATA;
-  struct MailServerNode *server = NULL;
+  return server != NULL && server->hostname[0] != '\0' &&
+         (!hasServerAuth(server) || (server->username[0] != '\0' && server->password[0] != '\0'));
+}
 
-  if(data->setupSMTP)
+enum { SMTP_SETUP_SKIP = 2 };
+
+static LONG RequestSetupSMTP(Object *window, struct UserIdentityNode *identity, struct MailServerNode **selected)
+{
+  struct MailServerNode *server;
+  ULONG count = 0, index = 0, choice = 0;
+  const char **entries;
+  LONG result;
+  char buttons[SIZE_DEFAULT];
+
+  *selected = NULL;
+  IterateList(&CE->smtpServerList, struct MailServerNode *, server)
   {
-    DoMethod(data->LV_SMTP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &server);
-    DoMethod(data->CY_SMTP_SETUP, MUIM_MailServerChooser_UpdateMailServers);
-    nnset(data->CY_SMTP_SETUP, MUIA_MailServerChooser_MailServer, server);
+    if(IsConfiguredSMTPServer(server))
+      count++;
   }
-  return 0;
+
+  if(count == 0)
+  {
+    result = MUI_Request(_app(window), window, MUIF_NONE, NULL, tr(MSG_YesNoReq2), tr(MSG_CO_SETUP_SMTP_ASK));
+    return result == 0 ? SMTP_SETUP_SKIP : result;
+  }
+
+  entries = calloc(count + 2, sizeof(*entries));
+  if(entries == NULL)
+  {
+    E(DBF_GUI, "could not allocate SMTP setup choices");
+    return -1;
+  }
+
+  IterateList(&CE->smtpServerList, struct MailServerNode *, server)
+  {
+    if(IsConfiguredSMTPServer(server))
+    {
+      if(server == identity->smtpServer)
+        choice = index;
+      entries[index++] = server->description[0] != '\0' && strcmp(server->description, "@") != 0 ?
+                         server->description : server->hostname;
+    }
+  }
+  entries[count] = tr(MSG_CO_CREATE_SERVER);
+  snprintf(buttons, sizeof(buttons), "%s|%s", tr(MSG_OkayReq), tr(MSG_Cancel));
+  result = CycleRequest(window, buttons, tr(MSG_CO_SETUP_SMTP_SELECT), entries, &choice);
+  free(entries);
+
+  if(result > 0 && choice < count)
+  {
+    index = 0;
+    IterateList(&CE->smtpServerList, struct MailServerNode *, server)
+    {
+      if(IsConfiguredSMTPServer(server) && index++ == choice)
+      {
+        *selected = server;
+        break;
+      }
+    }
+  }
+  return result;
 }
 
 ///
@@ -1229,9 +1272,10 @@ DECLARE(RefreshSetupSMTP)
 DECLARE(ApplyIncomingSetup) // ULONG type
 {
   GETDATA;
-  struct MailServerNode *incoming = NULL, *smtp = NULL, *candidate;
+  struct MailServerNode *incoming = NULL, *smtp = NULL;
   BOOL imap = msg->type == MST_IMAP;
   LONG pos = MUIV_NList_Active_Off;
+  LONG choice;
 
   DoMethod(imap ? data->LV_IMAP : data->LV_POP3, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &incoming);
   if(data->setupIdentity == NULL || data->setupSMTP || incoming == NULL ||
@@ -1245,24 +1289,23 @@ DECLARE(ApplyIncomingSetup) // ULONG type
     return 0;
   }
 
-  IterateList(&CE->smtpServerList, struct MailServerNode *, candidate)
+  choice = RequestSetupSMTP(_win(obj), data->setupIdentity, &smtp);
+  if(choice == SMTP_SETUP_SKIP)
+    return DoMethod(obj, METHOD(FinishIdentitySetup));
+  if(choice <= 0)
+    return 0;
+  if(smtp != NULL)
   {
-    if(candidate->hostname[0] != '\0' && (smtp == NULL || candidate == data->setupIdentity->smtpServer))
-      smtp = candidate;
+    data->setupIdentity->smtpServer = smtp;
+    return DoMethod(obj, METHOD(FinishIdentitySetup));
   }
 
-  if(smtp == NULL)
+  smtp = data->setupIdentity->smtpServer;
+  if(smtp == NULL || smtp->hostname[0] != '\0')
   {
-    if(MUI_Request(_app(obj), _win(obj), MUIF_NONE, NULL, tr(MSG_YesNoReq2), tr(MSG_CO_SETUP_SMTP_ASK)) == 0)
-      return DoMethod(obj, METHOD(FinishIdentitySetup));
-
-    smtp = data->setupIdentity->smtpServer;
+    DoMethod(obj, METHOD(CreateServer), MST_SMTP, &smtp);
     if(smtp == NULL)
-    {
-      DoMethod(obj, METHOD(CreateServer), MST_SMTP, &smtp);
-      if(smtp == NULL)
-        return 0;
-    }
+      return 0;
   }
 
   data->setupSMTP = TRUE;
@@ -1272,35 +1315,7 @@ DECLARE(ApplyIncomingSetup) // ULONG type
   DoMethod(data->LV_SMTP, MUIM_NList_GetPos, smtp, &pos);
   if(pos >= 0)
     set(data->LV_SMTP, MUIA_NList_Active, pos);
-  DoMethod(obj, METHOD(RefreshSetupSMTP));
-  set(_win(obj), MUIA_Window_ActiveObject, smtp->hostname[0] != '\0' ? data->CY_SMTP_SETUP : data->ST_SMTPHOST);
-  return 0;
-}
-
-///
-/// DECLARE(SelectSetupSMTP)
-DECLARE(SelectSetupSMTP)
-{
-  GETDATA;
-  ULONG selected = xget(data->CY_SMTP_SETUP, MUIA_Cycle_Active);
-  LONG pos = MUIV_NList_Active_Off;
-
-  if(data->setupSMTP)
-  {
-    if(selected == xget(data->CY_SMTP_SETUP, MUIA_MailServerChooser_CreateIndex))
-    {
-      struct MailServerNode *server = NULL;
-      DoMethod(obj, METHOD(CreateServer), MST_SMTP, &server);
-      DoMethod(obj, METHOD(RefreshSetupSMTP));
-    }
-    else if(selected > 0)
-    {
-      struct MailServerNode *server = GetMailServer(&CE->smtpServerList, selected - 1);
-      DoMethod(data->LV_SMTP, MUIM_NList_GetPos, server, &pos);
-      if(pos >= 0)
-        set(data->LV_SMTP, MUIA_NList_Active, pos);
-    }
-  }
+  set(_win(obj), MUIA_Window_ActiveObject, data->ST_SMTPHOST);
   return 0;
 }
 
@@ -1309,7 +1324,7 @@ DECLARE(SelectSetupSMTP)
 DECLARE(ApplySMTPSetup)
 {
   GETDATA;
-  struct MailServerNode *server;
+  struct MailServerNode *server = NULL;
   struct MinList *incomingServers;
 
   if(data->setupIdentity == NULL || !data->setupSMTP)
@@ -1323,11 +1338,9 @@ DECLARE(ApplySMTPSetup)
     return DoMethod(obj, METHOD(FinishIdentitySetup));
   }
 
-  server = (struct MailServerNode *)xget(data->CY_SMTP_SETUP, MUIA_MailServerChooser_MailServer);
+  DoMethod(data->LV_SMTP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &server);
   DoMethod(obj, METHOD(GUIToSMTP));
-  if(server == NULL ||
-     server->hostname[0] == '\0' ||
-     (hasServerAuth(server) && (server->username[0] == '\0' || server->password[0] == '\0')))
+  if(!IsConfiguredSMTPServer(server))
   {
     ER_NewError(tr(MSG_CO_SETUP_SMTP_REQUIRED));
     return 0;
@@ -2215,7 +2228,6 @@ DECLARE(SMTPToGUI)
   DoMethod(obj, METHOD(ShowSSLCertWarnings), data->GR_SMTP_VIRTROOT, data->GR_SMTP_SSLCERTWARNINGS, msn);
   RefreshServerInfo(data->LV_SMTP, data->TX_SMTP_IDENTITIES, data->TX_SMTP_PORT, data->TX_SMTP_SECURITY,
                     data->smtpIdentityText, sizeof(data->smtpIdentityText), data->smtpPortText, sizeof(data->smtpPortText), CE);
-  DoMethod(obj, METHOD(RefreshSetupSMTP));
 
   RETURN(0);
   return 0;
@@ -2527,7 +2539,6 @@ DECLARE(AddSMTPEntry)
     // set as the new active object of the window as that gadget will be used
     // to automatically set the account name.
     set(data->LV_SMTP, MUIA_NList_Active, MUIV_List_Active_Bottom);
-    DoMethod(obj, METHOD(RefreshSetupSMTP));
     set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Identities);
     set(_win(obj), MUIA_Window_ActiveObject, data->ST_SMTPHOST);
   }
@@ -2565,7 +2576,6 @@ DECLARE(DeleteSMTPEntry)
     }
 
     FreeSysObject(ASOT_NODE, msn);
-    DoMethod(obj, METHOD(RefreshSetupSMTP));
     set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Identities);
   }
 

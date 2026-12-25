@@ -202,8 +202,8 @@ OVERLOAD(OM_NEW)
 
   ENTER();
 
-  incomingTypes[0] = tr(MSG_CO_POP3_TAB);
-  incomingTypes[1] = tr(MSG_CO_IMAP);
+  incomingTypes[0] = tr(MSG_CO_IMAP);
+  incomingTypes[1] = tr(MSG_CO_POP3_TAB);
   incomingTypes[2] = NULL;
 
   rtitles[0] = tr(MSG_CO_IDENTITY_REGISTER_SETTINGS);
@@ -644,6 +644,7 @@ OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
   xset(data->LV_IDENTITY,
     MUIA_NList_Quiet, FALSE,
     MUIA_NList_Active, MUIV_NList_Active_Top);
+  DoMethod(obj, METHOD(IdentityToGUI));
 
   // set the enabled stated of the del button according to the number of available identities
   set(data->BT_IDEL, MUIA_Disabled, numIdentities < 2);
@@ -764,7 +765,7 @@ DECLARE(IdentityToGUI)
     nnset(data->ST_IDENTITY_REALNAME,      MUIA_String_Contents,             uin->realname);
     nnset(data->ST_IDENTITY_EMAIL,         MUIA_String_Contents,             uin->address);
     nnset(data->ST_IDENTITY_ORGANIZATION,  MUIA_String_Contents,             uin->organization);
-    nnset(data->CY_INCOMING_TYPE,          MUIA_Cycle_Active,                uin->incomingType == MST_IMAP ? 1 : 0);
+    nnset(data->CY_INCOMING_TYPE,          MUIA_Cycle_Active,                uin->incomingType == MST_IMAP ? 0 : 1);
     set(data->TX_INCOMING_SERVER, MUIA_Text_Contents, tr(uin->incomingType == MST_IMAP ? MSG_CO_SERVER_IMAP : MSG_CO_SERVER_POP3));
     set(data->CY_INCOMING_SERVER, MUIA_MailServerChooser_MailServerList, incomingList);
     nnset(data->CY_INCOMING_SERVER, MUIA_MailServerChooser_MailServer, incoming);
@@ -891,7 +892,7 @@ DECLARE(IncomingTypeChanged)
 {
   GETDATA;
   struct UserIdentityNode *uin = NULL;
-  int type = GetMUICycle(data->CY_INCOMING_TYPE) == 1 ? MST_IMAP : MST_POP3;
+  int type = GetMUICycle(data->CY_INCOMING_TYPE) == 0 ? MST_IMAP : MST_POP3;
 
   DoMethod(data->LV_IDENTITY, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &uin);
   if(uin != NULL)
@@ -915,7 +916,7 @@ DECLARE(IncomingServerChanged)
   Object *serverPage = NULL;
   struct UserIdentityNode *uin = NULL;
   struct MailServerNode *server = NULL;
-  int type = GetMUICycle(data->CY_INCOMING_TYPE) == 1 ? MST_IMAP : MST_POP3;
+  int type = GetMUICycle(data->CY_INCOMING_TYPE) == 0 ? MST_IMAP : MST_POP3;
   struct MinList *servers = type == MST_IMAP ? &CE->imapServerList : &CE->pop3ServerList;
   ULONG selected = xget(data->CY_INCOMING_SERVER, MUIA_Cycle_Active);
 
@@ -1161,7 +1162,14 @@ DECLARE(GUIToIdentity)
 DECLARE(FocusDescription)
 {
   GETDATA;
+  struct UserIdentityNode *uin = NULL;
 
+  DoMethod(data->LV_IDENTITY, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &uin);
+  if(uin != NULL && uin->incomingType == MST_UNKNOWN && uin->incomingServerID == 0)
+  {
+    uin->incomingType = MST_IMAP;
+    DoMethod(obj, METHOD(IdentityToGUI));
+  }
   set(data->RG_IDENTITY_SETTINGS, MUIA_Group_ActivePage, 0);
   set(_win(obj), MUIA_Window_ActiveObject, data->ST_IDENTITY_DESCRIPTION);
   return 0;
@@ -1206,6 +1214,7 @@ DECLARE(AddIdentityEntry)
     // set as the new active object of the window as that gadget will be used
     // to automatically set the account name.
     set(data->LV_IDENTITY, MUIA_NList_Active, MUIV_List_Active_Bottom);
+    DoMethod(obj, METHOD(IdentityToGUI));
     set(_win(obj), MUIA_Window_ActiveObject, data->ST_IDENTITY_EMAIL);
   }
 

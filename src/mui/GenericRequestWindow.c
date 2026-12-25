@@ -46,6 +46,7 @@
 struct Data
 {
   LONG result;
+  Object *cycle;
   char *titleText;
   char *buttons;
   char screenTitle[SIZE_DEFAULT];
@@ -66,6 +67,9 @@ OVERLOAD(OM_NEW)
   ULONG windowHeight;
   Object *buttonGroup = NULL;
   Object *bodyGroup = NULL;
+  Object *cycle = NULL;
+  const char *const *choices = NULL;
+  ULONG initialChoice = 0;
 
   ENTER();
 
@@ -90,6 +94,20 @@ OVERLOAD(OM_NEW)
       case ATTR(Buttons):
       {
         buttons = strdup((char *)tag->ti_Data);
+        tag->ti_Tag = TAG_IGNORE;
+      }
+      break;
+
+      case ATTR(Choices):
+      {
+        choices = (const char *const *)tag->ti_Data;
+        tag->ti_Tag = TAG_IGNORE;
+      }
+      break;
+
+      case ATTR(SelectedChoice):
+      {
+        initialChoice = tag->ti_Data;
         tag->ti_Tag = TAG_IGNORE;
       }
       break;
@@ -141,6 +159,18 @@ OVERLOAD(OM_NEW)
     End;
   }
 
+  if(choices != NULL)
+  {
+    bodyGroup = VGroup,
+      Child, bodyGroup,
+      Child, cycle = CycleObject,
+        MUIA_CycleChain, TRUE,
+        MUIA_Cycle_Entries, choices,
+        MUIA_Cycle_Active, initialChoice,
+      End,
+    End;
+  }
+
   if((obj = DoSuperNew(cl, obj,
 
     MUIA_Window_LeftEdge,     MUIV_Window_LeftEdge_Centered,
@@ -166,6 +196,7 @@ OVERLOAD(OM_NEW)
 
     data->titleText = titleText;
     data->buttons = buttons;
+    data->cycle = cycle;
 
     xset(obj, MUIA_Window_Title, data->titleText != NULL ? data->titleText : "YAM",
               MUIA_Window_ScreenTitle, CreateScreenTitle(data->screenTitle, sizeof(data->screenTitle), titleText));
@@ -336,6 +367,14 @@ OVERLOAD(OM_GET)
 
   switch(((struct opGet *)msg)->opg_AttrID)
   {
+    case ATTR(SelectedChoice):
+      if(data->cycle != NULL)
+      {
+        *store = xget(data->cycle, MUIA_Cycle_Active);
+        return TRUE;
+      }
+    break;
+
     case ATTR(Result):
     {
       *store = data->result;

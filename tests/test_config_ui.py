@@ -649,7 +649,7 @@ static int DoMethod(Object *target, int method, ...) {
 '''
         main = r'''
 int main(void) {
-  Object type = {0}, incoming = {0, 3}, smtp = {0, 2}, list = {0}, editor = {0}, sections = {0};
+  Object type = {1, 0}, incoming = {0, 3}, smtp = {0, 2}, list = {0}, editor = {0}, sections = {0};
   struct Data data = { &type, &incoming, &smtp, &list, &editor, &sections };
   struct MailServerNode pop2 = {NULL, 22}, pop1 = {&pop2, 11}, imap = {NULL, 33}, out = {NULL, 44}, newServer = {NULL, 0};
   struct UserIdentityNode uin = { MST_UNKNOWN, 0, &out };
@@ -657,7 +657,7 @@ int main(void) {
   CE->pop3ServerList.first = &pop1; CE->imapServerList.first = &imap; CE->smtpServerList.first = &out;
   incoming.active = 2; IncomingServerChanged();
   assert(uin.incomingType == MST_POP3 && uin.incomingServerID == 22);
-  type.active = 1; IncomingTypeChanged();
+  type.active = 0; IncomingTypeChanged();
   assert(uin.incomingType == MST_IMAP && uin.incomingServerID == 0);
   incoming.active = 1; IncomingServerChanged();
   assert(uin.incomingServerID == 33);
@@ -726,6 +726,13 @@ int main(void) {
         focus = page[page.index("\nDECLARE(FocusDescription)\n"):page.index("\nDECLARE(AddIdentityEntry)\n")]
         self.assertLess(focus.index("MUIA_Group_ActivePage, 0"),
                         focus.index("MUIA_Window_ActiveObject, data->ST_IDENTITY_DESCRIPTION"))
+        self.assertIn("uin->incomingType == MST_UNKNOWN && uin->incomingServerID == 0", focus)
+        self.assertIn("uin->incomingType = MST_IMAP", focus)
+        self.assertIn("incomingTypes[0] = tr(MSG_CO_IMAP)", page)
+        add = page[page.index("\nDECLARE(AddIdentityEntry)\n"):
+                   page.index("\nDECLARE(DeleteIdentityEntry)\n")]
+        self.assertLess(add.index("MUIV_List_Active_Bottom"),
+                        add.index("METHOD(IdentityToGUI)"))
 
     def test_resetting_server_and_identity_pages_keeps_their_defaults_separate(self):
         source = (ROOT / "src/Config.c").read_text()
@@ -1011,23 +1018,31 @@ int main(void) {
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
         matching = source[source.index("static BOOL IsServerIdentity("):
                           source.index("static void RefreshServerInfo(")]
-        start = source.index("\nDECLARE(ApplyIncomingSetup)") + 1
+        start = source.index("static BOOL IsConfiguredSMTPServer(")
         end = source.index("/// OVERLOAD(MUIM_ConfigPage_GUIToConfig)", start)
         methods = source[start:end]
         harness = r'''
 #include <assert.h>
 #include <stddef.h>
 #include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 typedef int BOOL;
 typedef long LONG;
 typedef unsigned long ULONG;
 enum { MST_SMTP = 1, MST_POP3, MST_IMAP };
 enum { GUIToIMAP, GUIToPOP3, GUIToSMTP, MUIM_NList_GetEntry, MUIM_NList_GetPos,
-       FinishIdentitySetup, CreateServer, RefreshIncomingSetup, RefreshSetupSMTP };
-enum { MUIA_ShowMe, MUIA_Group_ActivePage, MUIA_NList_Active, MUIA_Window_ActiveObject,
-       MUIA_Cycle_Active, MUIA_MailServerChooser_CreateIndex, MUIA_MailServerChooser_MailServer };
+       FinishIdentitySetup, CreateServer, RefreshIncomingSetup };
+enum { MUIA_ShowMe, MUIA_Group_ActivePage, MUIA_NList_Active, MUIA_Window_ActiveObject };
 enum { MSG_CO_SETUP_INCOMING_REQUIRED = 1, MSG_CO_SETUP_SMTP_REQUIRED, MSG_CO_SETUP_INCOMING_REMOVED,
        MSG_YesNoReq2, MSG_CO_SETUP_SMTP_ASK };
+#define MSG_CO_CREATE_SERVER "Create new server..."
+#define MSG_CO_SETUP_SMTP_SELECT "Choose a server"
+#define MSG_OkayReq "OK"
+#define MSG_Cancel "Cancel"
+#define SIZE_DEFAULT 128
+#define E(...) ((void)0)
 #define MUIV_NList_Active_Off (-1)
 #define MUIV_NList_GetEntry_Active (-1)
 #define TRUE 1
@@ -1035,7 +1050,7 @@ enum { MSG_CO_SETUP_INCOMING_REQUIRED = 1, MSG_CO_SETUP_SMTP_REQUIRED, MSG_CO_SE
 struct MailServerNode {
   struct MailServerNode *next;
   int type, id, auth;
-  char hostname[16], username[16], password[16];
+  char hostname[16], username[16], password[16], description[16];
 };
 struct UserIdentityNode { int incomingType, incomingServerID; struct MailServerNode *smtpServer; };
 struct MinList { struct MailServerNode *first; };
@@ -1044,12 +1059,12 @@ typedef struct { struct MailServerNode *selected; } Object;
 struct Data {
   struct UserIdentityNode *setupIdentity;
   BOOL setupSMTP;
-  Object *LV_IMAP, *LV_POP3, *LV_SMTP, *GR_SMTP_SETUP, *RG_SERVER_TABS, *CY_SMTP_SETUP, *ST_SMTPHOST;
+  Object *LV_IMAP, *LV_POP3, *LV_SMTP, *GR_SMTP_SETUP, *RG_SERVER_TABS, *ST_SMTPHOST;
 } state;
 struct Message { ULONG type; };
-static int answer, prompts, finishes, creates, lastError;
+static int answer, prompts, cyclePrompts, finishes, creates, lastError;
 static struct MailServerNode *created;
-static ULONG cycleActive;
+static ULONG cycleChoice;
 #define GETDATA struct Data *data = &state
 #define DECLARE(name) static int name(struct Message *msg __attribute__((unused)))
 #define METHOD(name) name
@@ -1066,16 +1081,14 @@ static struct MailServerNode *FindMailServer(const struct MinList *list, int id)
   IterateList(list, struct MailServerNode *, server) if(server->id == id) return server;
   return NULL;
 }
-static struct MailServerNode *GetMailServer(const struct MinList *list, ULONG index) {
-  struct MailServerNode *server = list->first;
-  while(server && index--) server = server->next;
-  return server;
-}
-static ULONG xget(Object *o, int attr) {
-  if(attr == MUIA_Cycle_Active) return cycleActive;
-  if(attr == MUIA_MailServerChooser_CreateIndex) return 3;
-  assert(attr == MUIA_MailServerChooser_MailServer);
-  return (ULONG)o->selected;
+static LONG CycleRequest(Object *win, const char *buttons, const char *text,
+                         const char *const *entries, ULONG *selection) {
+  (void)win; (void)buttons; (void)text;
+  assert(strcmp(entries[0], "other.smtp") == 0);
+  assert(strcmp(entries[1], MSG_CO_CREATE_SERVER) == 0 && entries[2] == NULL);
+  *selection = cycleChoice;
+  cyclePrompts++;
+  return answer;
 }
 static int MUI_Request(void *app, void *win, int flags, void *title, int buttons, int message) {
   (void)app; (void)win; (void)flags; (void)title; (void)buttons;
@@ -1092,8 +1105,6 @@ static int DoMethod(Object *o, int method, ...) {
   } else if(method == MUIM_NList_GetPos) {
     o->selected = va_arg(args, struct MailServerNode *);
     *va_arg(args, LONG *) = 0;
-  } else if(method == RefreshSetupSMTP) {
-    state.CY_SMTP_SETUP->selected = state.LV_SMTP->selected;
   } else if(method == FinishIdentitySetup) {
     finishes++;
     state.setupSMTP = 0;
@@ -1108,18 +1119,17 @@ static int DoMethod(Object *o, int method, ...) {
 '''
         main = r'''
 int main(void) {
-  struct MailServerNode imap = {NULL, MST_IMAP, 1, 0, "imap", "user", ""},
-    unrelated = {NULL, MST_IMAP, 2, 0, "imap", "user", "secret"},
-    alternative = {NULL, MST_SMTP, 5, 0, "other.smtp", "", ""},
-    smtp = {&alternative, MST_SMTP, 3, 1, "smtp", "user", ""},
-    blank = {NULL, MST_SMTP, 4, 0, "", "", ""};
-  Object imapList = {&unrelated}, smtpList = {NULL}, cycle = {NULL};
+  struct MailServerNode imap = {NULL, MST_IMAP, 1, 0, "imap", "user", "", ""},
+    unrelated = {NULL, MST_IMAP, 2, 0, "imap", "user", "secret", ""},
+    alternative = {NULL, MST_SMTP, 5, 0, "other.smtp", "", "", ""},
+    smtp = {&alternative, MST_SMTP, 3, 1, "smtp", "user", "", ""},
+    blank = {NULL, MST_SMTP, 4, 0, "", "", "", ""};
+  Object imapList = {&unrelated}, smtpList = {NULL};
   struct UserIdentityNode target = {MST_IMAP, 1, NULL}, other = {MST_IMAP, 2, &smtp};
   struct Message msg = {MST_IMAP};
   CE->imapServerList.first = &imap;
   state.LV_IMAP = &imapList;
   state.LV_SMTP = &smtpList;
-  state.CY_SMTP_SETUP = &cycle;
   state.setupIdentity = &target;
   ApplyIncomingSetup(&msg);
   assert(!lastError && !prompts && !state.setupSMTP);
@@ -1132,21 +1142,24 @@ int main(void) {
   answer = 1;
   created = &blank;
   ApplyIncomingSetup(&msg);
-  assert(prompts == 2 && creates == 1 && state.setupSMTP && cycle.selected == &blank);
+  assert(prompts == 2 && creates == 1 && state.setupSMTP && smtpList.selected == &blank && !cyclePrompts);
   ApplySMTPSetup(&msg);
   assert(lastError == MSG_CO_SETUP_SMTP_REQUIRED && finishes == 1 && target.smtpServer == NULL);
   state.setupSMTP = 0;
   CE->smtpServerList.first = &smtp;
+  answer = 0;
   ApplyIncomingSetup(&msg);
-  assert(state.setupSMTP && prompts == 2 && cycle.selected == &smtp);
-  ApplySMTPSetup(&msg);
-  assert(finishes == 1 && target.smtpServer == NULL);
-  cycleActive = 2;
-  SelectSetupSMTP(&msg);
-  assert(smtpList.selected == &alternative);
-  cycle.selected = smtpList.selected;
-  ApplySMTPSetup(&msg);
+  assert(!state.setupSMTP && cyclePrompts == 1 && finishes == 1 && target.smtpServer == NULL);
+  answer = 1;
+  ApplyIncomingSetup(&msg);
+  assert(!state.setupSMTP && prompts == 2 && cyclePrompts == 2);
   assert(finishes == 2 && target.smtpServer == &alternative && other.smtpServer == &smtp);
+  cycleChoice = 1;
+  ApplyIncomingSetup(&msg);
+  assert(state.setupSMTP && cyclePrompts == 3 && creates == 2);
+  strcpy(blank.hostname, "new.smtp");
+  ApplySMTPSetup(&msg);
+  assert(finishes == 3 && target.smtpServer == &blank && other.smtpServer == &smtp);
   return 0;
 }
 '''
@@ -1266,8 +1279,6 @@ static struct Data data_storage;
 #define ASOT_NODE 0
 #define cp_Identities 0
 #define obj NULL
-#define METHOD(name) name
-#define RefreshSetupSMTP 5
 #define IterateList(list, type, var) for((var) = *(list); (var); (var) = (var)->next)
 static void DoMethod(void *list, int method, ...) {
   (void)list;

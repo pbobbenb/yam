@@ -45,6 +45,7 @@ struct Certificate;
 
 LONG YAMMUIRequest(const Object *app, const Object *win, LONG flags, const char *title, const char *gadgets, const char *format, ...);
 LONG YAMMUIRequestA(const Object *app, const Object *parent, LONG flags, const char *tit, const char *gad, const char *reqtxt);
+LONG CycleRequest(const Object *parent, const char *gadgets, const char *text, const char *const *choices, ULONG *selection);
 int StringRequest(char *string, int size, const char *title, const char *body, const char *yestext, const char *alttext, const char *notext, BOOL secret, Object *parent);
 int PassphraseRequest(char *string, int size, Object *parent);
 struct Folder *FolderRequest(const char *title, const char *body, const char *yestext, const char *notext, struct Folder *exclude, Object *parent);

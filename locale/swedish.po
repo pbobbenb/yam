@@ -11837,8 +11837,8 @@ msgid "Apply"
 msgstr "Verkställ"
 
 msgctxt "MSG_CO_SETUP_SMTP_SELECT (2639//)"
-msgid "Choose an SMTP server for this identity:"
-msgstr "Välj en SMTP-server för den här profilen:"
+msgid "Would you like to use an existing SMTP server\nor set up a new one?"
+msgstr "Vill du använda en befintlig SMTP-server\neller konfigurera en ny?"
 
 msgctxt "MSG_CO_SETUP_SMTP_ASK (2640//)"
 msgid "No SMTP server is configured. Would you like to set one up now?"

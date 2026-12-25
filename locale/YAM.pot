@@ -10200,8 +10200,8 @@ msgid "Apply"
 msgstr "Apply"
 
 msgctxt "MSG_CO_SETUP_SMTP_SELECT (2639//)"
-msgid "Choose an SMTP server for this identity:"
-msgstr "Choose an SMTP server for this identity:"
+msgid "Would you like to use an existing SMTP server\nor set up a new one?"
+msgstr "Would you like to use an existing SMTP server\nor set up a new one?"
 
 msgctxt "MSG_CO_SETUP_SMTP_ASK (2640//)"
 msgid "No SMTP server is configured. Would you like to set one up now?"

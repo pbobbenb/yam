@@ -100,21 +100,13 @@ LONG YAMMUIRequest(const Object *app, const Object *parent, LONG flags, const ch
   return result;
 }
 
-LONG YAMMUIRequestA(const Object *app, const Object *parent, LONG flags, const char *title, const char *gadgets, const char *reqtxt)
+static LONG RunMUIRequest(const Object *app, const Object *parent, LONG flags,
+                          const char *title, const char *gadgets, const char *reqtxt,
+                          const char *const *choices, ULONG *selection)
 {
   LONG result = -1;
 
   ENTER();
-
-  // we make sure that every thread in YAM can call this function. If this isn't the
-  // main thread we simply push the message and wait until it returns.
-  if(IsMainThread() == FALSE)
-  {
-    result = PushMethodOnStackWait(G->App, 7, MUIM_YAMApplication_MUIRequestA, app, parent, flags, title, gadgets, reqtxt);
-
-    RETURN(result);
-    return result;
-  }
 
   // if the applicationpointer is NULL we fall back to a standard requester
   if(app == NULL)
@@ -152,6 +144,8 @@ LONG YAMMUIRequestA(const Object *app, const Object *parent, LONG flags, const c
       MUIA_GenericRequestWindow_Body,       reqtxt,
       MUIA_GenericRequestWindow_Buttons,    gadgets,
       MUIA_GenericRequestWindow_Floattext,  isFlagSet(flags, MUIF_REQ_FLOATTEXT),
+      MUIA_GenericRequestWindow_Choices, choices,
+      MUIA_GenericRequestWindow_SelectedChoice, selection != NULL ? *selection : 0,
     End;
 
     // lets see if the WindowObject could be created perfectly
@@ -170,6 +164,8 @@ LONG YAMMUIRequestA(const Object *app, const Object *parent, LONG flags, const c
           if(DoMethod(G->App, MUIM_Application_NewInput, &signals) == REQUESTER_RETURNID)
           {
             result = xget(win, MUIA_GenericRequestWindow_Result);
+            if(result > 0 && selection != NULL)
+              *selection = xget(win, MUIA_GenericRequestWindow_SelectedChoice);
             break;
           }
 
@@ -198,6 +194,20 @@ LONG YAMMUIRequestA(const Object *app, const Object *parent, LONG flags, const c
 
   RETURN(result);
   return result;
+}
+
+LONG YAMMUIRequestA(const Object *app, const Object *parent, LONG flags, const char *title, const char *gadgets, const char *reqtxt)
+{
+  if(IsMainThread() == FALSE)
+    return PushMethodOnStackWait(G->App, 7, MUIM_YAMApplication_MUIRequestA, app, parent, flags, title, gadgets, reqtxt);
+
+  return RunMUIRequest(app, parent, flags, title, gadgets, reqtxt, NULL, NULL);
+}
+
+LONG CycleRequest(const Object *parent, const char *gadgets, const char *text,
+                  const char *const *choices, ULONG *selection)
+{
+  return RunMUIRequest(G->App, parent, MUIF_NONE, NULL, gadgets, text, choices, selection);
 }
 
 ///
