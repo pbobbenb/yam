@@ -57,6 +57,22 @@ class ConfigUITest(unittest.TestCase):
         self.assertIn("MUIA_HorizWeight, 70", smtp[scroll_pos:settings_pos])
         self.assertIn("Child, ST_SMTPDESC", smtp[settings_pos:])
 
+    def test_server_tab_object_constructors_have_balanced_ends(self):
+        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        contents = source[source.index("RG_SERVER_TABS = RegisterGroup(serverTabs)"):
+                          source.index("TAG_MORE, inittags(msg)")]
+        contents = re.sub(r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\])*\"",
+                          "", contents, flags=re.S)
+        tokens = re.findall(
+            r"\b(?:\w+Object|RegisterGroup|ColGroup|HGroup|VGroup|VGroupV|HBarT|End)\b",
+            contents,
+        )
+        depth = 0
+        for token in tokens:
+            depth += -1 if token == "End" else 1
+            self.assertGreaterEqual(depth, 0, "Extra End in server tab constructor")
+        self.assertEqual(depth, 0, "Unclosed server tab constructor")
+
     def test_pop3_and_smtp_empty_and_selected_forms(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
         pop = source[source.index("\nDECLARE(POP3ToGUI)\n") + 1:source.index("/// DECLARE(GUIToPOP3)")]

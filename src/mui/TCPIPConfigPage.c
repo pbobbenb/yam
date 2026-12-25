@@ -823,7 +823,6 @@ OVERLOAD(OM_NEW)
                   End,
                 End,
           End,
-        End,
 
     End,
   TAG_MORE, inittags(msg))) != NULL)
