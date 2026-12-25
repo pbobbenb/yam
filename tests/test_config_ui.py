@@ -11,6 +11,20 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class ConfigUITest(unittest.TestCase):
+    def test_signature_list_uses_full_width_add_remove_and_drag_sort(self):
+        source = (ROOT / "src/mui/SignatureConfigPage.c").read_text()
+        signature_list = (ROOT / "src/mui/SignatureList.c").read_text()
+        controls = source[source.index("Child, NListviewObject,"):
+                          source.index("Child, NBalanceObject,")]
+        self.assertIn("MUIA_NList_DragSortable, TRUE", signature_list)
+        self.assertIn("SortNListToExecList(data->LV_SIGNATURE, &CE->signatureList)", source)
+        self.assertNotIn("BT_SIGUP", source)
+        self.assertNotIn("BT_SIGDOWN", source)
+        self.assertIn('Child, BT_SIGADD = MakeButton(MUIX_B "+" MUIX_N)', controls)
+        self.assertIn('Child, BT_SIGDEL = MakeButton(MUIX_B "-" MUIX_N)', controls)
+        self.assertNotIn("MUIA_Weight, 1", controls)
+        self.assertNotIn("HSpace(0)", controls)
+
     def test_identity_list_uses_full_width_add_remove_and_drag_sort(self):
         source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
         identity_list = (ROOT / "src/mui/IdentityList.c").read_text()
@@ -645,6 +659,11 @@ int main(void) {
         self.assertIn("case ATTR(CreateIndex)", chooser)
         self.assertIn("MUIM_SignatureConfigPage_AddSignatureEntry", config_window)
         self.assertIn("RETURN((IPTR)sn)", signature_page)
+        add = signature_page[signature_page.index("\nDECLARE(AddSignatureEntry)\n"):
+                             signature_page.index("\nDECLARE(DeleteSignatureEntry)\n")]
+        self.assertNotIn("strlcpy(sn->description, tr(MSG_NewEntry)", add)
+        self.assertIn("MUIA_NList_Active, MUIV_List_Active_Bottom", add)
+        self.assertIn("MUIA_Window_ActiveObject, data->ST_SIG_DESC", add)
 
     def test_programmatic_page_change_updates_preferences_selection(self):
         source = (ROOT / "src/mui/ConfigWindow.c").read_text()

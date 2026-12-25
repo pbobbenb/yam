@@ -51,8 +51,6 @@ struct Data
   Object *LV_SIGNATURE;
   Object *BT_SIGADD;
   Object *BT_SIGDEL;
-  Object *BT_SIGUP;
-  Object *BT_SIGDOWN;
   Object *CH_SIG_ACTIVE;
   Object *ST_SIG_DESC;
   Object *GR_SIGEDIT;
@@ -75,8 +73,6 @@ OVERLOAD(OM_NEW)
   Object *LV_SIGNATURE;
   Object *BT_SIGADD;
   Object *BT_SIGDEL;
-  Object *BT_SIGUP;
-  Object *BT_SIGDOWN;
   Object *CH_SIG_ACTIVE;
   Object *ST_SIG_DESC;
   Object *GR_SIGEDIT;
@@ -115,21 +111,11 @@ OVERLOAD(OM_NEW)
               End,
             End,
 
-            Child, HGroup,
-              Child, ColGroup(2),
-                GroupSpacing(1),
-                MUIA_Group_SameWidth, TRUE,
-                MUIA_Weight, 1,
-                Child, BT_SIGADD = MakeButton(MUIX_B "+" MUIX_N),
-                Child, BT_SIGDEL = MakeButton(MUIX_B "-" MUIX_N),
-              End,
-              Child, HSpace(0),
-              Child, ColGroup(2),
-                GroupSpacing(1),
-                MUIA_Group_SameWidth, TRUE,
-                Child, BT_SIGUP = PopButton(MUII_ArrowUp),
-                Child, BT_SIGDOWN = PopButton(MUII_ArrowDown),
-              End,
+            Child, ColGroup(2),
+              MUIA_Group_Spacing, 1,
+              MUIA_Group_SameWidth, TRUE,
+              Child, BT_SIGADD = MakeButton(MUIX_B "+" MUIX_N),
+              Child, BT_SIGDEL = MakeButton(MUIX_B "-" MUIX_N),
             End,
           End,
 
@@ -213,8 +199,6 @@ OVERLOAD(OM_NEW)
     data->LV_SIGNATURE =  LV_SIGNATURE;
     data->BT_SIGADD =     BT_SIGADD;
     data->BT_SIGDEL =     BT_SIGDEL;
-    data->BT_SIGUP =      BT_SIGUP;
-    data->BT_SIGDOWN =    BT_SIGDOWN;
     data->CH_SIG_ACTIVE = CH_SIG_ACTIVE;
     data->ST_SIG_DESC =   ST_SIG_DESC;
     data->GR_SIGEDIT =    GR_SIGEDIT;
@@ -228,16 +212,10 @@ OVERLOAD(OM_NEW)
     data->ST_TAGFILE =    ST_TAGFILE;
     data->ST_TAGSEP =     ST_TAGSEP;
 
-    // enhance the CycleChain
-    set(BT_SIGUP,   MUIA_CycleChain, TRUE);
-    set(BT_SIGDOWN, MUIA_CycleChain, TRUE);
-
     // set help text for gadgets
     SetHelp(LV_SIGNATURE,  MSG_HELP_CO_LV_SIGNATURE);
     SetHelp(BT_SIGADD,     MSG_HELP_CO_BT_SIGADD);
     SetHelp(BT_SIGDEL,     MSG_HELP_CO_BT_SIGDEL);
-    SetHelp(BT_SIGUP,      MSG_HELP_CO_BT_SIGUP);
-    SetHelp(BT_SIGDOWN,    MSG_HELP_CO_BT_SIGDOWN);
     SetHelp(CH_SIG_ACTIVE, MSG_HELP_CO_BT_SIG_ACTIVE);
     SetHelp(ST_SIG_DESC,   MSG_HELP_CO_ST_SIG_DESC);
     SetHelp(TE_SIGEDIT,    MSG_HELP_CO_TE_SIGEDIT);
@@ -259,8 +237,6 @@ OVERLOAD(OM_NEW)
     // some button notifies
     DoMethod(BT_SIGADD,  MUIM_Notify, MUIA_Pressed, FALSE, obj, 1, METHOD(AddSignatureEntry));
     DoMethod(BT_SIGDEL,  MUIM_Notify, MUIA_Pressed, FALSE, obj, 1, METHOD(DeleteSignatureEntry));
-    DoMethod(BT_SIGUP,   MUIM_Notify, MUIA_Pressed, FALSE, LV_SIGNATURE, 3, MUIM_NList_Move, MUIV_NList_Move_Selected, MUIV_NList_Move_Previous);
-    DoMethod(BT_SIGDOWN, MUIM_Notify, MUIA_Pressed, FALSE, LV_SIGNATURE, 3, MUIM_NList_Move, MUIV_NList_Move_Selected, MUIV_NList_Move_Next);
     DoMethod(BT_INSTAG,  MUIM_Notify, MUIA_Pressed, FALSE, TE_SIGEDIT, 3, MUIM_TextEditor_InsertText, "%t\n", MUIV_TextEditor_InsertText_Cursor);
     DoMethod(BT_INSENV,  MUIM_Notify, MUIA_Pressed, FALSE, TE_SIGEDIT, 3, MUIM_TextEditor_InsertText, "%e\n", MUIV_TextEditor_InsertText_Cursor);
     DoMethod(BT_SIGEDIT, MUIM_Notify, MUIA_Pressed, FALSE, TE_SIGEDIT, 1, MUIM_SignatureTextEdit_EditExternally);
@@ -348,7 +324,6 @@ DECLARE(GetSignatureEntry)
 {
   GETDATA;
   struct SignatureNode *sn = NULL;
-  LONG pos = MUIV_NList_GetPos_Start;
 
   ENTER();
 
@@ -360,14 +335,6 @@ DECLARE(GetSignatureEntry)
     set(data->BT_SIGDEL, MUIA_Disabled, TRUE);
   else
     set(data->BT_SIGDEL, MUIA_Disabled, FALSE);
-
-  if(sn != NULL)
-    DoMethod(data->LV_SIGNATURE, MUIM_NList_GetPos, sn, &pos);
-  else
-    pos = 0;
-
-  set(data->BT_SIGUP, MUIA_Disabled, pos == 0);
-  set(data->BT_SIGDOWN, MUIA_Disabled, pos == (LONG)xget(data->LV_SIGNATURE, MUIA_NList_Entries) - 1);
 
   if(sn != NULL)
   {
@@ -451,9 +418,6 @@ DECLARE(AddSignatureEntry)
 
   if((sn = CreateNewSignature()) != NULL)
   {
-    // create new default values
-    strlcpy(sn->description, tr(MSG_NewEntry), sizeof(sn->description));
-
     // new signatures don't use a file by default
     sn->useSignatureFile = FALSE;
 
@@ -463,9 +427,7 @@ DECLARE(AddSignatureEntry)
     // add the signature to the list
     AddTail((struct List *)&CE->signatureList, (struct Node *)sn);
 
-    // set the new entry active and make sure that the email gadget will be
-    // set as the new active object of the window as that gadget will be used
-    // to automatically set the account name.
+    // Select the new entry and focus its description.
     set(data->LV_SIGNATURE, MUIA_NList_Active, MUIV_List_Active_Bottom);
     set(_win(obj), MUIA_Window_ActiveObject, data->ST_SIG_DESC);
   }
