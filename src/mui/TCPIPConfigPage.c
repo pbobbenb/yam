@@ -1079,6 +1079,7 @@ OVERLOAD(MUIM_Setup)
     data->resizeHandler.ehn_Flags = MUI_EHF_GUIMODE;
     data->resizeHandler.ehn_Priority = -1;
     DoMethod(_win(obj), MUIM_Window_AddEventHandler, &data->resizeHandler);
+    D(DBF_GUI, "SMTP setup focus: resize handler installed");
   }
   return result;
 }
@@ -1090,6 +1091,7 @@ OVERLOAD(MUIM_Cleanup)
   GETDATA;
 
   data->pendingSMTPFocus = NULL;
+  D(DBF_GUI, "SMTP setup focus: cleanup clears pending focus");
   DoMethod(_win(obj), MUIM_Window_RemEventHandler, &data->resizeHandler);
   return DoSuperMethodA(cl, obj, msg);
 }
@@ -1102,7 +1104,10 @@ OVERLOAD(MUIM_HandleEvent)
   struct MUIP_HandleEvent *event = (struct MUIP_HandleEvent *)msg;
 
   if(event->imsg != NULL && event->imsg->Class == IDCMP_NEWSIZE && data->pendingSMTPFocus != NULL)
+  {
+    D(DBF_GUI, "SMTP setup focus: resize received, queuing retry");
     DoMethod(_app(obj), MUIM_Application_PushMethod, obj, 2, METHOD(FocusSetupSMTP), data->pendingSMTPFocus);
+  }
   return 0;
 }
 
@@ -1358,6 +1363,8 @@ DECLARE(ApplyIncomingSetup) // ULONG type, ULONG tested
   LONG pos = MUIV_NList_Active_Off;
   LONG choice;
 
+  D(DBF_GUI, "SMTP setup handoff: incoming type=%ld tested=%ld guided=%ld smtpStage=%ld",
+    (long)msg->type, (long)msg->tested, (long)(data->setupIdentity != NULL), (long)data->setupSMTP);
   DoMethod(imap ? data->LV_IMAP : data->LV_POP3, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &incoming);
   if(data->setupIdentity == NULL || data->setupSMTP || incoming == NULL ||
      !IsServerIdentity(incoming, data->setupIdentity))
@@ -1377,6 +1384,8 @@ DECLARE(ApplyIncomingSetup) // ULONG type, ULONG tested
   }
 
   choice = RequestSetupSMTP(_win(obj), data->setupIdentity, &smtp);
+  D(DBF_GUI, "SMTP setup handoff: requester result=%ld selectedExisting=%ld",
+    (long)choice, (long)(smtp != NULL));
   if(choice == SMTP_SETUP_SKIP)
     return DoMethod(obj, METHOD(FinishIdentitySetup));
   if(choice <= 0)
@@ -1388,6 +1397,8 @@ DECLARE(ApplyIncomingSetup) // ULONG type, ULONG tested
   }
 
   smtp = data->setupIdentity->smtpServer;
+  D(DBF_GUI, "SMTP setup handoff: assignedServer=%ld reuseEmpty=%ld",
+    (long)(smtp != NULL), (long)(smtp != NULL && smtp->hostname[0] == '\0'));
   if(smtp == NULL || smtp->hostname[0] != '\0')
   {
     DoMethod(obj, METHOD(CreateServer), MST_SMTP, &smtp);
@@ -1402,6 +1413,11 @@ DECLARE(ApplyIncomingSetup) // ULONG type, ULONG tested
   DoMethod(data->LV_SMTP, MUIM_NList_GetPos, smtp, &pos);
   if(pos >= 0)
     set(data->LV_SMTP, MUIA_NList_Active, pos);
+  D(DBF_GUI, "SMTP setup handoff: list position=%ld active=%ld descriptionDisabled=%ld page=%ld tab=%ld",
+    (long)pos, (long)xget(data->LV_SMTP, MUIA_NList_Active),
+    (long)xget(data->ST_SMTPDESC, MUIA_Disabled),
+    (long)xget(_win(obj), MUIA_ConfigWindow_VisiblePage),
+    (long)xget(data->RG_SERVER_TABS, MUIA_Group_ActivePage));
   // A first-time layout can need IDCMP_NEWSIZE before MUI will accept focus.
   data->pendingSMTPFocus = smtp;
   DoMethod(_app(obj), MUIM_Application_PushMethod, obj, 2, METHOD(FocusSetupSMTP), smtp);
@@ -1416,16 +1432,30 @@ DECLARE(FocusSetupSMTP) // struct MailServerNode *server
   struct MailServerNode *selected = NULL;
 
   if(data->pendingSMTPFocus != msg->server)
+  {
+    D(DBF_GUI, "SMTP setup focus: ignoring stale queued request");
     return 0;
+  }
 
   DoMethod(data->LV_SMTP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &selected);
+  D(DBF_GUI, "SMTP setup focus: guided=%ld smtpStage=%ld selectionMatches=%ld page=%ld tab=%ld disabled=%ld",
+    (long)(data->setupIdentity != NULL), (long)data->setupSMTP,
+    (long)(selected != NULL && selected == msg->server),
+    (long)xget(_win(obj), MUIA_ConfigWindow_VisiblePage),
+    (long)xget(data->RG_SERVER_TABS, MUIA_Group_ActivePage),
+    (long)xget(data->ST_SMTPDESC, MUIA_Disabled));
   if(data->setupIdentity == NULL || !data->setupSMTP || selected == NULL || selected != msg->server ||
      xget(_win(obj), MUIA_ConfigWindow_VisiblePage) != cp_Servers ||
      xget(data->RG_SERVER_TABS, MUIA_Group_ActivePage) != 2)
+  {
+    D(DBF_GUI, "SMTP setup focus: context changed, cancelling focus");
     data->pendingSMTPFocus = NULL;
+  }
   else if(xget(data->ST_SMTPDESC, MUIA_Disabled) == FALSE)
   {
     set(_win(obj), MUIA_Window_ActiveObject, data->ST_SMTPDESC);
+    D(DBF_GUI, "SMTP setup focus: activation accepted=%ld",
+      (long)((Object *)xget(_win(obj), MUIA_Window_ActiveObject) == data->ST_SMTPDESC));
     if((Object *)xget(_win(obj), MUIA_Window_ActiveObject) == data->ST_SMTPDESC)
       data->pendingSMTPFocus = NULL;
   }
@@ -1507,6 +1537,11 @@ OVERLOAD(MUIM_ThreadFinished)
       msn->useCount--;
       UnlockMailServer(msn);
       DoMethod(obj, METHOD(POP3ToGUI));
+      D(DBF_GUI, "SMTP setup completion: POP3 result=%ld matchingServer=%ld matchingIdentity=%ld smtpStage=%ld page=%ld tab=%ld",
+        (long)tf->result, (long)(data->guidedPOPServer == msn),
+        (long)(data->guidedPOPTest != NULL && data->guidedPOPTest == data->setupIdentity),
+        (long)data->setupSMTP, (long)xget(_win(obj), MUIA_ConfigWindow_VisiblePage),
+        (long)xget(data->RG_SERVER_TABS, MUIA_Group_ActivePage));
       if(tf->result == TRUE && data->guidedPOPServer == msn && data->guidedPOPTest != NULL &&
          data->guidedPOPTest == data->setupIdentity && !data->setupSMTP &&
          xget(_win(obj), MUIA_ConfigWindow_VisiblePage) == cp_Servers &&
@@ -1536,6 +1571,11 @@ OVERLOAD(MUIM_ThreadFinished)
       msn->useCount--;
       UnlockMailServer(msn);
       DoMethod(obj, METHOD(IMAPToGUI));
+      D(DBF_GUI, "SMTP setup completion: IMAP result=%ld matchingServer=%ld matchingIdentity=%ld smtpStage=%ld page=%ld tab=%ld",
+        (long)tf->result, (long)(data->guidedIMAPServer == msn),
+        (long)(data->guidedIMAPTest != NULL && data->guidedIMAPTest == data->setupIdentity),
+        (long)data->setupSMTP, (long)xget(_win(obj), MUIA_ConfigWindow_VisiblePage),
+        (long)xget(data->RG_SERVER_TABS, MUIA_Group_ActivePage));
       if(tf->result == TRUE && data->guidedIMAPServer == msn && data->guidedIMAPTest != NULL &&
          data->guidedIMAPTest == data->setupIdentity && !data->setupSMTP &&
          xget(_win(obj), MUIA_ConfigWindow_VisiblePage) == cp_Servers &&

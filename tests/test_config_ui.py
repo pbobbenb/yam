@@ -1246,6 +1246,7 @@ enum { MSG_CO_SETUP_INCOMING_REQUIRED = 1, MSG_CO_SETUP_SMTP_REQUIRED, MSG_CO_SE
 #define MSG_Cancel "Cancel"
 #define SIZE_DEFAULT 128
 #define E(...) ((void)0)
+#define D(...) ((void)0)
 #define MUIV_NList_Active_Off (-1)
 #define MUIV_NList_GetEntry_Active (-1)
 #define TRUE 1
@@ -1468,6 +1469,7 @@ static int queued;
 #define _app(o) NULL
 #define obj NULL
 #define METHOD(name) name
+#define D(...) ((void)0)
 static int DoMethod(void *app, int method, ...) {
   va_list args;
   (void)app;
@@ -1542,6 +1544,7 @@ static int incomingCalls, smtpCalls, lastType;
 #define obj NULL
 #define _win(o) (&window)
 #define ENTER() ((void)0)
+#define D(...) ((void)0)
 #define RETURN(x) ((void)(x))
 #define MUI_Request(...) ((void)0)
 #define set(o, attr, val) ((void)(attr), (o)->value = (val))
