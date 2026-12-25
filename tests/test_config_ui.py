@@ -708,6 +708,21 @@ int main(void) {
         self.assertIn("visited[cp_Servers] == TRUE", config)
         self.assertIn("page == cp_Servers || page == cp_AllPages", config)
 
+    def test_identity_setup_request_focuses_description(self):
+        config = (ROOT / "src/Config.c").read_text()
+        window = (ROOT / "src/mui/ConfigWindow.c").read_text()
+        page = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        setup = config[config.index("tr(MSG_CO_ADD_IDENTITY)"):config.index("tr(MSG_CO_InvalidConf)")]
+        self.assertLess(setup.index("MUIM_YAMApplication_OpenConfigWindow"),
+                        setup.index("MUIM_ConfigWindow_FocusIdentityDescription"))
+        focus = window[window.index("\nDECLARE(FocusIdentityDescription)\n"):
+                       window.index("\nDECLARE(CreateSignature)\n")]
+        self.assertIn("METHOD(ChangePage), cp_Identities", focus)
+        self.assertIn("data->PG_PAGES[cp_Identities], MUIM_IdentitiesConfigPage_FocusDescription", focus)
+        focus = page[page.index("\nDECLARE(FocusDescription)\n"):page.index("\nDECLARE(AddIdentityEntry)\n")]
+        self.assertLess(focus.index("MUIA_Group_ActivePage, 0"),
+                        focus.index("MUIA_Window_ActiveObject, data->ST_IDENTITY_DESCRIPTION"))
+
     def test_resetting_server_and_identity_pages_keeps_their_defaults_separate(self):
         source = (ROOT / "src/Config.c").read_text()
         start = source.index("  if(page == cp_Servers || page == cp_AllPages)")
@@ -717,7 +732,8 @@ int main(void) {
 #include <assert.h>
 #include <stddef.h>
 enum { cp_AllPages = -1, cp_Identities, cp_Servers };
-struct UserIdentityNode { struct UserIdentityNode *next; void *smtpServer; int incomingServerID; };
+enum { MST_POP3 = 2, MST_IMAP };
+struct UserIdentityNode { struct UserIdentityNode *next; void *smtpServer; int incomingServerID, incomingType; };
 struct List { struct UserIdentityNode *first; int count; };
 struct Config { struct List userIdentityList, pop3ServerList, imapServerList, smtpServerList; };
 struct Node { int unused; };
@@ -726,6 +742,7 @@ static int freed_servers, freed_identities;
 static void FreeMailServerList(struct List *list) { list->count = 0; freed_servers++; }
 static void FreeUserIdentityList(struct List *list) { list->first = NULL; freed_identities++; }
 static struct UserIdentityNode fresh;
+#define E(...) ((void)0)
 static struct UserIdentityNode *CreateNewUserIdentity(struct Config *co) { (void)co; return &fresh; }
 static void AddTail(struct List *list, struct Node *node) { list->first = (struct UserIdentityNode *)node; }
 static void reset_page(struct Config *co, int page) {
@@ -733,14 +750,16 @@ static void reset_page(struct Config *co, int page) {
         main = r'''
 }
 int main(void) {
-  struct UserIdentityNode identity = { NULL, &fresh, 42 };
+  struct UserIdentityNode identity = { NULL, &fresh, 42, MST_POP3 };
   struct Config co = { {&identity, 1}, {NULL, 1}, {NULL, 1}, {NULL, 1} };
   reset_page(&co, cp_Servers);
   assert(!identity.smtpServer && !identity.incomingServerID);
+  assert(identity.incomingType == MST_POP3);
   assert(freed_servers == 3 && freed_identities == 0 && co.userIdentityList.first == &identity);
   co.pop3ServerList.count = co.imapServerList.count = co.smtpServerList.count = 1;
   reset_page(&co, cp_Identities);
   assert(freed_servers == 3 && freed_identities == 1 && co.userIdentityList.first == &fresh);
+  assert(fresh.incomingType == MST_IMAP && fresh.incomingServerID == 0);
   assert(co.pop3ServerList.count && co.imapServerList.count && co.smtpServerList.count);
   return 0;
 }

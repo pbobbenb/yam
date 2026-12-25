@@ -67,6 +67,7 @@
 /* CLASSDATA
 struct Data
 {
+  Object *RG_IDENTITY_SETTINGS;
   Object *CY_INCOMING_TYPE;
   Object *CY_INCOMING_SERVER;
   Object *TX_INCOMING_SERVER;
@@ -158,6 +159,7 @@ OVERLOAD(OM_NEW)
   static const char *rtitles[5];
   static const char *quotePosition[3];
   static const char *signaturePosition[3];
+  Object *RG_IDENTITY_SETTINGS;
   Object *LV_IDENTITY;
   Object *BT_IADD;
   Object *BT_IDEL;
@@ -248,7 +250,7 @@ OVERLOAD(OM_NEW)
         MUIA_Balance_Quiet, TRUE,
       End,
 
-      Child, RegisterGroup(rtitles),
+      Child, RG_IDENTITY_SETTINGS = RegisterGroup(rtitles),
         MUIA_CycleChain, TRUE,
         MUIA_HorizWeight, 70,
 
@@ -487,6 +489,7 @@ OVERLOAD(OM_NEW)
   {
     GETDATA;
 
+    data->RG_IDENTITY_SETTINGS =      RG_IDENTITY_SETTINGS;
     data->CY_INCOMING_TYPE =           CY_INCOMING_TYPE;
     data->CY_INCOMING_SERVER =         CY_INCOMING_SERVER;
     data->TX_INCOMING_SERVER =         TX_INCOMING_SERVER;
@@ -1151,6 +1154,17 @@ DECLARE(GUIToIdentity)
 }
 
 ///
+/// DECLARE(FocusDescription)
+DECLARE(FocusDescription)
+{
+  GETDATA;
+
+  set(data->RG_IDENTITY_SETTINGS, MUIA_Group_ActivePage, 0);
+  set(_win(obj), MUIA_Window_ActiveObject, data->ST_IDENTITY_DESCRIPTION);
+  return 0;
+}
+
+///
 /// DECLARE(AddIdentityEntry)
 // adds a new entry to the user identity list
 DECLARE(AddIdentityEntry)
@@ -1162,6 +1176,7 @@ DECLARE(AddIdentityEntry)
 
   if((uin = CreateNewUserIdentity(CE)) != NULL)
   {
+    uin->incomingType = MST_IMAP;
     if(IsMinListEmpty(&CE->userIdentityList) == FALSE)
       strlcpy(uin->description, tr(MSG_NewEntry), sizeof(uin->description));
 

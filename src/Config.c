@@ -739,11 +739,19 @@ void SetDefaultConfig(struct Config *co, enum ConfigPage page)
 
   if(page == cp_Identities || page == cp_AllPages)
   {
+    struct UserIdentityNode *uin;
+
     // we have to free the userIdentityList
     FreeUserIdentityList(&co->userIdentityList);
 
     // fill the user identity list with an empty entry
-    AddTail((struct List *)&co->userIdentityList, (struct Node *)CreateNewUserIdentity(co));
+    if((uin = CreateNewUserIdentity(co)) != NULL)
+    {
+      uin->incomingType = MST_IMAP;
+      AddTail((struct List *)&co->userIdentityList, (struct Node *)uin);
+    }
+    else
+      E(DBF_CONFIG, "couldn't create default user identity");
   }
 
   if(page == cp_Filters || page == cp_AllPages)
@@ -1157,6 +1165,13 @@ int LoadConfig(struct Config *co, const char *fname)
       // set defaults and make the configuration actually
       // useall (reset it, e.g.)
       SetDefaultConfig(co, cp_AllPages);
+
+      // Preserve the legacy default for identities loaded without an IncomingType.
+      {
+        struct UserIdentityNode *uin = GetUserIdentity(&co->userIdentityList, 0, FALSE);
+        if(uin != NULL)
+          uin->incomingType = MST_UNKNOWN;
+      }
 
       // remember the loaded version for further reference
       co->version = version;
@@ -2986,7 +3001,11 @@ BOOL IsValidConfig(const struct Config *co)
     {
       // without an identity the server settings cannot be completed either
       if(MUI_Request(G->App, G->MA != NULL ? G->MA->GUI.WI : NULL, MUIF_NONE, NULL, tr(MSG_YesNoReq), tr(MSG_CO_ADD_IDENTITY)) != 0)
+      {
         DoMethod(G->App, MUIM_YAMApplication_OpenConfigWindow);
+        if(G->ConfigWinObject != NULL && xget(G->ConfigWinObject, MUIA_Window_Open))
+          DoMethod(G->ConfigWinObject, MUIM_ConfigWindow_FocusIdentityDescription);
+      }
     }
     else
     {

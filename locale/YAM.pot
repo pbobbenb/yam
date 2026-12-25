@@ -10105,8 +10105,8 @@ msgid "Could not create the mail server."
 msgstr "Could not create the mail server."
 
 msgctxt "MSG_CO_ADD_IDENTITY (2616//)"
-msgid "Would you like to add an Identity?"
-msgstr "Would you like to add an Identity?"
+msgid "It looks like you haven't set up an identity in YAM yet. Would you like to set one up now?"
+msgstr "It looks like you haven't set up an identity in YAM yet. Would you like to set one up now?"
 
 msgctxt "MSG_CO_CREATE_SIGNATURE (2617//)"
 msgid "Create new signature..."
