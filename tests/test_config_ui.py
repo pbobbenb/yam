@@ -1263,11 +1263,13 @@ typedef struct { struct MailServerNode *selected; int value; } Object;
 struct Data {
   struct UserIdentityNode *setupIdentity;
   BOOL setupSMTP;
+  struct MailServerNode *pendingSMTPFocus;
   Object *LV_IMAP, *LV_POP3, *LV_SMTP, *GR_SMTP_SETUP, *RG_SERVER_TABS, *ST_SMTPDESC;
 } state;
 struct Message { ULONG type, tested; struct MailServerNode *server; };
 static int answer, prompts, cyclePrompts, finishes, creates, lastError;
-static int focusCalls;
+static int focusCalls, rejectFocus;
+static Object *activeObject;
 static struct MailServerNode *created, *focusServer;
 static Object window, tabs, description;
 static ULONG cycleChoice;
@@ -1284,9 +1286,12 @@ static ULONG cycleChoice;
   Object *target = (o); \
   intptr_t value = (intptr_t)(v); \
   if((a) == MUIA_Group_ActivePage) target->value = (int)value; \
-  else if((a) == MUIA_Window_ActiveObject) { assert(value == (intptr_t)&description); focusCalls++; } \
+  else if((a) == MUIA_Window_ActiveObject) { \
+    assert(value == (intptr_t)&description); focusCalls++; \
+    if(!rejectFocus) activeObject = &description; \
+  } \
 } while(0)
-#define xget(o, a) ((void)(a), (o)->value)
+#define xget(o, a) ((a) == MUIA_Window_ActiveObject ? (intptr_t)activeObject : (o)->value)
 #define IterateList(list, type, var) for((var) = (list)->first; (var); (var) = (var)->next)
 static struct MailServerNode *FindMailServer(const struct MinList *list, int id) {
   struct MailServerNode *server;
@@ -1369,27 +1374,37 @@ int main(void) {
   assert(prompts == 2 && creates == 1 && state.setupSMTP && smtpList.selected == &blank && !cyclePrompts);
   assert(focusCalls == 0 && focusServer == &blank);
   msg.server = focusServer;
+  rejectFocus = 1;
   fn_FocusSetupSMTP(&msg);
-  assert(focusCalls == 1);
+  assert(focusCalls == 1 && state.pendingSMTPFocus == &blank);
+  rejectFocus = 0;
+  fn_FocusSetupSMTP(&msg);
+  assert(focusCalls == 2 && state.pendingSMTPFocus == NULL && activeObject == &description);
+  fn_FocusSetupSMTP(&msg);
+  assert(focusCalls == 2);
+  state.pendingSMTPFocus = &blank;
   smtpList.selected = &smtp;
   fn_FocusSetupSMTP(&msg);
-  assert(focusCalls == 1);
+  assert(focusCalls == 2 && state.pendingSMTPFocus == NULL);
   smtpList.selected = &blank;
+  state.pendingSMTPFocus = &blank;
   window.value = 0;
   fn_FocusSetupSMTP(&msg);
-  assert(focusCalls == 1);
+  assert(focusCalls == 2 && state.pendingSMTPFocus == NULL);
   window.value = cp_Servers;
+  state.pendingSMTPFocus = &blank;
   description.value = 1;
   fn_FocusSetupSMTP(&msg);
-  assert(focusCalls == 1);
+  assert(focusCalls == 2 && state.pendingSMTPFocus == &blank);
   description.value = 0;
   tabs.value = 0;
   fn_FocusSetupSMTP(&msg);
-  assert(focusCalls == 1);
+  assert(focusCalls == 2 && state.pendingSMTPFocus == NULL);
   tabs.value = 2;
+  state.pendingSMTPFocus = &blank;
   state.setupSMTP = 0;
   fn_FocusSetupSMTP(&msg);
-  assert(focusCalls == 1);
+  assert(focusCalls == 2 && state.pendingSMTPFocus == NULL);
   state.setupSMTP = 1;
   blank.useCount = 1;
   fn_ApplySMTPSetup(&msg);
@@ -1430,6 +1445,62 @@ int main(void) {
             path = pathlib.Path(tmp) / "server-setup.c"
             executable = pathlib.Path(tmp) / "server-setup"
             path.write_text(harness + matching + methods + main)
+            subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
+    def test_smtp_focus_is_retried_after_window_resize(self):
+        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        handler = source[source.index("\nOVERLOAD(MUIM_HandleEvent)\n") + 1:
+                         source.index("/// OVERLOAD(MUIM_ConfigPage_ConfigToGUI)")]
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+#include <stdarg.h>
+enum { IDCMP_NEWSIZE = 1, MUIM_Application_PushMethod, FocusSetupSMTP };
+struct MailServerNode { int unused; } server;
+struct Data { struct MailServerNode *pendingSMTPFocus; } data_storage;
+struct IntuiMessage { int Class; };
+struct MUIP_HandleEvent { struct IntuiMessage *imsg; };
+static int queued;
+#define GETDATA struct Data *data = &data_storage
+#define OVERLOAD(name) static int HandleEvent(struct MUIP_HandleEvent *msg)
+#define _app(o) NULL
+#define obj NULL
+#define METHOD(name) name
+static int DoMethod(void *app, int method, ...) {
+  va_list args;
+  (void)app;
+  assert(method == MUIM_Application_PushMethod);
+  va_start(args, method);
+  assert(va_arg(args, void *) == NULL);
+  assert(va_arg(args, int) == 2);
+  assert(va_arg(args, int) == FocusSetupSMTP);
+  assert(va_arg(args, struct MailServerNode *) == &server);
+  va_end(args);
+  queued++;
+  return 0;
+}
+'''
+        main = r'''
+int main(void) {
+  struct IntuiMessage resize = {IDCMP_NEWSIZE}, other = {0};
+  struct MUIP_HandleEvent event = {&resize};
+  assert(HandleEvent(&event) == 0 && queued == 0);
+  data_storage.pendingSMTPFocus = &server;
+  assert(HandleEvent(&event) == 0 && queued == 1);
+  event.imsg = &other;
+  HandleEvent(&event);
+  event.imsg = NULL;
+  HandleEvent(&event);
+  assert(queued == 1);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "smtp-resize.c"
+            executable = pathlib.Path(tmp) / "smtp-resize"
+            path.write_text(harness + handler + main)
             subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
                             str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)

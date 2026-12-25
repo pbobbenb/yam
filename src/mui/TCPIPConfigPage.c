@@ -78,6 +78,8 @@ struct Data
   struct MailServerNode *guidedPOPServer;
   struct MailServerNode *guidedIMAPServer;
   struct MailServerNode *guidedSMTPServer;
+  struct MailServerNode *pendingSMTPFocus;
+  struct MUI_EventHandlerNode resizeHandler;
   Object *GR_POP3_VIRTROOT;
   Object *LV_POP3;
   Object *TX_POP3_IDENTITIES;
@@ -865,6 +867,7 @@ OVERLOAD(OM_NEW)
     data->guidedPOPServer =         NULL;
     data->guidedIMAPServer =        NULL;
     data->guidedSMTPServer =        NULL;
+    data->pendingSMTPFocus =        NULL;
     set(BT_POP3_APPLY, MUIA_HorizWeight, 0);
     set(BT_IMAP_APPLY, MUIA_HorizWeight, 0);
     set(BT_SMTP_APPLY, MUIA_HorizWeight, 0);
@@ -1062,6 +1065,48 @@ OVERLOAD(OM_NEW)
 }
 
 ///
+/// OVERLOAD(MUIM_Setup)
+OVERLOAD(MUIM_Setup)
+{
+  GETDATA;
+  IPTR result = DoSuperMethodA(cl, obj, msg);
+
+  if(result != 0)
+  {
+    data->resizeHandler.ehn_Class = cl;
+    data->resizeHandler.ehn_Object = obj;
+    data->resizeHandler.ehn_Events = IDCMP_NEWSIZE;
+    data->resizeHandler.ehn_Flags = MUI_EHF_GUIMODE;
+    data->resizeHandler.ehn_Priority = -1;
+    DoMethod(_win(obj), MUIM_Window_AddEventHandler, &data->resizeHandler);
+  }
+  return result;
+}
+
+///
+/// OVERLOAD(MUIM_Cleanup)
+OVERLOAD(MUIM_Cleanup)
+{
+  GETDATA;
+
+  data->pendingSMTPFocus = NULL;
+  DoMethod(_win(obj), MUIM_Window_RemEventHandler, &data->resizeHandler);
+  return DoSuperMethodA(cl, obj, msg);
+}
+
+///
+/// OVERLOAD(MUIM_HandleEvent)
+OVERLOAD(MUIM_HandleEvent)
+{
+  GETDATA;
+  struct MUIP_HandleEvent *event = (struct MUIP_HandleEvent *)msg;
+
+  if(event->imsg != NULL && event->imsg->Class == IDCMP_NEWSIZE && data->pendingSMTPFocus != NULL)
+    DoMethod(_app(obj), MUIM_Application_PushMethod, obj, 2, METHOD(FocusSetupSMTP), data->pendingSMTPFocus);
+  return 0;
+}
+
+///
 /// OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
 OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
 {
@@ -1075,6 +1120,7 @@ OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
 
   data->setupIdentity = NULL;
   data->setupSMTP = FALSE;
+  data->pendingSMTPFocus = NULL;
   data->guidedPOPTest = NULL;
   data->guidedIMAPTest = NULL;
   data->guidedSMTPTest = NULL;
@@ -1229,6 +1275,7 @@ DECLARE(FinishIdentitySetup)
 
   data->setupIdentity = NULL;
   data->setupSMTP = FALSE;
+  data->pendingSMTPFocus = NULL;
   set(data->GR_SMTP_SETUP, MUIA_ShowMe, FALSE);
   DoMethod(obj, METHOD(RefreshIncomingSetup));
   DoMethod(_win(obj), MUIM_ConfigWindow_ReturnToIdentity, identity);
@@ -1355,7 +1402,8 @@ DECLARE(ApplyIncomingSetup) // ULONG type, ULONG tested
   DoMethod(data->LV_SMTP, MUIM_NList_GetPos, smtp, &pos);
   if(pos >= 0)
     set(data->LV_SMTP, MUIA_NList_Active, pos);
-  // Focus after the requester and tab change have finished processing.
+  // A first-time layout can need IDCMP_NEWSIZE before MUI will accept focus.
+  data->pendingSMTPFocus = smtp;
   DoMethod(_app(obj), MUIM_Application_PushMethod, obj, 2, METHOD(FocusSetupSMTP), smtp);
   return 0;
 }
@@ -1367,12 +1415,20 @@ DECLARE(FocusSetupSMTP) // struct MailServerNode *server
   GETDATA;
   struct MailServerNode *selected = NULL;
 
+  if(data->pendingSMTPFocus != msg->server)
+    return 0;
+
   DoMethod(data->LV_SMTP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &selected);
-  if(data->setupIdentity != NULL && data->setupSMTP && selected != NULL && selected == msg->server &&
-     xget(_win(obj), MUIA_ConfigWindow_VisiblePage) == cp_Servers &&
-     xget(data->RG_SERVER_TABS, MUIA_Group_ActivePage) == 2 &&
-     xget(data->ST_SMTPDESC, MUIA_Disabled) == FALSE)
+  if(data->setupIdentity == NULL || !data->setupSMTP || selected == NULL || selected != msg->server ||
+     xget(_win(obj), MUIA_ConfigWindow_VisiblePage) != cp_Servers ||
+     xget(data->RG_SERVER_TABS, MUIA_Group_ActivePage) != 2)
+    data->pendingSMTPFocus = NULL;
+  else if(xget(data->ST_SMTPDESC, MUIA_Disabled) == FALSE)
+  {
     set(_win(obj), MUIA_Window_ActiveObject, data->ST_SMTPDESC);
+    if((Object *)xget(_win(obj), MUIA_Window_ActiveObject) == data->ST_SMTPDESC)
+      data->pendingSMTPFocus = NULL;
+  }
   return 0;
 }
 
