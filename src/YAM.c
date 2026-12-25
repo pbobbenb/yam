@@ -1484,7 +1484,7 @@ static void InitAfterLogin(void)
     Abort(NULL); // exit the application
 
   // make sure the config has valid values and save any changes automatically
-  ValidateConfig(C, FALSE, TRUE);
+  ValidateConfig(C, FALSE, TRUE, TRUE);
 
   // create all necessary GUI elements
   D(DBF_STARTUP, "creating GUI...");

@@ -2970,9 +2970,9 @@ void ImportExternalSpamFilters(struct Config *co)
 
 ///
 
-/// IsValidConfig
+/// IsValidConfigWithSetup
 // verifies if the required settings have been made
-BOOL IsValidConfig(const struct Config *co)
+BOOL IsValidConfigWithSetup(const struct Config *co, BOOL *setupRequested)
 {
   BOOL valid;
   struct UserIdentityNode *firstIdentity;
@@ -2981,6 +2981,9 @@ BOOL IsValidConfig(const struct Config *co)
   struct MailServerNode *firstSMTP;
 
   ENTER();
+
+  if(setupRequested != NULL)
+    *setupRequested = FALSE;
 
   firstIdentity = GetUserIdentity(&co->userIdentityList, 0, TRUE);
   firstPOP3 = GetMailServer(&co->pop3ServerList, 0);
@@ -3002,6 +3005,8 @@ BOOL IsValidConfig(const struct Config *co)
       // without an identity the server settings cannot be completed either
       if(MUI_Request(G->App, G->MA != NULL ? G->MA->GUI.WI : NULL, MUIF_NONE, NULL, tr(MSG_YesNoReq), tr(MSG_CO_ADD_IDENTITY)) != 0)
       {
+        if(setupRequested != NULL)
+          *setupRequested = TRUE;
         DoMethod(G->App, MUIM_YAMApplication_OpenConfigWindow);
         if(G->ConfigWinObject != NULL && xget(G->ConfigWinObject, MUIA_Window_Open))
           DoMethod(G->ConfigWinObject, MUIM_ConfigWindow_FocusIdentityDescription);
@@ -3016,6 +3021,11 @@ BOOL IsValidConfig(const struct Config *co)
 
   RETURN(valid);
   return valid;
+}
+
+BOOL IsValidConfig(const struct Config *co)
+{
+  return IsValidConfigWithSetup(co, NULL);
 }
 
 ///
@@ -3059,7 +3069,7 @@ static int DetectPGP(const struct Config *co)
 ///
 /// ValidateConfig
 //  Validates a configuration, update GUI etc.
-void ValidateConfig(struct Config *co, BOOL update, BOOL saveChanges)
+void ValidateConfig(struct Config *co, BOOL update, BOOL saveChanges, BOOL checkBasicConfig)
 {
   BOOL saveAtEnd = FALSE;
   BOOL updateReadWindows = FALSE;
@@ -3313,7 +3323,7 @@ void ValidateConfig(struct Config *co, BOOL update, BOOL saveChanges)
   // minimum. This will open the config window in case of an invalid config.
   // During startup the main window does not exist yet; the check is then
   // repeated once the main window has been opened.
-  if(G->MA != NULL && xget(G->MA->GUI.WI, MUIA_Window_Open) == TRUE)
+  if(checkBasicConfig == TRUE && G->MA != NULL && xget(G->MA->GUI.WI, MUIA_Window_Open) == TRUE)
     IsValidConfig(C);
 
   // we try to find out the system charset and validate it with the

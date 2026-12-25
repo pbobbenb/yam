@@ -561,7 +561,7 @@ DECLARE(SaveConfigAs) // ULONG savePrivateData
 
       // forbid automatically saving the config after validation,
       // it will be saved anyway later
-      ValidateConfig(CE, TRUE, FALSE);
+      ValidateConfig(CE, TRUE, FALSE, TRUE);
       // resolve any changed folder IDs
       ResolveConfigFolders(CE);
       NewPrefsFile(cl, obj, cname);
@@ -674,6 +674,19 @@ DECLARE(Close) // ULONG how
       // make sure we have the latest state of the config in CE
       DoMethod(data->PG_PAGES[data->visiblePage], MUIM_ConfigPage_GUIToConfig);
 
+      if(msg->how != MUIV_ConfigWindow_Close_Cancel &&
+         G->MA != NULL && xget(G->MA->GUI.WI, MUIA_Window_Open) == TRUE)
+      {
+        BOOL setupRequested;
+        IsValidConfigWithSetup(CE, &setupRequested);
+        if(setupRequested == TRUE)
+        {
+          if(gotSemaphore == TRUE)
+            ReleaseSemaphore(G->configSemaphore);
+          return 0;
+        }
+      }
+
       // now we compare the current config against
       // the temporary config
       configsEqual = CompareConfigs(C, CE);
@@ -718,7 +731,7 @@ DECLARE(Close) // ULONG how
 
         // validate that C has valid values
         // forbid automatically saving the config after validation
-        ValidateConfig(C, TRUE, FALSE);
+        ValidateConfig(C, TRUE, FALSE, FALSE);
 
         // resolve any changed folder IDs
         ResolveConfigFolders(C);

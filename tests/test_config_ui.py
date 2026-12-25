@@ -823,6 +823,117 @@ int main(void) {
         self.assertLess(add.index("MUIV_List_Active_Bottom"),
                         add.index("METHOD(IdentityToGUI)"))
 
+    def test_save_with_missing_identity_keeps_edits_when_setup_is_requested(self):
+        config = (ROOT / "src/Config.c").read_text()
+        window = (ROOT / "src/mui/ConfigWindow.c").read_text()
+        validity = config[config.index("BOOL IsValidConfigWithSetup("):
+                          config.index("/// DetectPGP")]
+        close = window[window.index("\nDECLARE(Close) // ULONG how") + 1:]
+        close = close[:close.index("\n///", 1)]
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+#include <string.h>
+typedef int BOOL;
+enum { FALSE, TRUE };
+enum { MUIV_ConfigWindow_Close_Cancel, MUIV_ConfigWindow_Close_Use, MUIV_ConfigWindow_Close_Save };
+enum { MUIM_ConfigPage_GUIToConfig, MUIM_YAMApplication_OpenConfigWindow,
+       MUIM_ConfigWindow_FocusIdentityDescription, MUIM_Application_PushMethod,
+       MUIM_YAMApplication_CloseConfigWindow, MUIA_Window_Open };
+enum { MSG_YesNoReq, MSG_CO_ADD_IDENTITY, MSG_OkayReq, MSG_CO_InvalidConf,
+       MSG_FO_LAYOUT_FAILED, MSG_CO_CONFIGWARNING_TITLE, MSG_CO_CONFIGWARNING_BT,
+       MSG_CO_CONFIGWARNING, MSG_CO_CONFIG_IS_LOCKED };
+#define MUIF_NONE 0
+#define ENTER() ((void)0)
+#define RETURN(x) ((void)(x))
+#define D(...) ((void)0)
+#define tr(x) (x)
+#define GETDATA struct Data *data = &data_storage
+#define DECLARE(name) static int Close(struct Message *msg)
+#define obj NULL
+#define _app(o) NULL
+struct UserIdentityNode { char address[16], realname[16]; };
+struct MailServerNode { char hostname[16]; };
+struct List { void *first; };
+struct Config { struct List userIdentityList, pop3ServerList, imapServerList, smtpServerList; };
+struct MainApp { struct { void *WI; } GUI; };
+struct Globals { int Terminating; void *configSemaphore, *App, *ConfigWinObject; struct MainApp *MA; const char *CO_PrefsFile; } globals, *G = &globals;
+struct Data { void *PG_PAGES[2]; int visiblePage; BOOL visitedPages[2]; } data_storage;
+struct Message { int how; };
+static struct Config original, edited, *C = &original, *CE = &edited;
+static int answer, requests, focus, closed, released, saved, validated;
+static struct UserIdentityNode *GetUserIdentity(const struct List *l, int n, int active) {
+  (void)n; (void)active; return l->first;
+}
+static struct MailServerNode *GetMailServer(const struct List *l, int n) { (void)n; return l->first; }
+static int xget(void *o, int attr) { (void)o; (void)attr; return TRUE; }
+static int MUI_Request(void *a, void *b, int c, ...) {
+  (void)a; (void)b; (void)c; requests++; return answer;
+}
+static int DoMethod(void *o, int method, ...) {
+  (void)o;
+  if(method == MUIM_ConfigWindow_FocusIdentityDescription) focus++;
+  if(method == MUIM_Application_PushMethod) closed++;
+  return 0;
+}
+static int IMAPSettingsInUse(void) { return FALSE; }
+static int OtherServerSettingsInUse(void) { return FALSE; }
+static int AttemptSemaphore(void *s) { (void)s; return TRUE; }
+static void ReleaseSemaphore(void *s) { (void)s; released++; }
+static int CompareConfigs(struct Config *a, struct Config *b) { (void)a; (void)b; return FALSE; }
+static int PrepareLocalFoldersForConfigChange(BOOL *v) { (void)v; return TRUE; }
+static int CheckConfigDiffs(BOOL *v) { (void)v; return FALSE; }
+static void StopAllIMAPIdleSupervisors(void) {}
+static void ValidateConfig(struct Config *c, BOOL u, BOOL s, BOOL check) {
+  (void)c; (void)u; (void)s; assert(!check); validated++;
+}
+static void ResolveConfigFolders(struct Config *c) { (void)c; }
+static void SaveConfig(struct Config *c, const char *p, BOOL s) { (void)c; (void)p; (void)s; saved++; }
+static void DiscoverNewIMAPAccounts(struct Config *c) { (void)c; }
+static int FO_HideUnconfiguredLocalFolders(void) { return TRUE; }
+static void FreeConfig(struct Config *c) { (void)c; }
+static void ER_NewError(int e) { (void)e; assert(0); }
+'''
+        main = r'''
+int main(void) {
+  struct MainApp app = {{NULL}};
+  struct UserIdentityNode identity = {"", ""};
+  struct MailServerNode incoming = {"imap"}, outgoing = {"smtp"};
+  struct Message msg = {MUIV_ConfigWindow_Close_Save};
+  G->MA = &app; G->ConfigWinObject = &app;
+  edited.userIdentityList.first = &identity;
+  edited.imapServerList.first = &incoming;
+  edited.smtpServerList.first = &outgoing;
+  answer = TRUE;
+  Close(&msg);
+  assert(requests == 1 && focus == 1 && released == 1);
+  assert(!closed && !saved && !validated && C == &original && CE == &edited);
+  answer = FALSE;
+  Close(&msg);
+  assert(requests == 2 && focus == 1 && closed == 1 && saved == 1 && validated == 1);
+  assert(C == &edited && CE == NULL && released == 2);
+
+  C = &original; CE = &edited; answer = TRUE; msg.how = MUIV_ConfigWindow_Close_Use;
+  Close(&msg);
+  assert(requests == 3 && focus == 2 && closed == 1 && saved == 1 && validated == 1);
+  assert(C == &original && CE == &edited && released == 3);
+
+  strcpy(identity.address, "a@example.org"); strcpy(identity.realname, "Example");
+  msg.how = MUIV_ConfigWindow_Close_Save;
+  Close(&msg);
+  assert(requests == 3 && focus == 2 && closed == 2 && saved == 2 && validated == 2);
+  assert(C == &edited && CE == NULL && released == 4);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "close-config.c"
+            executable = pathlib.Path(tmp) / "close-config"
+            path.write_text(harness + validity + close + main)
+            subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_resetting_server_and_identity_pages_keeps_their_defaults_separate(self):
         source = (ROOT / "src/Config.c").read_text()
         start = source.index("  if(page == cp_Servers || page == cp_AllPages)")
