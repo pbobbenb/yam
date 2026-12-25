@@ -11712,8 +11712,8 @@ msgid "Use IMAP IDLE"
 msgstr "Använd IMAP IDLE"
 
 msgctxt "MSG_CO_MAIL_SERVERS (2604//)"
-msgid "Shared mail servers"
-msgstr "Delade e-postservrar"
+msgid "Email servers"
+msgstr "E-postservrar"
 
 msgctxt "MSG_CO_POP3_TAB (2607//)"
 msgid "POP3"
@@ -11813,8 +11813,8 @@ msgid "YAM could not update the folder tree."
 msgstr "YAM kunde inte uppdatera mappträdet."
 
 msgctxt "MSG_CO_SERVER_INFO_ACCOUNT (2633//)"
-msgid "Connected to account:"
-msgstr "Ansluten till konto:"
+msgid "Connected to identity:"
+msgstr "Ansluten till identitet:"
 
 msgctxt "MSG_CO_SERVER_INFO_PORT (2634//)"
 msgid "Port:"

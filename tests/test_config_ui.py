@@ -1353,7 +1353,7 @@ int main(void) {
         catalog = (ROOT / "locale/YAM.pot").read_text()
         swedish = (ROOT / "locale/swedish.po").read_text()
         labels = (
-            ("MSG_CO_SERVER_INFO_ACCOUNT", "Connected to account:", "Ansluten till konto:"),
+            ("MSG_CO_SERVER_INFO_ACCOUNT", "Connected to identity:", "Ansluten till identitet:"),
             ("MSG_CO_SERVER_INFO_PORT", "Port:", "Port:"),
             ("MSG_CO_SERVER_INFO_SECURITY", "Connection security:", "Anslutningssäkerhet:"),
         )
@@ -1370,6 +1370,13 @@ int main(void) {
             for text, value in ((catalog, english), (swedish, translation)):
                 self.assertRegex(text, r'msgctxt "%s \(\d+//\)"\s+msgid "%s"\s+msgstr "%s"'
                                  % (key, re.escape(english), re.escape(value)))
+
+    def test_mail_servers_page_label_is_localized(self):
+        catalog = (ROOT / "locale/YAM.pot").read_text()
+        swedish = (ROOT / "locale/swedish.po").read_text()
+        for text, value in ((catalog, "Email servers"), (swedish, "E-postservrar")):
+            self.assertRegex(text, r'msgctxt "MSG_CO_MAIL_SERVERS \(\d+//\)"\s+'
+                             r'msgid "Email servers"\s+msgstr "%s"' % re.escape(value))
 
     def test_incoming_assignment_lock_and_confirmation(self):
         source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()

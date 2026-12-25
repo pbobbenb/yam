@@ -10065,8 +10065,8 @@ msgid "Use IMAP IDLE"
 msgstr "Use IMAP IDLE"
 
 msgctxt "MSG_CO_MAIL_SERVERS (2604//)"
-msgid "Shared mail servers"
-msgstr "Shared mail servers"
+msgid "Email servers"
+msgstr "Email servers"
 
 msgctxt "MSG_CO_POP3_TAB (2607//)"
 msgid "POP3"
@@ -10176,8 +10176,8 @@ msgid "Local folders"
 msgstr "Local folders"
 
 msgctxt "MSG_CO_SERVER_INFO_ACCOUNT (2633//)"
-msgid "Connected to account:"
-msgstr "Connected to account:"
+msgid "Connected to identity:"
+msgstr "Connected to identity:"
 
 msgctxt "MSG_CO_SERVER_INFO_PORT (2634//)"
 msgid "Port:"
