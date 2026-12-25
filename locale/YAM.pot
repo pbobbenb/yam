@@ -10218,3 +10218,7 @@ msgstr "Choose an SMTP server with a server name and, if authentication is enabl
 msgctxt "MSG_CO_SETUP_INCOMING_REMOVED (2643//)"
 msgid "The incoming server was removed. Choose an incoming server for this identity before continuing."
 msgstr "The incoming server was removed. Choose an incoming server for this identity before continuing."
+
+msgctxt "MSG_CO_SETUP_WITHOUT_TEST (2644//)"
+msgid "Continue without testing"
+msgstr "Continue without testing"

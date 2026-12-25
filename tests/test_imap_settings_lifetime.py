@@ -72,6 +72,50 @@ int main(void) {
             with self.subTest(method=method):
                 body = function_body("\nDECLARE(" + method + ")")
                 self.assertLess(body.index("IMAPSettingsInUse()"), body.index(mutation))
+                self.assertLess(body.index("OtherServerSettingsInUse()"), body.index(mutation))
+
+    def test_active_pop_and_smtp_tests_block_settings_replacement(self):
+        helper = function_body("static BOOL OtherServerSettingsInUse(void)")
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+#define BOOL int
+#define TRUE 1
+#define FALSE 0
+#define MSG_CO_CONFIG_IS_LOCKED 1
+#define tr(x) (x)
+struct MailServerNode { struct MailServerNode *next; int useCount; };
+struct Config { struct MailServerNode *pop3ServerList, *smtpServerList; };
+static struct Config *CE;
+static int errors;
+#define IterateList(list, type, node) for ((node) = *(list); (node); (node) = (node)->next)
+static void ER_NewError(int message) { assert(message == 1); errors++; }
+'''
+        main = r'''
+int main(void) {
+  struct MailServerNode pop = {NULL, 0}, smtp = {NULL, 0};
+  struct Config config = {&pop, &smtp};
+  assert(!OtherServerSettingsInUse());
+  CE = &config;
+  assert(!OtherServerSettingsInUse());
+  pop.useCount = 1;
+  assert(OtherServerSettingsInUse() && errors == 1);
+  pop.useCount = 0; smtp.useCount = 1;
+  assert(OtherServerSettingsInUse() && errors == 2);
+  smtp.useCount = 0;
+  assert(!OtherServerSettingsInUse());
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "check-servers.c"
+            executable = pathlib.Path(tmp) / "check-servers"
+            path.write_text(harness + helper + main)
+            subprocess.run(
+                ["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                 str(path), "-o", str(executable)], check=True,
+            )
+            subprocess.run([str(executable)], check=True)
 
 
 if __name__ == "__main__":

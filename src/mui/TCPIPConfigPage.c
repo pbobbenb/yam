@@ -66,9 +66,18 @@ struct Data
   Object *RG_SERVER_TABS;
   Object *BT_POP3_APPLY;
   Object *BT_IMAP_APPLY;
+  Object *BT_SMTP_APPLY;
+  Object *GR_POP3_SETUP;
+  Object *GR_IMAP_SETUP;
   Object *GR_SMTP_SETUP;
   struct UserIdentityNode *setupIdentity;
   BOOL setupSMTP;
+  struct UserIdentityNode *guidedPOPTest;
+  struct UserIdentityNode *guidedIMAPTest;
+  struct UserIdentityNode *guidedSMTPTest;
+  struct MailServerNode *guidedPOPServer;
+  struct MailServerNode *guidedIMAPServer;
+  struct MailServerNode *guidedSMTPServer;
   Object *GR_POP3_VIRTROOT;
   Object *LV_POP3;
   Object *TX_POP3_IDENTITIES;
@@ -235,6 +244,8 @@ OVERLOAD(OM_NEW)
   Object *RG_SERVER_TABS;
   Object *BT_POP3_APPLY;
   Object *BT_IMAP_APPLY;
+  Object *GR_POP3_SETUP;
+  Object *GR_IMAP_SETUP;
   Object *GR_SMTP_SETUP;
   Object *BT_SMTP_APPLY;
   Object *GR_POP3_VIRTROOT;
@@ -446,10 +457,13 @@ OVERLOAD(OM_NEW)
                   Child, Label2(tr(MSG_CO_Password)),
                   Child, ST_IMAPPASS = MakePassString(tr(MSG_CO_Password)),
                   Child, HSpace(1),
-                  Child, HGroup,
-                    Child, HSpace(0),
-                    Child, BT_IMAP_APPLY = MakeButton(tr(MSG_CO_SETUP_APPLY)),
-                    Child, HSpace(0),
+                  Child, VGroup,
+                    Child, GR_IMAP_SETUP = HGroup,
+                      MUIA_ShowMe, FALSE,
+                      Child, HSpace(0),
+                      Child, BT_IMAP_APPLY = MakeButton(tr(MSG_CO_SETUP_WITHOUT_TEST)),
+                      Child, HSpace(0),
+                    End,
                   End,
                   Child, HSpace(1),
                   Child, HGroup,
@@ -582,10 +596,13 @@ OVERLOAD(OM_NEW)
                   Child, Label2(tr(MSG_CO_Password)),
                   Child, ST_PASSWD = MakePassString(tr(MSG_CO_Password)),
                   Child, HSpace(1),
-                  Child, HGroup,
-                    Child, HSpace(0),
-                    Child, BT_POP3_APPLY = MakeButton(tr(MSG_CO_SETUP_APPLY)),
-                    Child, HSpace(0),
+                  Child, VGroup,
+                    Child, GR_POP3_SETUP = HGroup,
+                      MUIA_ShowMe, FALSE,
+                      Child, HSpace(0),
+                      Child, BT_POP3_APPLY = MakeButton(tr(MSG_CO_SETUP_WITHOUT_TEST)),
+                      Child, HSpace(0),
+                    End,
                   End,
 
                   Child, HSpace(1),
@@ -798,7 +815,7 @@ OVERLOAD(OM_NEW)
                         MUIA_ShowMe, FALSE,
                         Child, HGroup,
                           Child, HSpace(0),
-                          Child, BT_SMTP_APPLY = MakeButton(tr(MSG_CO_SETUP_APPLY)),
+                          Child, BT_SMTP_APPLY = MakeButton(tr(MSG_CO_SETUP_WITHOUT_TEST)),
                           Child, HSpace(0),
                         End,
                       End,
@@ -836,9 +853,18 @@ OVERLOAD(OM_NEW)
     data->RG_SERVER_TABS =            RG_SERVER_TABS;
     data->BT_POP3_APPLY =             BT_POP3_APPLY;
     data->BT_IMAP_APPLY =             BT_IMAP_APPLY;
+    data->BT_SMTP_APPLY =             BT_SMTP_APPLY;
+    data->GR_POP3_SETUP =             GR_POP3_SETUP;
+    data->GR_IMAP_SETUP =             GR_IMAP_SETUP;
     data->GR_SMTP_SETUP =             GR_SMTP_SETUP;
     data->setupIdentity =           NULL;
     data->setupSMTP =               FALSE;
+    data->guidedPOPTest =           NULL;
+    data->guidedIMAPTest =          NULL;
+    data->guidedSMTPTest =          NULL;
+    data->guidedPOPServer =         NULL;
+    data->guidedIMAPServer =        NULL;
+    data->guidedSMTPServer =        NULL;
     set(BT_POP3_APPLY, MUIA_HorizWeight, 0);
     set(BT_IMAP_APPLY, MUIA_HorizWeight, 0);
     set(BT_SMTP_APPLY, MUIA_HorizWeight, 0);
@@ -1023,9 +1049,9 @@ OVERLOAD(OM_NEW)
     DoMethod(BT_SDEL,               MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(DeleteSMTPEntry));
     DoMethod(CY_SMTPSECURE,         MUIM_Notify, MUIA_Cycle_Active,     MUIV_EveryTime, obj, 1, METHOD(GUIToSMTP));
 
-    DoMethod(BT_POP3_APPLY, MUIM_Notify, MUIA_Pressed, FALSE, obj, 2, METHOD(ApplyIncomingSetup), MST_POP3);
-    DoMethod(BT_IMAP_APPLY, MUIM_Notify, MUIA_Pressed, FALSE, obj, 2, METHOD(ApplyIncomingSetup), MST_IMAP);
-    DoMethod(BT_SMTP_APPLY, MUIM_Notify, MUIA_Pressed, FALSE, obj, 1, METHOD(ApplySMTPSetup));
+    DoMethod(BT_POP3_APPLY, MUIM_Notify, MUIA_Pressed, FALSE, obj, 3, METHOD(ApplyIncomingSetup), MST_POP3, FALSE);
+    DoMethod(BT_IMAP_APPLY, MUIM_Notify, MUIA_Pressed, FALSE, obj, 3, METHOD(ApplyIncomingSetup), MST_IMAP, FALSE);
+    DoMethod(BT_SMTP_APPLY, MUIM_Notify, MUIA_Pressed, FALSE, obj, 2, METHOD(ApplySMTPSetup), FALSE);
 
     set(BT_POP3_NOTIFY_SOUND, MUIA_CycleChain, TRUE);
     DoMethod(BT_POP3_NOTIFY_SOUND, MUIM_Notify, MUIA_Pressed, FALSE, obj, 2, METHOD(PlaySound), ST_POP3_NOTIFY_SOUND);
@@ -1049,6 +1075,12 @@ OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
 
   data->setupIdentity = NULL;
   data->setupSMTP = FALSE;
+  data->guidedPOPTest = NULL;
+  data->guidedIMAPTest = NULL;
+  data->guidedSMTPTest = NULL;
+  data->guidedPOPServer = NULL;
+  data->guidedIMAPServer = NULL;
+  data->guidedSMTPServer = NULL;
   set(data->GR_SMTP_SETUP, MUIA_ShowMe, FALSE);
 
   // clear the lists first
@@ -1168,10 +1200,12 @@ DECLARE(RefreshIncomingSetup)
 
   DoMethod(data->LV_POP3, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &pop);
   DoMethod(data->LV_IMAP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &imap);
+  set(data->GR_POP3_SETUP, MUIA_ShowMe, data->setupIdentity != NULL && !data->setupSMTP);
+  set(data->GR_IMAP_SETUP, MUIA_ShowMe, data->setupIdentity != NULL && !data->setupSMTP);
   set(data->BT_POP3_APPLY, MUIA_Disabled, data->setupIdentity == NULL || data->setupSMTP ||
-                                        pop == NULL || !IsServerIdentity(pop, data->setupIdentity));
+                                        pop == NULL || pop->useCount > 0 || !IsServerIdentity(pop, data->setupIdentity));
   set(data->BT_IMAP_APPLY, MUIA_Disabled, data->setupIdentity == NULL || data->setupSMTP ||
-                                        imap == NULL || !IsServerIdentity(imap, data->setupIdentity));
+                                        imap == NULL || imap->useCount > 0 || !IsServerIdentity(imap, data->setupIdentity));
   return 0;
 }
 
@@ -1269,7 +1303,7 @@ static LONG RequestSetupSMTP(Object *window, struct UserIdentityNode *identity, 
 
 ///
 /// DECLARE(ApplyIncomingSetup)
-DECLARE(ApplyIncomingSetup) // ULONG type
+DECLARE(ApplyIncomingSetup) // ULONG type, ULONG tested
 {
   GETDATA;
   struct MailServerNode *incoming = NULL, *smtp = NULL;
@@ -1282,8 +1316,14 @@ DECLARE(ApplyIncomingSetup) // ULONG type
      !IsServerIdentity(incoming, data->setupIdentity))
     return 0;
 
+  if(incoming->useCount > 0)
+  {
+    ER_NewError(tr(MSG_CO_CONFIG_IS_LOCKED));
+    return 0;
+  }
+
   DoMethod(obj, imap ? METHOD(GUIToIMAP) : METHOD(GUIToPOP3));
-  if(incoming->hostname[0] == '\0' || incoming->username[0] == '\0' || incoming->password[0] == '\0')
+  if(!msg->tested && (incoming->hostname[0] == '\0' || incoming->username[0] == '\0' || incoming->password[0] == '\0'))
   {
     ER_NewError(tr(MSG_CO_SETUP_INCOMING_REQUIRED));
     return 0;
@@ -1315,13 +1355,13 @@ DECLARE(ApplyIncomingSetup) // ULONG type
   DoMethod(data->LV_SMTP, MUIM_NList_GetPos, smtp, &pos);
   if(pos >= 0)
     set(data->LV_SMTP, MUIA_NList_Active, pos);
-  set(_win(obj), MUIA_Window_ActiveObject, data->ST_SMTPHOST);
+  set(_win(obj), MUIA_Window_ActiveObject, data->ST_SMTPDESC);
   return 0;
 }
 
 ///
 /// DECLARE(ApplySMTPSetup)
-DECLARE(ApplySMTPSetup)
+DECLARE(ApplySMTPSetup) // ULONG tested
 {
   GETDATA;
   struct MailServerNode *server = NULL;
@@ -1339,8 +1379,13 @@ DECLARE(ApplySMTPSetup)
   }
 
   DoMethod(data->LV_SMTP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &server);
+  if(server != NULL && server->useCount > 0)
+  {
+    ER_NewError(tr(MSG_CO_CONFIG_IS_LOCKED));
+    return 0;
+  }
   DoMethod(obj, METHOD(GUIToSMTP));
-  if(!IsConfiguredSMTPServer(server))
+  if(server == NULL || (!msg->tested && !IsConfiguredSMTPServer(server)))
   {
     ER_NewError(tr(MSG_CO_SETUP_SMTP_REQUIRED));
     return 0;
@@ -1385,7 +1430,25 @@ OVERLOAD(MUIM_ThreadFinished)
 
       MUI_Request(_app(obj), _win(obj), MUIF_NONE, tr(MSG_CO_POP3_CONNECTION_TITLE), tr(MSG_OkayReq), (tf->result == TRUE) ? tr(MSG_CO_POP3_CONNECTION_SUCCESS) : tr(MSG_CO_POP3_CONNECTION_FAILURE), msn->hostname);
 
-      set(data->BT_POPTEST, MUIA_Disabled, FALSE);
+      LockMailServer(msn);
+      msn->useCount--;
+      UnlockMailServer(msn);
+      DoMethod(obj, METHOD(POP3ToGUI));
+      if(tf->result == TRUE && data->guidedPOPServer == msn && data->guidedPOPTest != NULL &&
+         data->guidedPOPTest == data->setupIdentity && !data->setupSMTP &&
+         xget(_win(obj), MUIA_ConfigWindow_VisiblePage) == cp_Servers &&
+         xget(data->RG_SERVER_TABS, MUIA_Group_ActivePage) == 1)
+      {
+        struct MailServerNode *selected = NULL;
+        DoMethod(data->LV_POP3, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &selected);
+        if(selected == msn && IsServerIdentity(msn, data->setupIdentity))
+          DoMethod(obj, METHOD(ApplyIncomingSetup), MST_POP3, TRUE);
+      }
+      if(data->guidedPOPServer == msn)
+      {
+        data->guidedPOPTest = NULL;
+        data->guidedPOPServer = NULL;
+      }
     }
     break;
 
@@ -1400,6 +1463,21 @@ OVERLOAD(MUIM_ThreadFinished)
       msn->useCount--;
       UnlockMailServer(msn);
       DoMethod(obj, METHOD(IMAPToGUI));
+      if(tf->result == TRUE && data->guidedIMAPServer == msn && data->guidedIMAPTest != NULL &&
+         data->guidedIMAPTest == data->setupIdentity && !data->setupSMTP &&
+         xget(_win(obj), MUIA_ConfigWindow_VisiblePage) == cp_Servers &&
+         xget(data->RG_SERVER_TABS, MUIA_Group_ActivePage) == 0)
+      {
+        struct MailServerNode *selected = NULL;
+        DoMethod(data->LV_IMAP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &selected);
+        if(selected == msn && IsServerIdentity(msn, data->setupIdentity))
+          DoMethod(obj, METHOD(ApplyIncomingSetup), MST_IMAP, TRUE);
+      }
+      if(data->guidedIMAPServer == msn)
+      {
+        data->guidedIMAPTest = NULL;
+        data->guidedIMAPServer = NULL;
+      }
     }
     break;
 
@@ -1425,9 +1503,27 @@ OVERLOAD(MUIM_ThreadFinished)
 
       MUI_Request(_app(obj), _win(obj), MUIF_NONE, tr(MSG_CO_SMTP_CONNECTION_TITLE), tr(MSG_OkayReq), (tf->result == TRUE) ? tr(MSG_CO_SMTP_CONNECTION_SUCCESS) : tr(MSG_CO_SMTP_CONNECTION_FAILURE), msn->hostname);
 
+      LockMailServer(msn);
+      msn->useCount--;
+      UnlockMailServer(msn);
       // delete the temporary fake identity again
       DeleteUserIdentity(uin);
-      set(data->BT_SMTPTEST, MUIA_Disabled, FALSE);
+      DoMethod(obj, METHOD(SMTPToGUI));
+      if(tf->result == TRUE && data->guidedSMTPServer == msn && data->guidedSMTPTest != NULL &&
+         data->guidedSMTPTest == data->setupIdentity && data->setupSMTP &&
+         xget(_win(obj), MUIA_ConfigWindow_VisiblePage) == cp_Servers &&
+         xget(data->RG_SERVER_TABS, MUIA_Group_ActivePage) == 2)
+      {
+        struct MailServerNode *selected = NULL;
+        DoMethod(data->LV_SMTP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &selected);
+        if(selected == msn)
+          DoMethod(obj, METHOD(ApplySMTPSetup), TRUE);
+      }
+      if(data->guidedSMTPServer == msn)
+      {
+        data->guidedSMTPTest = NULL;
+        data->guidedSMTPServer = NULL;
+      }
     }
     break;
   }
@@ -1450,37 +1546,37 @@ DECLARE(POP3ToGUI)
   DoMethod(data->LV_POP3, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &msn);
 
   // make sure to disable GUI elements
-  if(msn == NULL)
+  if(msn == NULL || msn->useCount > 0)
     set(data->BT_PDEL, MUIA_Disabled, TRUE);
   else
     set(data->BT_PDEL, MUIA_Disabled, FALSE);
 
-  set(data->CH_POPENABLED, MUIA_Disabled, msn == NULL);
-  set(data->ST_POPDESC, MUIA_Disabled, msn == NULL);
-  set(data->ST_POPHOST, MUIA_Disabled, msn == NULL);
-  set(data->ST_POPPORT, MUIA_Disabled, msn == NULL);
-  set(data->ST_POPUSERID, MUIA_Disabled, msn == NULL);
-  set(data->ST_PASSWD, MUIA_Disabled, msn == NULL);
-  set(data->BT_POPTEST, MUIA_Disabled, msn == NULL);
-  set(data->CY_POPAUTH, MUIA_Disabled, msn == NULL);
-  set(data->CY_PRESELECTION, MUIA_Disabled, msn == NULL);
-  set(data->CH_DOWNLOADONSTARTUP, MUIA_Disabled, msn == NULL);
-  set(data->CH_INTERVAL, MUIA_Disabled, msn == NULL);
-  set(data->CH_DLLARGE, MUIA_Disabled, msn == NULL);
-  set(data->CH_DELETE, MUIA_Disabled, msn == NULL);
-  set(data->CH_APPLYREMOTEFILTERS, MUIA_Disabled, msn == NULL);
-  set(data->PO_POP_INCOMINGFOLDER, MUIA_Disabled, msn == NULL);
-  set(data->CH_POP3_NOTIFY_REQ, MUIA_Disabled, msn == NULL);
-  set(data->CH_POP3_NOTIFY_SOUND, MUIA_Disabled, msn == NULL);
-  set(data->CH_POP3_NOTIFY_CMD, MUIA_Disabled, msn == NULL);
-  set(data->CY_POPSECURE, MUIA_Disabled, msn == NULL || G->sslCtx == NULL);
-  set(data->NM_INTERVAL, MUIA_Disabled, msn == NULL || hasServerDownloadPeriodically(msn) == FALSE);
-  set(data->ST_WARNSIZE, MUIA_Disabled, msn == NULL || hasServerDownloadLargeMails(msn) == FALSE);
-  set(data->PO_POP3_NOTIFY_SOUND, MUIA_Disabled, msn == NULL || msn->notifyBySound == FALSE);
-  set(data->BT_POP3_NOTIFY_SOUND, MUIA_Disabled, msn == NULL || msn->notifyBySound == FALSE);
-  set(data->PO_POP3_NOTIFY_CMD, MUIA_Disabled, msn == NULL || msn->notifyByCommand == FALSE);
+  set(data->CH_POPENABLED, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->ST_POPDESC, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->ST_POPHOST, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->ST_POPPORT, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->ST_POPUSERID, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->ST_PASSWD, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->BT_POPTEST, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->CY_POPAUTH, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->CY_PRESELECTION, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->CH_DOWNLOADONSTARTUP, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->CH_INTERVAL, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->CH_DLLARGE, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->CH_DELETE, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->CH_APPLYREMOTEFILTERS, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->PO_POP_INCOMINGFOLDER, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->CH_POP3_NOTIFY_REQ, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->CH_POP3_NOTIFY_SOUND, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->CH_POP3_NOTIFY_CMD, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->CY_POPSECURE, MUIA_Disabled, msn == NULL || msn->useCount > 0 || G->sslCtx == NULL);
+  set(data->NM_INTERVAL, MUIA_Disabled, msn == NULL || msn->useCount > 0 || hasServerDownloadPeriodically(msn) == FALSE);
+  set(data->ST_WARNSIZE, MUIA_Disabled, msn == NULL || msn->useCount > 0 || hasServerDownloadLargeMails(msn) == FALSE);
+  set(data->PO_POP3_NOTIFY_SOUND, MUIA_Disabled, msn == NULL || msn->useCount > 0 || msn->notifyBySound == FALSE);
+  set(data->BT_POP3_NOTIFY_SOUND, MUIA_Disabled, msn == NULL || msn->useCount > 0 || msn->notifyBySound == FALSE);
+  set(data->PO_POP3_NOTIFY_CMD, MUIA_Disabled, msn == NULL || msn->useCount > 0 || msn->notifyByCommand == FALSE);
   #if defined(__amigaos4__)
-  set(data->CH_POP3_NOTIFY_OS41SYSTEM, MUIA_Disabled, msn == NULL || G->applicationID == 0 || LIB_VERSION_IS_AT_LEAST(ApplicationBase, 53, 2) == FALSE);
+  set(data->CH_POP3_NOTIFY_OS41SYSTEM, MUIA_Disabled, msn == NULL || msn->useCount > 0 || G->applicationID == 0 || LIB_VERSION_IS_AT_LEAST(ApplicationBase, 53, 2) == FALSE);
   #endif
 
   if(msn != NULL)
@@ -1751,16 +1847,19 @@ DECLARE(TestPOP3Connection)
     struct MailServerNode *msn = NULL;
 
     DoMethod(data->LV_POP3, MUIM_NList_GetEntry, p, &msn);
-    if(msn != NULL)
+    if(msn != NULL && msn->useCount == 0)
     {
       // make sure we have an up-to-date server structure
       DoMethod(obj, METHOD(GUIToPOP3));
 
       // mark the server as "in use" and try to establish a connection
       LockMailServer(msn);
-      msn->useCount++;
+      msn->useCount += 2;
 
-      set(data->BT_POPTEST, MUIA_Disabled, TRUE);
+      DoMethod(obj, METHOD(POP3ToGUI));
+      data->guidedPOPTest = data->setupIdentity != NULL && !data->setupSMTP &&
+                            IsServerIdentity(msn, data->setupIdentity) ? data->setupIdentity : NULL;
+      data->guidedPOPServer = data->guidedPOPTest != NULL ? msn : NULL;
 
       if(DoAction(obj, TA_ReceiveMails,
         TT_ReceiveMails_MailServer, msn,
@@ -1768,8 +1867,10 @@ DECLARE(TestPOP3Connection)
         TAG_DONE) == FALSE)
       {
         // setting up the thread failed, revert all changes
-        msn->useCount--;
-        set(data->BT_POPTEST, MUIA_Disabled, FALSE);
+        msn->useCount -= 2;
+        data->guidedPOPTest = NULL;
+        data->guidedPOPServer = NULL;
+        DoMethod(obj, METHOD(POP3ToGUI));
       }
 
       // when the thread eventually terminates it will call the MUIM_ThreadFinished method
@@ -1823,7 +1924,7 @@ DECLARE(DeletePOP3Entry)
 
   DoMethod(data->LV_POP3, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &msn);
 
-  if(msn != NULL)
+  if(msn != NULL && msn->useCount == 0)
   {
     ClearIncomingServerAssociations(CE, msn);
     DoMethod(data->LV_POP3, MUIM_NList_Remove, MUIV_NList_Remove_Active);
@@ -1837,6 +1938,8 @@ DECLARE(DeletePOP3Entry)
     FreeSysObject(ASOT_NODE, msn);
     set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Identities);
   }
+  else if(msn != NULL)
+    ER_NewError(tr(MSG_CO_CONFIG_IS_LOCKED));
 
   RETURN(0);
   return 0;
@@ -2029,12 +2132,15 @@ DECLARE(TestIMAPConnection)
   ENTER();
 
   DoMethod(data->LV_IMAP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &msn);
-  if(msn != NULL)
+  if(msn != NULL && msn->useCount == 0)
   {
     DoMethod(obj, METHOD(GUIToIMAP));
 
     LockMailServer(msn);
     msn->useCount++;
+    data->guidedIMAPTest = data->setupIdentity != NULL && !data->setupSMTP &&
+                           IsServerIdentity(msn, data->setupIdentity) ? data->setupIdentity : NULL;
+    data->guidedIMAPServer = data->guidedIMAPTest != NULL ? msn : NULL;
     DoMethod(obj, METHOD(IMAPToGUI));
 
     if(DoAction(obj, TA_TestIMAPConnection,
@@ -2042,6 +2148,8 @@ DECLARE(TestIMAPConnection)
       TAG_DONE) == FALSE)
     {
       msn->useCount--;
+      data->guidedIMAPTest = NULL;
+      data->guidedIMAPServer = NULL;
       DoMethod(obj, METHOD(IMAPToGUI));
     }
 
@@ -2086,7 +2194,7 @@ DECLARE(SyncIMAPMailboxes)
   ENTER();
 
   DoMethod(data->LV_IMAP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &msn);
-  if(msn != NULL)
+  if(msn != NULL && msn->useCount == 0)
   {
     DoMethod(obj, METHOD(GUIToIMAP));
     EnsureIMAPServerID(msn);
@@ -2169,21 +2277,22 @@ DECLARE(SMTPToGUI)
   DoMethod(data->LV_SMTP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &msn);
 
   // make sure to disable GUI elements
-  if(msn == NULL)
+  if(msn == NULL || msn->useCount > 0)
     set(data->BT_SDEL, MUIA_Disabled, TRUE);
   else
     set(data->BT_SDEL, MUIA_Disabled, FALSE);
 
-  set(data->CH_SMTPENABLED, MUIA_Disabled, msn == NULL);
-  set(data->ST_SMTPDESC, MUIA_Disabled, msn == NULL);
-  set(data->ST_SMTPHOST, MUIA_Disabled, msn == NULL);
-  set(data->ST_SMTPPORT, MUIA_Disabled, msn == NULL);
-  set(data->BT_SMTPTEST, MUIA_Disabled, msn == NULL);
-  set(data->CY_SMTPAUTH, MUIA_Disabled, msn == NULL);
-  set(data->CH_SMTP8BIT, MUIA_Disabled, msn == NULL);
-  set(data->CY_SMTPSECURE, MUIA_Disabled, msn == NULL || G->sslCtx == NULL);
-  set(data->ST_SMTPAUTHUSER, MUIA_Disabled, msn == NULL || hasServerAuth(msn) == FALSE);
-  set(data->ST_SMTPAUTHPASS, MUIA_Disabled, msn == NULL || hasServerAuth(msn) == FALSE);
+  set(data->CH_SMTPENABLED, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->ST_SMTPDESC, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->ST_SMTPHOST, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->ST_SMTPPORT, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->BT_SMTPTEST, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->CY_SMTPAUTH, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->CH_SMTP8BIT, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->BT_SMTP_APPLY, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->CY_SMTPSECURE, MUIA_Disabled, msn == NULL || msn->useCount > 0 || G->sslCtx == NULL);
+  set(data->ST_SMTPAUTHUSER, MUIA_Disabled, msn == NULL || msn->useCount > 0 || hasServerAuth(msn) == FALSE);
+  set(data->ST_SMTPAUTHPASS, MUIA_Disabled, msn == NULL || msn->useCount > 0 || hasServerAuth(msn) == FALSE);
 
   if(msn != NULL)
   {
@@ -2460,7 +2569,7 @@ DECLARE(TestSMTPConnection)
     struct MailServerNode *msn = NULL;
 
     DoMethod(data->LV_SMTP, MUIM_NList_GetEntry, p, &msn);
-    if(msn != NULL)
+    if(msn != NULL && msn->useCount == 0)
     {
       struct UserIdentityNode *uin;
 
@@ -2474,9 +2583,11 @@ DECLARE(TestSMTPConnection)
 
         // mark the server as "in use" and try to establish a connection
         LockMailServer(msn);
-        msn->useCount++;
+        msn->useCount += 2;
 
-        set(data->BT_SMTPTEST, MUIA_Disabled, TRUE);
+        DoMethod(obj, METHOD(SMTPToGUI));
+        data->guidedSMTPTest = data->setupIdentity != NULL && data->setupSMTP ? data->setupIdentity : NULL;
+        data->guidedSMTPServer = data->guidedSMTPTest != NULL ? msn : NULL;
 
         if(DoAction(obj, TA_SendMails,
           TT_SendMails_UserIdentity, uin,
@@ -2486,8 +2597,10 @@ DECLARE(TestSMTPConnection)
         {
           // setting up the thread failed, revert all changes
           DeleteUserIdentity(uin);
-          msn->useCount--;
-          set(data->BT_SMTPTEST, MUIA_Disabled, FALSE);
+          msn->useCount -= 2;
+          data->guidedSMTPTest = NULL;
+          data->guidedSMTPServer = NULL;
+          DoMethod(obj, METHOD(SMTPToGUI));
         }
 
         // when the thread eventually terminates it will call the MUIM_ThreadFinished method
@@ -2554,7 +2667,7 @@ DECLARE(DeleteSMTPEntry)
 
   DoMethod(data->LV_SMTP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &msn);
 
-  if(msn != NULL)
+  if(msn != NULL && msn->useCount == 0)
   {
     struct UserIdentityNode *uin;
     struct MailServerNode *replacement;
@@ -2573,6 +2686,8 @@ DECLARE(DeleteSMTPEntry)
     FreeSysObject(ASOT_NODE, msn);
     set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Identities);
   }
+  else if(msn != NULL)
+    ER_NewError(tr(MSG_CO_CONFIG_IS_LOCKED));
 
   RETURN(0);
   return 0;

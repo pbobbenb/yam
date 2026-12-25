@@ -95,7 +95,7 @@ typedef long LONG;
 typedef unsigned long ULONG;
 typedef struct Object { intptr_t value[8]; } Object;
 struct MailServerNode {
-  int port, flags, downloadInterval, largeMailSizeLimit, preselection, notifyByRequester;
+  int port, flags, useCount, downloadInterval, largeMailSizeLimit, preselection, notifyByRequester;
   int notifyBySound, notifyByCommand, mailStoreFolderID;
   char description[64], hostname[64], username[64], password[64], notifySound[64], notifyCommand[64];
 };
@@ -180,6 +180,18 @@ BINDINGS
   assert(!data.NM_INTERVAL->value[MUIA_Disabled] && !data.ST_WARNSIZE->value[MUIA_Disabled]);
   assert(!data.PO_POP3_NOTIFY_SOUND->value[MUIA_Disabled] && !data.PO_POP3_NOTIFY_CMD->value[MUIA_Disabled]);
   assert(!data.ST_SMTPAUTHUSER->value[MUIA_Disabled] && !data.ST_SMTPAUTHPASS->value[MUIA_Disabled]);
+  server.useCount = 1;
+  POP3ToGUI(); SMTPToGUI();
+  assert(data.ST_POPHOST->value[MUIA_Disabled] && data.ST_SMTPHOST->value[MUIA_Disabled]);
+  assert(data.BT_POPTEST->value[MUIA_Disabled] && data.BT_SMTPTEST->value[MUIA_Disabled]);
+  assert(data.ST_POPDESC->value[MUIA_Disabled] && data.CH_INTERVAL->value[MUIA_Disabled]);
+  assert(data.NM_INTERVAL->value[MUIA_Disabled] && data.PO_POP3_NOTIFY_SOUND->value[MUIA_Disabled]);
+  assert(data.ST_SMTPDESC->value[MUIA_Disabled] && data.CH_SMTP8BIT->value[MUIA_Disabled]);
+  assert(data.BT_SMTP_APPLY->value[MUIA_Disabled]);
+  server.useCount = 0;
+  POP3ToGUI(); SMTPToGUI();
+  assert(!data.ST_POPHOST->value[MUIA_Disabled] && !data.ST_SMTPHOST->value[MUIA_Disabled]);
+  assert(!data.ST_POPDESC->value[MUIA_Disabled] && !data.ST_SMTPDESC->value[MUIA_Disabled]);
   selected = NULL; POP3ToGUI(); SMTPToGUI();
   assert(data.ST_POPHOST->value[MUIA_Disabled] && data.ST_SMTPHOST->value[MUIA_Disabled]);
   assert(data.NM_INTERVAL->value[MUIA_Disabled] && data.ST_SMTPAUTHUSER->value[MUIA_Disabled]);
@@ -1113,7 +1125,7 @@ enum { GUIToIMAP, GUIToPOP3, GUIToSMTP, MUIM_NList_GetEntry, MUIM_NList_GetPos,
        FinishIdentitySetup, CreateServer, RefreshIncomingSetup };
 enum { MUIA_ShowMe, MUIA_Group_ActivePage, MUIA_NList_Active, MUIA_Window_ActiveObject };
 enum { MSG_CO_SETUP_INCOMING_REQUIRED = 1, MSG_CO_SETUP_SMTP_REQUIRED, MSG_CO_SETUP_INCOMING_REMOVED,
-       MSG_YesNoReq2, MSG_CO_SETUP_SMTP_ASK };
+       MSG_YesNoReq2, MSG_CO_SETUP_SMTP_ASK, MSG_CO_CONFIG_IS_LOCKED };
 #define MSG_CO_CREATE_SERVER "Create new server..."
 #define MSG_CO_SETUP_SMTP_SELECT "Choose a server"
 #define MSG_OkayReq "OK"
@@ -1126,7 +1138,7 @@ enum { MSG_CO_SETUP_INCOMING_REQUIRED = 1, MSG_CO_SETUP_SMTP_REQUIRED, MSG_CO_SE
 #define MUIF_NONE 0
 struct MailServerNode {
   struct MailServerNode *next;
-  int type, id, auth;
+  int type, id, auth, useCount;
   char hostname[16], username[16], password[16], description[16];
 };
 struct UserIdentityNode { int incomingType, incomingServerID; struct MailServerNode *smtpServer; };
@@ -1136,9 +1148,9 @@ typedef struct { struct MailServerNode *selected; } Object;
 struct Data {
   struct UserIdentityNode *setupIdentity;
   BOOL setupSMTP;
-  Object *LV_IMAP, *LV_POP3, *LV_SMTP, *GR_SMTP_SETUP, *RG_SERVER_TABS, *ST_SMTPHOST;
+  Object *LV_IMAP, *LV_POP3, *LV_SMTP, *GR_SMTP_SETUP, *RG_SERVER_TABS, *ST_SMTPDESC;
 } state;
-struct Message { ULONG type; };
+struct Message { ULONG type, tested; };
 static int answer, prompts, cyclePrompts, finishes, creates, lastError;
 static struct MailServerNode *created;
 static ULONG cycleChoice;
@@ -1196,14 +1208,14 @@ static int DoMethod(Object *o, int method, ...) {
 '''
         main = r'''
 int main(void) {
-  struct MailServerNode imap = {NULL, MST_IMAP, 1, 0, "imap", "user", "", ""},
-    unrelated = {NULL, MST_IMAP, 2, 0, "imap", "user", "secret", ""},
-    alternative = {NULL, MST_SMTP, 5, 0, "other.smtp", "", "", ""},
-    smtp = {&alternative, MST_SMTP, 3, 1, "smtp", "user", "", ""},
-    blank = {NULL, MST_SMTP, 4, 0, "", "", "", ""};
+  struct MailServerNode imap = {NULL, MST_IMAP, 1, 0, 0, "imap", "user", "", ""},
+    unrelated = {NULL, MST_IMAP, 2, 0, 0, "imap", "user", "secret", ""},
+    alternative = {NULL, MST_SMTP, 5, 0, 0, "other.smtp", "", "", ""},
+    smtp = {&alternative, MST_SMTP, 3, 1, 0, "smtp", "user", "", ""},
+    blank = {NULL, MST_SMTP, 4, 0, 0, "", "", "", ""};
   Object imapList = {&unrelated}, smtpList = {NULL};
   struct UserIdentityNode target = {MST_IMAP, 1, NULL}, other = {MST_IMAP, 2, &smtp};
-  struct Message msg = {MST_IMAP};
+  struct Message msg = {MST_IMAP, 0};
   CE->imapServerList.first = &imap;
   state.LV_IMAP = &imapList;
   state.LV_SMTP = &smtpList;
@@ -1211,6 +1223,10 @@ int main(void) {
   ApplyIncomingSetup(&msg);
   assert(!lastError && !prompts && !state.setupSMTP);
   imapList.selected = &imap;
+  imap.useCount = 1;
+  ApplyIncomingSetup(&msg);
+  assert(lastError == MSG_CO_CONFIG_IS_LOCKED && !prompts);
+  imap.useCount = 0;
   ApplyIncomingSetup(&msg);
   assert(lastError == MSG_CO_SETUP_INCOMING_REQUIRED && !prompts);
   imap.password[0] = 'x';
@@ -1220,6 +1236,10 @@ int main(void) {
   created = &blank;
   ApplyIncomingSetup(&msg);
   assert(prompts == 2 && creates == 1 && state.setupSMTP && smtpList.selected == &blank && !cyclePrompts);
+  blank.useCount = 1;
+  ApplySMTPSetup(&msg);
+  assert(lastError == MSG_CO_CONFIG_IS_LOCKED && finishes == 1);
+  blank.useCount = 0;
   ApplySMTPSetup(&msg);
   assert(lastError == MSG_CO_SETUP_SMTP_REQUIRED && finishes == 1 && target.smtpServer == NULL);
   state.setupSMTP = 0;
@@ -1237,6 +1257,17 @@ int main(void) {
   strcpy(blank.hostname, "new.smtp");
   ApplySMTPSetup(&msg);
   assert(finishes == 3 && target.smtpServer == &blank && other.smtpServer == &smtp);
+  state.setupSMTP = 0;
+  CE->smtpServerList.first = NULL;
+  answer = 0;
+  imap.password[0] = '\0';
+  msg.tested = 1;
+  ApplyIncomingSetup(&msg);
+  assert(prompts == 3 && finishes == 4);
+  state.setupSMTP = 1;
+  blank.hostname[0] = '\0';
+  ApplySMTPSetup(&msg);
+  assert(finishes == 5 && target.smtpServer == &blank);
   return 0;
 }
 '''
@@ -1244,6 +1275,118 @@ int main(void) {
             path = pathlib.Path(tmp) / "server-setup.c"
             executable = pathlib.Path(tmp) / "server-setup"
             path.write_text(harness + matching + methods + main)
+            subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
+    def test_connection_completion_only_advances_matching_guided_setup(self):
+        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        start = source.index("\nOVERLOAD(MUIM_ThreadFinished)\n") + 1
+        end = source.index("/// DECLARE(POP3ToGUI)", start)
+        implementation = source[start:end]
+        harness = r'''
+#include <assert.h>
+#include <stdarg.h>
+#include <stddef.h>
+typedef unsigned long IPTR;
+enum { FALSE, TRUE };
+enum { MST_SMTP = 1, MST_POP3, MST_IMAP };
+enum { TA_ReceiveMails, TA_TestIMAPConnection, TA_SyncIMAPMailboxes, TA_SendMails };
+enum { TT_ReceiveMails_MailServer, TT_TestIMAPConnection_MailServer,
+       TT_SyncIMAPMailboxes_MailServer, TT_SendMails_UserIdentity };
+enum { MUIM_NList_GetEntry, POP3ToGUI, IMAPToGUI, SMTPToGUI, ApplyIncomingSetup, ApplySMTPSetup };
+enum { MUIA_Disabled, MUIA_ConfigWindow_VisiblePage, MUIA_Group_ActivePage };
+enum { cp_Servers = 1, MUIV_NList_GetEntry_Active = -1 };
+struct MailServerNode { int type, id, useCount; const char *hostname; };
+struct UserIdentityNode { int incomingType, incomingServerID; struct MailServerNode *smtpServer; };
+typedef struct Object { struct MailServerNode *selected; int value; } Object;
+struct Data {
+  struct UserIdentityNode *setupIdentity, *guidedPOPTest, *guidedIMAPTest, *guidedSMTPTest;
+  struct MailServerNode *guidedPOPServer, *guidedIMAPServer, *guidedSMTPServer;
+  int setupSMTP;
+  Object *BT_POPTEST, *BT_SMTPTEST, *LV_POP3, *LV_IMAP, *LV_SMTP, *RG_SERVER_TABS;
+};
+struct MUIP_ThreadFinished { int action, result; void *actionTags; };
+static struct Data *current;
+static Object window;
+static int incomingCalls, smtpCalls, lastType;
+#define GETDATA struct Data *data = current
+#define OVERLOAD(name) static int ThreadFinished(struct MUIP_ThreadFinished *msg)
+#define METHOD(name) name
+#define obj NULL
+#define _win(o) (&window)
+#define ENTER() ((void)0)
+#define RETURN(x) ((void)(x))
+#define MUI_Request(...) ((void)0)
+#define set(o, attr, val) ((void)(attr), (o)->value = (val))
+#define xget(o, attr) ((void)(attr), (o)->value)
+#define LockMailServer(s) ((void)(s))
+#define UnlockMailServer(s) ((void)(s))
+#define DeleteUserIdentity(i) ((void)(i))
+#define GetTagData(tag, fallback, tags) ((void)(tag), (void)(fallback), (IPTR)(tags))
+static int IsServerIdentity(struct MailServerNode *s, struct UserIdentityNode *i) {
+  return i && i->incomingType == s->type && i->incomingServerID == s->id;
+}
+static int DoMethod(Object *target, int method, ...) {
+  va_list args;
+  va_start(args, method);
+  if(method == MUIM_NList_GetEntry) {
+    (void)va_arg(args, int);
+    *va_arg(args, struct MailServerNode **) = target->selected;
+  } else if(method == ApplyIncomingSetup) {
+    lastType = va_arg(args, int);
+    assert(va_arg(args, int) == TRUE);
+    incomingCalls++;
+  } else if(method == ApplySMTPSetup) {
+    assert(va_arg(args, int) == TRUE);
+    smtpCalls++;
+  }
+  va_end(args);
+  return 0;
+}
+'''
+        main = r'''
+int main(void) {
+  struct MailServerNode imap = {MST_IMAP, 11, 10, "imap"}, pop = {MST_POP3, 12, 1, "pop"},
+                        smtp = {MST_SMTP, 13, 1, "smtp"}, other = {MST_IMAP, 14, 0, "other"};
+  struct UserIdentityNode identity = {MST_IMAP, 11, NULL}, testIdentity = {0, 0, &smtp};
+  Object popList = {&pop, 0}, imapList = {&imap, 0}, smtpList = {&smtp, 0},
+         tabs = {NULL, 0}, button = {NULL, 0};
+  struct Data data = {0};
+  struct MUIP_ThreadFinished msg = {TA_TestIMAPConnection, TRUE, &imap};
+  current = &data; window.value = cp_Servers;
+  data.LV_POP3 = &popList; data.LV_IMAP = &imapList; data.LV_SMTP = &smtpList;
+  data.RG_SERVER_TABS = &tabs; data.BT_POPTEST = data.BT_SMTPTEST = &button;
+  data.setupIdentity = data.guidedIMAPTest = &identity; data.guidedIMAPServer = &imap;
+  ThreadFinished(&msg);
+  assert(incomingCalls == 1 && lastType == MST_IMAP && !data.guidedIMAPTest);
+  data.guidedIMAPTest = &identity; data.guidedIMAPServer = &imap;
+  msg.result = FALSE; ThreadFinished(&msg); assert(incomingCalls == 1);
+  msg.result = TRUE; data.guidedIMAPTest = &identity; data.guidedIMAPServer = &imap;
+  imapList.selected = &other; ThreadFinished(&msg); assert(incomingCalls == 1);
+  imapList.selected = &imap; data.guidedIMAPTest = &identity; data.guidedIMAPServer = &imap;
+  window.value = 0; ThreadFinished(&msg); assert(incomingCalls == 1);
+  window.value = cp_Servers; identity.incomingType = MST_POP3; identity.incomingServerID = 12;
+  data.guidedPOPTest = &identity; data.guidedPOPServer = &pop; tabs.value = 1;
+  msg.action = TA_ReceiveMails; msg.actionTags = &pop; ThreadFinished(&msg);
+  assert(incomingCalls == 2 && lastType == MST_POP3 && pop.useCount == 0);
+  msg.action = TA_SendMails; msg.actionTags = &testIdentity; tabs.value = 2;
+  data.setupSMTP = TRUE;
+  data.guidedSMTPTest = &identity; data.guidedSMTPServer = &smtp;
+  ThreadFinished(&msg); assert(smtpCalls == 1 && smtp.useCount == 0);
+  data.guidedSMTPTest = &identity; data.guidedSMTPServer = &smtp;
+  smtp.useCount = 1;
+  smtpList.selected = &other; ThreadFinished(&msg); assert(smtpCalls == 1);
+  data.guidedSMTPTest = NULL; smtpList.selected = &smtp;
+  smtp.useCount = 1;
+  ThreadFinished(&msg); assert(smtpCalls == 1);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "setup-completion.c"
+            executable = pathlib.Path(tmp) / "setup-completion"
+            path.write_text(harness + implementation + main)
             subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
                             str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
@@ -1354,6 +1497,7 @@ int main(void) {
 #include <stdarg.h>
 typedef struct MailServerNode {
   struct MailServerNode *next;
+  int useCount;
 } Node;
 struct Node { int unused; };
 struct UserIdentityNode {
@@ -1363,7 +1507,7 @@ struct UserIdentityNode {
 struct Config { Node *smtpServerList; struct UserIdentityNode *userIdentityList; } config, *CE = &config;
 struct Data { void *LV_SMTP; } data;
 static Node *selected;
-static int freed, notified;
+static int freed, notified, errors;
 #define GETDATA struct Data *data = &data_storage
 static struct Data data_storage;
 #define DECLARE(name) static int name(void)
@@ -1377,6 +1521,9 @@ static struct Data data_storage;
 #define MUIA_ConfigPage_ConfigUpdate 4
 #define ASOT_NODE 0
 #define cp_Identities 0
+#define MSG_CO_CONFIG_IS_LOCKED 1
+#define tr(x) (x)
+#define ER_NewError(x) ((void)(x), errors++)
 #define obj NULL
 #define IterateList(list, type, var) for((var) = *(list); (var); (var) = (var)->next)
 static void DoMethod(void *list, int method, ...) {
@@ -1403,11 +1550,14 @@ static void set(void *object, int attr, int value) {
 '''
         main = r'''
 int main(void) {
-  Node keep = {NULL}, remove = {&keep};
+  Node keep = {NULL, 0}, remove = {&keep, 1};
   struct UserIdentityNode third = {NULL, NULL}, second = {&third, &keep}, first = {&second, &remove};
   CE->smtpServerList = &remove;
   CE->userIdentityList = &first;
   selected = &remove;
+  DeleteSMTPEntry();
+  assert(errors == 1 && CE->smtpServerList == &remove && freed == 0);
+  remove.useCount = 0;
   DeleteSMTPEntry();
   assert(CE->smtpServerList == &keep && freed == 1 && notified == 1);
   assert(first.smtpServer == &keep && second.smtpServer == &keep && third.smtpServer == NULL);

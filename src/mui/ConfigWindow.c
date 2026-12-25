@@ -113,6 +113,32 @@ static BOOL IMAPSettingsInUse(void)
   return FALSE;
 }
 
+static BOOL OtherServerSettingsInUse(void)
+{
+  struct MailServerNode *msn;
+
+  if(CE != NULL)
+  {
+    IterateList(&CE->pop3ServerList, struct MailServerNode *, msn)
+    {
+      if(msn->useCount > 0)
+      {
+        ER_NewError(tr(MSG_CO_CONFIG_IS_LOCKED));
+        return TRUE;
+      }
+    }
+    IterateList(&CE->smtpServerList, struct MailServerNode *, msn)
+    {
+      if(msn->useCount > 0)
+      {
+        ER_NewError(tr(MSG_CO_CONFIG_IS_LOCKED));
+        return TRUE;
+      }
+    }
+  }
+  return FALSE;
+}
+
 static BOOL IMAPAccountNeedsDiscovery(const struct Config *oldConfig, const struct MailServerNode *msn)
 {
   struct MailServerNode *old;
@@ -485,7 +511,7 @@ DECLARE(OpenConfig)
 
   ENTER();
 
-  if(IMAPSettingsInUse() == TRUE)
+  if(IMAPSettingsInUse() == TRUE || OtherServerSettingsInUse() == TRUE)
     return 0;
 
   if((frc = ReqFile(ASL_CONFIG, obj, tr(MSG_CO_Open), REQF_NONE, G->MA_MailDir, "")) != NULL)
@@ -518,7 +544,7 @@ DECLARE(SaveConfigAs) // ULONG savePrivateData
 
   ENTER();
 
-  if(IMAPSettingsInUse() == TRUE)
+  if(IMAPSettingsInUse() == TRUE || OtherServerSettingsInUse() == TRUE)
     return 0;
 
   if((frc = ReqFile(ASL_CONFIG, obj, msg->savePrivateData ? tr(MSG_CO_SaveAs) : tr(MSG_CO_SAVE_WITHOUT_PRIVATE_DATA), REQF_SAVEMODE, G->MA_MailDir, "")) != NULL)
@@ -556,7 +582,7 @@ DECLARE(ResetToDefault) // ULONG all
 
   ENTER();
 
-  if(IMAPSettingsInUse() == TRUE)
+  if(IMAPSettingsInUse() == TRUE || OtherServerSettingsInUse() == TRUE)
     return 0;
 
   if(msg->all == TRUE)
@@ -584,7 +610,7 @@ DECLARE(LastSaved)
 
   ENTER();
 
-  if(IMAPSettingsInUse() == TRUE)
+  if(IMAPSettingsInUse() == TRUE || OtherServerSettingsInUse() == TRUE)
     return 0;
 
   LoadConfig(CE, G->CO_PrefsFile);
@@ -607,7 +633,7 @@ DECLARE(Restore)
 
   ENTER();
 
-  if(IMAPSettingsInUse() == TRUE)
+  if(IMAPSettingsInUse() == TRUE || OtherServerSettingsInUse() == TRUE)
     return 0;
 
   ClearConfig(CE);
@@ -633,7 +659,7 @@ DECLARE(Close) // ULONG how
   {
     BOOL gotSemaphore = FALSE;
 
-    if(IMAPSettingsInUse() == TRUE)
+    if(IMAPSettingsInUse() == TRUE || OtherServerSettingsInUse() == TRUE)
       return 0;
 
     // If the configuration is to be used/save we must exclusively obtain the semaphore
