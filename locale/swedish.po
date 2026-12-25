@@ -11871,3 +11871,7 @@ msgstr "Mappvalen sparas men används inte ännu."
 msgctxt "MSG_CO_IMAP_FOLDER_WRONG_ACCOUNT (2647//)"
 msgid "Choose a mailbox belonging to this IMAP account."
 msgstr "Välj en brevlåda som tillhör detta IMAP-konto."
+
+msgctxt "MSG_CO_IMAP_SERVER_FOLDERS (2648//)"
+msgid "Server folders"
+msgstr "Servermappar"

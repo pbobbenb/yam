@@ -135,6 +135,28 @@ int main(void) {
                 r"Child, HSpace\(1\),\s*Child, GR_%s_SSLCERTWARNINGS = VGroup," % protocol,
             )
 
+    def test_imap_options_heading_precedes_polling(self):
+        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        imap = source[source.index("// IMAP account settings"):
+                      source.index("// Receive MailServer List (POP3)")]
+        self.assertRegex(
+            imap,
+            r"Child, HSpace\(1\),\s*Child, HBarT\(tr\(MSG_CO_IDENTITY_COMPOSE_OPTIONS\)\), End,"
+            r"\s*Child, HSpace\(1\),\s*Child, HGroup,\s*Child, CH_IMAPINTERVAL",
+        )
+        self.assertLess(imap.index("BT_IMAPTEST ="), imap.index("HBarT(tr(MSG_CO_IDENTITY_COMPOSE_OPTIONS))"))
+
+    def test_imap_server_folders_heading_follows_idle(self):
+        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        imap = source[source.index("// IMAP account settings"):
+                      source.index("// Receive MailServer List (POP3)")]
+        self.assertRegex(
+            imap,
+            r"MakeCheckGroup\(&CH_IMAPIDLE, tr\(MSG_CO_IMAP_IDLE\)\),\s*"
+            r"Child, HSpace\(1\),\s*Child, HBarT\(tr\(MSG_CO_IMAP_SERVER_FOLDERS\)\), End,\s*"
+            r"Child, HSpace\(1\),\s*Child, LLabel\(tr\(MSG_CO_IMAP_FOLDER_PENDING\)\)",
+        )
+
     def test_incoming_account_change_is_in_options_below_signature(self):
         source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
         start = source.index("Child, Label2(tr(MSG_CO_ACCOUNT_TYPE))")
