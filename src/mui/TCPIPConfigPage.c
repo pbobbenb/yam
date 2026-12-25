@@ -138,7 +138,6 @@ struct Data
   Object *ST_IMAPPORT;
   Object *LB_IMAPPORT;
   Object *BT_IMAPTEST;
-  Object *BT_IMAPSYNC;
   Object *CY_IMAPSECURE;
   Object *ST_IMAPUSER;
   Object *ST_IMAPPASS;
@@ -302,7 +301,6 @@ OVERLOAD(OM_NEW)
   Object *ST_IMAPPORT;
   Object *LB_IMAPPORT;
   Object *BT_IMAPTEST;
-  Object *BT_IMAPSYNC;
   Object *CY_IMAPSECURE;
   Object *ST_IMAPUSER;
   Object *ST_IMAPPASS;
@@ -448,11 +446,6 @@ OVERLOAD(OM_NEW)
                     Child, LB_IMAPPORT = LLabel2("143"),
                     Child, HSpace(0),
                   End,
-                  Child, HSpace(1),
-                  Child, HGroup,
-                    Child, BT_IMAPTEST = MakeButton(tr(MSG_CO_POP3_TEST_CONNECTION_SETTINGS)),
-                    Child, BT_IMAPSYNC = MakeButton(tr(MSG_CO_IMAP_SYNC_NOW)),
-                  End,
                   Child, Label2(tr(MSG_CO_POP_SECURITY)),
                   Child, CY_IMAPSECURE = MakeCycle(securePOP3Methods, tr(MSG_CO_POP_SECURITY)),
                   Child, Label2(tr(MSG_CO_POPUserID)),
@@ -461,10 +454,13 @@ OVERLOAD(OM_NEW)
                   Child, ST_IMAPPASS = MakePassString(tr(MSG_CO_Password)),
                   Child, HSpace(1),
                   Child, VGroup,
-                    Child, GR_IMAP_SETUP = HGroup,
-                      MUIA_ShowMe, FALSE,
+                    Child, HGroup,
                       Child, HSpace(0),
-                      Child, BT_IMAP_APPLY = MakeButton(tr(MSG_CO_SETUP_WITHOUT_TEST)),
+                      Child, BT_IMAPTEST = MakeButton(tr(MSG_CO_POP3_TEST_CONNECTION_SETTINGS)),
+                      Child, GR_IMAP_SETUP = HGroup,
+                        MUIA_ShowMe, FALSE,
+                        Child, BT_IMAP_APPLY = MakeButton(tr(MSG_CO_SETUP_WITHOUT_TEST)),
+                      End,
                       Child, HSpace(0),
                     End,
                   End,
@@ -924,7 +920,6 @@ OVERLOAD(OM_NEW)
     data->ST_IMAPPORT =               ST_IMAPPORT;
     data->LB_IMAPPORT =               LB_IMAPPORT;
     data->BT_IMAPTEST =               BT_IMAPTEST;
-    data->BT_IMAPSYNC =               BT_IMAPSYNC;
     data->CY_IMAPSECURE =             CY_IMAPSECURE;
     data->ST_IMAPUSER =               ST_IMAPUSER;
     data->ST_IMAPPASS =               ST_IMAPPASS;
@@ -1035,7 +1030,6 @@ OVERLOAD(OM_NEW)
     DoMethod(NM_IMAPINTERVAL,           MUIM_Notify, MUIA_Numeric_Value,    MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
     DoMethod(CY_IMAPSECURE,             MUIM_Notify, MUIA_Cycle_Active,     MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
     DoMethod(BT_IMAPTEST,               MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(TestIMAPConnection));
-    DoMethod(BT_IMAPSYNC,               MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(SyncIMAPMailboxes));
     DoMethod(BT_IADD,                   MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(AddIMAPEntry));
     DoMethod(BT_IDEL,                   MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(DeleteIMAPEntry));
 
@@ -2117,7 +2111,6 @@ DECLARE(IMAPToGUI)
     set(data->CH_IMAPIDLE, MUIA_Disabled, msn->useCount > 0);
     set(data->NM_IMAPINTERVAL, MUIA_Disabled, msn->useCount > 0 || hasServerDownloadPeriodically(msn) == FALSE);
     set(data->BT_IMAPTEST, MUIA_Disabled, msn->useCount > 0);
-    set(data->BT_IMAPSYNC, MUIA_Disabled, msn->useCount > 0);
     set(data->BT_IDEL, MUIA_Disabled, msn->useCount > 0);
   }
   else
@@ -2145,7 +2138,6 @@ DECLARE(IMAPToGUI)
     set(data->CH_IMAPIDLE, MUIA_Disabled, TRUE);
     set(data->NM_IMAPINTERVAL, MUIA_Disabled, TRUE);
     set(data->BT_IMAPTEST, MUIA_Disabled, TRUE);
-    set(data->BT_IMAPSYNC, MUIA_Disabled, TRUE);
     set(data->BT_IDEL, MUIA_Disabled, TRUE);
   }
   DoMethod(obj, METHOD(ShowSSLCertWarnings), data->GR_IMAP_VIRTROOT, data->GR_IMAP_SSLCERTWARNINGS, msn);

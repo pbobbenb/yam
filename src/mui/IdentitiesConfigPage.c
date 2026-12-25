@@ -286,7 +286,15 @@ OVERLOAD(OM_NEW)
               End,
 
               Child, HSpace(1),
-              Child, BT_CHANGE_INCOMING = MakeButton(tr(MSG_CO_CHANGE_INCOMING)),
+              Child, HBarT(tr(MSG_CO_INCOMING_ACCOUNT)), End,
+
+              Child, HSpace(1),
+              Child, HGroup,
+                MUIA_Group_Spacing, 0,
+                Child, HSpace(0),
+                Child, BT_CHANGE_INCOMING = MakeButton(tr(MSG_CO_CHANGE_INCOMING)),
+                Child, HSpace(0),
+              End,
 
               Child, Label2(tr(MSG_CO_SERVER_SMTP)),
               Child, CY_IDENTITY_MAILSERVER = MailServerChooserObject,

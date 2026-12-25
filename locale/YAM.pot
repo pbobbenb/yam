@@ -10222,3 +10222,7 @@ msgstr "The incoming server was removed. Choose an incoming server for this iden
 msgctxt "MSG_CO_SETUP_WITHOUT_TEST (2644//)"
 msgid "Continue without testing"
 msgstr "Continue without testing"
+
+msgctxt "MSG_CO_INCOMING_ACCOUNT (2645//)"
+msgid "Incoming account"
+msgstr "Incoming account"

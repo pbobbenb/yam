@@ -43,6 +43,32 @@ class ConfigUITest(unittest.TestCase):
                 r"Child, HSpace\(1\),\s*Child, GR_%s_SSLCERTWARNINGS = VGroup," % protocol,
             )
 
+    def test_incoming_account_change_is_separated_and_narrower(self):
+        source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        start = source.index("Child, Label2(tr(MSG_CO_ACCOUNT_TYPE))")
+        end = source.index("Child, Label2(tr(MSG_CO_SERVER_SMTP))", start)
+        incoming = source[start:end]
+        self.assertIn("Child, HBarT(tr(MSG_CO_INCOMING_ACCOUNT)), End", incoming)
+        self.assertLess(incoming.index("CY_INCOMING_SERVER"), incoming.index("MSG_CO_INCOMING_ACCOUNT"))
+        self.assertLess(incoming.index("MSG_CO_INCOMING_ACCOUNT"), incoming.index("BT_CHANGE_INCOMING"))
+        self.assertRegex(
+            incoming,
+            r"Child, HGroup,\s*MUIA_Group_Spacing, 0,\s*"
+            r"Child, HSpace\(0\),\s*Child, BT_CHANGE_INCOMING = MakeButton.*?,\s*"
+            r"Child, HSpace\(0\),\s*End",
+        )
+
+    def test_imap_test_and_offline_buttons_are_grouped_below_fields_without_sync_button(self):
+        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        imap = source[source.index("// IMAP account settings"):
+                      source.index("// Receive MailServer List (POP3)")]
+        self.assertNotIn("BT_IMAPSYNC", source)
+        self.assertNotIn("MakeButton(tr(MSG_CO_IMAP_SYNC_NOW))", imap)
+        self.assertLess(imap.index("ST_IMAPPASS = MakePassString"), imap.index("BT_IMAPTEST = MakeButton"))
+        self.assertLess(imap.index("BT_IMAPTEST = MakeButton"),
+                        imap.index("BT_IMAP_APPLY = MakeButton"))
+        self.assertIn("Child, GR_IMAP_SETUP = HGroup", imap)
+
     def test_smtp_server_list_is_outside_settings_scrollgroup(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
         smtp = source[source.index("// Send MailServer List (SMTP)"):

@@ -11859,3 +11859,7 @@ msgstr "Den inkommande servern togs bort. Välj en inkommande server för den h�
 msgctxt "MSG_CO_SETUP_WITHOUT_TEST (2644//)"
 msgid "Continue without testing"
 msgstr "Fortsätt utan att testa"
+
+msgctxt "MSG_CO_INCOMING_ACCOUNT (2645//)"
+msgid "Incoming account"
+msgstr "Inkommande konto"
