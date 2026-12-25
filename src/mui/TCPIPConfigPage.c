@@ -740,8 +740,9 @@ OVERLOAD(OM_NEW)
                   MUIA_Balance_Quiet, TRUE,
                 End,
 
-                Child, ScrollgroupObject,
+                Child, VGroup,
                   MUIA_HorizWeight, 70,
+                  Child, ScrollgroupObject,
                   MUIA_Scrollgroup_FreeHoriz, FALSE,
                   MUIA_Scrollgroup_AutoBars, TRUE,
                   MUIA_Scrollgroup_Contents, GR_SMTP_VIRTROOT = VGroupV,
@@ -792,12 +793,14 @@ OVERLOAD(OM_NEW)
                     Child, ST_SMTPAUTHPASS = MakePassString(tr(MSG_CO_SMTPPass)),
 
                     Child, HSpace(1),
-                    Child, GR_SMTP_SETUP = VGroup,
-                      MUIA_ShowMe, FALSE,
-                      Child, HGroup,
-                        Child, HSpace(0),
-                        Child, BT_SMTP_APPLY = MakeButton(tr(MSG_CO_SETUP_APPLY)),
-                        Child, HSpace(0),
+                    Child, VGroup,
+                      Child, GR_SMTP_SETUP = VGroup,
+                        MUIA_ShowMe, FALSE,
+                        Child, HGroup,
+                          Child, HSpace(0),
+                          Child, BT_SMTP_APPLY = MakeButton(tr(MSG_CO_SETUP_APPLY)),
+                          Child, HSpace(0),
+                        End,
                       End,
                     End,
 
@@ -821,6 +824,7 @@ OVERLOAD(OM_NEW)
 
                   End,
                   End,
+                End,
                 End,
           End,
 

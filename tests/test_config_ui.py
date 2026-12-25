@@ -54,8 +54,14 @@ class ConfigUITest(unittest.TestCase):
         self.assertLess(list_pos, divider_pos)
         self.assertLess(divider_pos, scroll_pos)
         self.assertLess(scroll_pos, settings_pos)
-        self.assertIn("MUIA_HorizWeight, 70", smtp[scroll_pos:settings_pos])
+        self.assertRegex(smtp[divider_pos:scroll_pos],
+                         r"Child, VGroup,\s*MUIA_HorizWeight, 70,")
         self.assertIn("Child, ST_SMTPDESC", smtp[settings_pos:])
+        self.assertRegex(
+            smtp,
+            r"Child, HSpace\(1\),\s*Child, VGroup,\s*"
+            r"Child, GR_SMTP_SETUP = VGroup,\s*MUIA_ShowMe, FALSE,",
+        )
 
     def test_server_tab_object_constructors_have_balanced_ends(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
