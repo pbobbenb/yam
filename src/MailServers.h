@@ -137,6 +137,9 @@ struct MailServerNode
   BOOL imapSyncPending;                  // [MST_IMAP]: IDLE change still requiring a sync
   BOOL imapSyncIncludesIdle;             // [MST_IMAP]: outstanding sync covers IDLE changes
   BOOL imapSyncRetry;                    // [MST_IMAP]: pending sync has a retry timer
+  int imapTrashFolderID;                 // [MST_IMAP]: reserved folder preferences; 0 means automatic
+  int imapJunkFolderID;
+  int imapArchiveFolderID;
 
   // mail server type specific flags
   unsigned int smtpFlags;                // [MST_SMTP]: runtime SMTP flags found during connection

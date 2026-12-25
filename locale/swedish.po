@@ -11863,3 +11863,11 @@ msgstr "Fortsätt utan att testa"
 msgctxt "MSG_CO_IMAP_RECONNECT_FOLDERS (2645//)"
 msgid "Existing IMAP folders match %s on %s:\n%s (account ID %08lx)\n\nReconnect these folders? Choose No to look for other matches or create new folders."
 msgstr "Befintliga IMAP-mappar matchar %s på %s:\n%s (konto-ID %08lx)\n\nÅteranslut dessa mappar? Välj Nej för att söka efter andra matchningar eller skapa nya mappar."
+
+msgctxt "MSG_CO_IMAP_FOLDER_PENDING (2646//)"
+msgid "Folder choices are saved but not used yet."
+msgstr "Mappvalen sparas men används inte ännu."
+
+msgctxt "MSG_CO_IMAP_FOLDER_WRONG_ACCOUNT (2647//)"
+msgid "Choose a mailbox belonging to this IMAP account."
+msgstr "Välj en brevlåda som tillhör detta IMAP-konto."

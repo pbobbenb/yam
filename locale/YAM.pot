@@ -10226,3 +10226,11 @@ msgstr "Continue without testing"
 msgctxt "MSG_CO_IMAP_RECONNECT_FOLDERS (2645//)"
 msgid "Existing IMAP folders match %s on %s:\n%s (account ID %08lx)\n\nReconnect these folders? Choose No to look for other matches or create new folders."
 msgstr "Existing IMAP folders match %s on %s:\n%s (account ID %08lx)\n\nReconnect these folders? Choose No to look for other matches or create new folders."
+
+msgctxt "MSG_CO_IMAP_FOLDER_PENDING (2646//)"
+msgid "Folder choices are saved but not used yet."
+msgstr "Folder choices are saved but not used yet."
+
+msgctxt "MSG_CO_IMAP_FOLDER_WRONG_ACCOUNT (2647//)"
+msgid "Choose a mailbox belonging to this IMAP account."
+msgstr "Choose a mailbox belonging to this IMAP account."

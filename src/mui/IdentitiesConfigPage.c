@@ -1220,21 +1220,16 @@ DECLARE(AddIdentityEntry)
   if((uin = CreateNewUserIdentity(CE)) != NULL)
   {
     uin->incomingType = MST_IMAP;
-    if(IsMinListEmpty(&CE->userIdentityList) == FALSE)
-      strlcpy(uin->description, tr(MSG_NewEntry), sizeof(uin->description));
-
     DoMethod(data->LV_IDENTITY, MUIM_NList_InsertSingle, uin, MUIV_NList_Insert_Bottom);
 
     // add the server to the list
     AddTail((struct List *)&CE->userIdentityList, (struct Node *)uin);
     set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Servers);
 
-    // set the new entry active and make sure that the email gadget will be
-    // set as the new active object of the window as that gadget will be used
-    // to automatically set the account name.
+    // Select the new entry and focus its description.
     set(data->LV_IDENTITY, MUIA_NList_Active, MUIV_List_Active_Bottom);
     DoMethod(obj, METHOD(IdentityToGUI));
-    set(_win(obj), MUIA_Window_ActiveObject, data->ST_IDENTITY_EMAIL);
+    DoMethod(obj, METHOD(FocusDescription));
   }
 
   RETURN(0);

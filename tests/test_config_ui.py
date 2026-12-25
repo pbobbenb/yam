@@ -11,6 +11,84 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class ConfigUITest(unittest.TestCase):
+    def test_imap_folder_selection_is_account_scoped_and_resettable(self):
+        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        start = source.index("\nDECLARE(IMAPFolderChanged) //") + 1
+        end = source.index("\n///", start)
+        implementation = source[start:end]
+        harness = r'''
+#include <assert.h>
+#include <string.h>
+typedef int BOOL;
+typedef struct Object { int value; } Object;
+#define FALSE 0
+#define TRUE 1
+#define SIZE_PATHFILE 128
+#define SIZE_NAME 64
+#define MUIA_FolderRequestPopup_FolderID 1
+#define MUIM_NList_GetEntry 2
+#define MUIV_NList_GetEntry_Active 0
+#define MSG_CO_IMAP_FOLDER_WRONG_ACCOUNT 1
+#define tr(x) (x)
+#define GETDATA struct Data *data = current
+#define DECLARE(name) static int name(struct Message *msg)
+#define obj NULL
+struct MailServerNode { int useCount, imapTrashFolderID, imapJunkFolderID, imapArchiveFolderID; };
+struct Folder { int group; char imapMailbox[32], imapAccountKey[32]; };
+struct Data { Object *LV_IMAP, *PO_IMAPTRASH, *PO_IMAPJUNK, *PO_IMAPARCHIVE; };
+struct Message { int role, automatic; };
+static struct Data *current;
+static struct MailServerNode *selected;
+static struct Folder folder;
+static struct { void *folders; } globals, *G = &globals;
+static int errors;
+#define isGroupFolder(f) ((f)->group)
+#define xget(o, attr) ((void)(attr), (o)->value)
+#define nnset(o, attr, val) ((void)(attr), (o)->value = (val))
+static void DoMethod(Object *o, int method, int index, struct MailServerNode **server) {
+  (void)o; (void)method; (void)index; *server = selected;
+}
+static struct Folder *FindFolderByID(void *list, int id) {
+  (void)list; return id == 12 ? &folder : NULL;
+}
+static void BuildIMAPFolderNames(struct MailServerNode *server, const char *mailbox,
+                                 char *key, size_t keySize, char *name, size_t nameSize) {
+  (void)server; (void)mailbox; (void)keySize; (void)nameSize;
+  strcpy(key, "account"); name[0] = 0;
+}
+static void ER_NewError(int message) { assert(message == 1); errors++; }
+'''
+        main = r'''
+int main(void) {
+  Object list = {0}, trash = {12}, junk = {12}, archive = {12};
+  struct Data data = {&list, &trash, &junk, &archive};
+  struct MailServerNode server = {0};
+  struct Message msg = {0, 0};
+  current = &data; selected = &server;
+  strcpy(folder.imapMailbox, "Trash"); strcpy(folder.imapAccountKey, "account");
+  IMAPFolderChanged(&msg); assert(server.imapTrashFolderID == 12 && !errors);
+  msg.role = 1; IMAPFolderChanged(&msg); assert(server.imapJunkFolderID == 12);
+  msg.role = 2; IMAPFolderChanged(&msg); assert(server.imapArchiveFolderID == 12);
+  strcpy(folder.imapAccountKey, "other");
+  archive.value = 12; IMAPFolderChanged(&msg);
+  assert(errors == 1 && server.imapArchiveFolderID == 12 && archive.value == 12);
+  archive.value = 0; IMAPFolderChanged(&msg);
+  assert(errors == 2 && archive.value == 12);
+  msg.automatic = TRUE; IMAPFolderChanged(&msg);
+  assert(!server.imapArchiveFolderID && !archive.value);
+  server.useCount = 1; msg.role = 0; IMAPFolderChanged(&msg);
+  assert(server.imapTrashFolderID == 12);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "imap-folder-selection.c"
+            executable = pathlib.Path(tmp) / "imap-folder-selection"
+            path.write_text(harness + implementation + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_signature_list_uses_full_width_add_remove_and_drag_sort(self):
         source = (ROOT / "src/mui/SignatureConfigPage.c").read_text()
         signature_list = (ROOT / "src/mui/SignatureList.c").read_text()
@@ -880,6 +958,9 @@ int main(void) {
                    page.index("\nDECLARE(DeleteIdentityEntry)\n")]
         self.assertLess(add.index("MUIV_List_Active_Bottom"),
                         add.index("METHOD(IdentityToGUI)"))
+        self.assertNotIn("strlcpy(uin->description, tr(MSG_NewEntry)", add)
+        self.assertLess(add.index("METHOD(IdentityToGUI)"),
+                        add.index("METHOD(FocusDescription)"))
 
     def test_save_with_missing_identity_keeps_edits_when_setup_is_requested(self):
         config = (ROOT / "src/Config.c").read_text()

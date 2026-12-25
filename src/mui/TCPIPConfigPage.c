@@ -42,6 +42,7 @@
 
 #include "YAM.h"
 #include "YAM_error.h"
+#include "YAM_folderconfig.h"
 
 #include "mui/AccountList.h"
 #include "mui/ConfigPage.h"
@@ -50,6 +51,7 @@
 #include "mui/FolderRequestPopup.h"
 
 #include "Config.h"
+#include "FolderList.h"
 #include "MailServers.h"
 #include "Requesters.h"
 #include "Threads.h"
@@ -57,6 +59,7 @@
 #include "UserIdentity.h"
 
 #include "tcp/ssl.h"
+#include "tcp/imap.h"
 
 #include "Debug.h"
 
@@ -143,6 +146,12 @@ struct Data
   Object *ST_IMAPPASS;
   Object *CH_IMAPINTERVAL;
   Object *CH_IMAPIDLE;
+  Object *PO_IMAPTRASH;
+  Object *PO_IMAPJUNK;
+  Object *PO_IMAPARCHIVE;
+  Object *BT_IMAPTRASHAUTO;
+  Object *BT_IMAPJUNKAUTO;
+  Object *BT_IMAPARCHIVEAUTO;
   Object *NM_IMAPINTERVAL;
   Object *GR_IMAP_SSLCERTWARNINGS;
   Object *BT_SADD;
@@ -306,6 +315,12 @@ OVERLOAD(OM_NEW)
   Object *ST_IMAPPASS;
   Object *CH_IMAPINTERVAL;
   Object *CH_IMAPIDLE;
+  Object *PO_IMAPTRASH;
+  Object *PO_IMAPJUNK;
+  Object *PO_IMAPARCHIVE;
+  Object *BT_IMAPTRASHAUTO;
+  Object *BT_IMAPJUNKAUTO;
+  Object *BT_IMAPARCHIVEAUTO;
   Object *NM_IMAPINTERVAL;
   Object *GR_IMAP_SSLCERTWARNINGS;
   Object *BT_SADD;
@@ -479,6 +494,23 @@ OVERLOAD(OM_NEW)
                   End,
                   Child, HSpace(1),
                   Child, MakeCheckGroup(&CH_IMAPIDLE, tr(MSG_CO_IMAP_IDLE)),
+                  Child, HSpace(1),
+                  Child, LLabel(tr(MSG_CO_IMAP_FOLDER_PENDING)),
+                  Child, Label2(tr(MSG_MA_TRASH)),
+                  Child, HGroup,
+                    Child, PO_IMAPTRASH = FolderRequestPopupObject, End,
+                    Child, BT_IMAPTRASHAUTO = MakeButton(tr(MSG_CO_SMTPAUTH_AUTO)),
+                  End,
+                  Child, Label2(tr(MSG_MA_SPAM)),
+                  Child, HGroup,
+                    Child, PO_IMAPJUNK = FolderRequestPopupObject, End,
+                    Child, BT_IMAPJUNKAUTO = MakeButton(tr(MSG_CO_SMTPAUTH_AUTO)),
+                  End,
+                  Child, Label2(tr(MSG_MA_ARCHIVE)),
+                  Child, HGroup,
+                    Child, PO_IMAPARCHIVE = FolderRequestPopupObject, End,
+                    Child, BT_IMAPARCHIVEAUTO = MakeButton(tr(MSG_CO_SMTPAUTH_AUTO)),
+                  End,
                   Child, HSpace(1),
                   Child, GR_IMAP_SSLCERTWARNINGS = VGroup,
                     Child, HSpace(0),
@@ -919,6 +951,12 @@ OVERLOAD(OM_NEW)
     data->ST_IMAPPASS =               ST_IMAPPASS;
     data->CH_IMAPINTERVAL =           CH_IMAPINTERVAL;
     data->CH_IMAPIDLE =               CH_IMAPIDLE;
+    data->PO_IMAPTRASH =              PO_IMAPTRASH;
+    data->PO_IMAPJUNK =               PO_IMAPJUNK;
+    data->PO_IMAPARCHIVE =            PO_IMAPARCHIVE;
+    data->BT_IMAPTRASHAUTO =          BT_IMAPTRASHAUTO;
+    data->BT_IMAPJUNKAUTO =           BT_IMAPJUNKAUTO;
+    data->BT_IMAPARCHIVEAUTO =        BT_IMAPARCHIVEAUTO;
     data->NM_IMAPINTERVAL =           NM_IMAPINTERVAL;
     data->GR_IMAP_SSLCERTWARNINGS =   GR_IMAP_SSLCERTWARNINGS;
     data->BT_SADD =                   BT_SADD;
@@ -1021,6 +1059,12 @@ OVERLOAD(OM_NEW)
     DoMethod(CH_IMAPENABLED,            MUIM_Notify, MUIA_Selected,         MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
     DoMethod(CH_IMAPINTERVAL,           MUIM_Notify, MUIA_Selected,         MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
     DoMethod(CH_IMAPIDLE,               MUIM_Notify, MUIA_Selected,         MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
+    DoMethod(PO_IMAPTRASH, MUIM_Notify, MUIA_FolderRequestPopup_FolderChanged, MUIV_EveryTime, obj, 3, METHOD(IMAPFolderChanged), 0, FALSE);
+    DoMethod(PO_IMAPJUNK, MUIM_Notify, MUIA_FolderRequestPopup_FolderChanged, MUIV_EveryTime, obj, 3, METHOD(IMAPFolderChanged), 1, FALSE);
+    DoMethod(PO_IMAPARCHIVE, MUIM_Notify, MUIA_FolderRequestPopup_FolderChanged, MUIV_EveryTime, obj, 3, METHOD(IMAPFolderChanged), 2, FALSE);
+    DoMethod(BT_IMAPTRASHAUTO, MUIM_Notify, MUIA_Pressed, FALSE, obj, 3, METHOD(IMAPFolderChanged), 0, TRUE);
+    DoMethod(BT_IMAPJUNKAUTO, MUIM_Notify, MUIA_Pressed, FALSE, obj, 3, METHOD(IMAPFolderChanged), 1, TRUE);
+    DoMethod(BT_IMAPARCHIVEAUTO, MUIM_Notify, MUIA_Pressed, FALSE, obj, 3, METHOD(IMAPFolderChanged), 2, TRUE);
     DoMethod(NM_IMAPINTERVAL,           MUIM_Notify, MUIA_Numeric_Value,    MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
     DoMethod(CY_IMAPSECURE,             MUIM_Notify, MUIA_Cycle_Active,     MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
     DoMethod(BT_IMAPTEST,               MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(TestIMAPConnection));
@@ -2086,6 +2130,9 @@ DECLARE(IMAPToGUI)
     nnset(data->ST_IMAPPASS, MUIA_String_Contents, msn->password);
     nnset(data->CH_IMAPINTERVAL, MUIA_Selected, hasServerDownloadPeriodically(msn));
     nnset(data->CH_IMAPIDLE, MUIA_Selected, hasServerIMAPIdle(msn));
+    nnset(data->PO_IMAPTRASH, MUIA_FolderRequestPopup_FolderID, msn->imapTrashFolderID);
+    nnset(data->PO_IMAPJUNK, MUIA_FolderRequestPopup_FolderID, msn->imapJunkFolderID);
+    nnset(data->PO_IMAPARCHIVE, MUIA_FolderRequestPopup_FolderID, msn->imapArchiveFolderID);
     nnset(data->NM_IMAPINTERVAL, MUIA_Numeric_Value, msn->downloadInterval);
     nnset(data->LB_IMAPPORT, MUIA_Text_Contents, hasServerSSL(msn) ? "993" : "143");
     xset(data->CY_IMAPSECURE, MUIA_NoNotify, TRUE,
@@ -2114,6 +2161,9 @@ DECLARE(IMAPToGUI)
     nnset(data->ST_IMAPPASS, MUIA_String_Contents, "");
     nnset(data->CH_IMAPINTERVAL, MUIA_Selected, FALSE);
     nnset(data->CH_IMAPIDLE, MUIA_Selected, FALSE);
+    nnset(data->PO_IMAPTRASH, MUIA_FolderRequestPopup_FolderID, 0);
+    nnset(data->PO_IMAPJUNK, MUIA_FolderRequestPopup_FolderID, 0);
+    nnset(data->PO_IMAPARCHIVE, MUIA_FolderRequestPopup_FolderID, 0);
     nnset(data->NM_IMAPINTERVAL, MUIA_Numeric_Value, DOWNLOAD_INTERVAL_DEFAULT);
     nnset(data->LB_IMAPPORT, MUIA_Text_Contents, "143");
     xset(data->CY_IMAPSECURE, MUIA_NoNotify, TRUE,
@@ -2131,12 +2181,61 @@ DECLARE(IMAPToGUI)
     set(data->BT_IMAPTEST, MUIA_Disabled, TRUE);
     set(data->BT_IDEL, MUIA_Disabled, TRUE);
   }
+  set(data->PO_IMAPTRASH, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->PO_IMAPJUNK, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->PO_IMAPARCHIVE, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->BT_IMAPTRASHAUTO, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->BT_IMAPJUNKAUTO, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->BT_IMAPARCHIVEAUTO, MUIA_Disabled, msn == NULL || msn->useCount > 0);
   DoMethod(obj, METHOD(ShowSSLCertWarnings), data->GR_IMAP_VIRTROOT, data->GR_IMAP_SSLCERTWARNINGS, msn);
   RefreshServerInfo(data->LV_IMAP, data->TX_IMAP_IDENTITIES, data->TX_IMAP_PORT, data->TX_IMAP_SECURITY,
                     data->imapIdentityText, sizeof(data->imapIdentityText), data->imapPortText, sizeof(data->imapPortText), CE);
   DoMethod(obj, METHOD(RefreshIncomingSetup));
 
   RETURN(0);
+  return 0;
+}
+
+///
+/// DECLARE(IMAPFolderChanged)
+DECLARE(IMAPFolderChanged) // ULONG role, BOOL automatic
+{
+  GETDATA;
+  struct MailServerNode *msn = NULL;
+  struct Folder *folder;
+  Object *popup;
+  int *folderID;
+  int selected;
+  char key[SIZE_PATHFILE], name[SIZE_NAME];
+
+  DoMethod(data->LV_IMAP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &msn);
+  if(msn == NULL || msn->useCount > 0)
+    return 0;
+
+  switch(msg->role)
+  {
+    case 0: popup = data->PO_IMAPTRASH; folderID = &msn->imapTrashFolderID; break;
+    case 1: popup = data->PO_IMAPJUNK; folderID = &msn->imapJunkFolderID; break;
+    case 2: popup = data->PO_IMAPARCHIVE; folderID = &msn->imapArchiveFolderID; break;
+    default: return 0;
+  }
+
+  selected = msg->automatic ? 0 : xget(popup, MUIA_FolderRequestPopup_FolderID);
+  if(!msg->automatic)
+  {
+    folder = selected != 0 ? FindFolderByID(G->folders, selected) : NULL;
+    BuildIMAPFolderNames(msn, "", key, sizeof(key), name, sizeof(name));
+    if(folder == NULL || isGroupFolder(folder) || folder->imapMailbox[0] == '\0' ||
+       strcmp(folder->imapAccountKey, key) != 0)
+    {
+      ER_NewError(tr(MSG_CO_IMAP_FOLDER_WRONG_ACCOUNT));
+      nnset(popup, MUIA_FolderRequestPopup_FolderID, *folderID);
+      return 0;
+    }
+  }
+  *folderID = selected;
+  if(msg->automatic)
+    nnset(popup, MUIA_FolderRequestPopup_FolderID, 0);
   return 0;
 }
 

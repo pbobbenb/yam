@@ -334,7 +334,11 @@ static BOOL CompareMailServerNodes(const struct Node *n1, const struct Node *n2)
       // the smtpFlags field will be modified during a connection but it is never
       // saved to a configuration file
     }
-    else if(msn1->type == MST_IMAP && msn1->downloadInterval != msn2->downloadInterval)
+    else if(msn1->type == MST_IMAP &&
+            (msn1->downloadInterval != msn2->downloadInterval ||
+             msn1->imapTrashFolderID != msn2->imapTrashFolderID ||
+             msn1->imapJunkFolderID != msn2->imapJunkFolderID ||
+             msn1->imapArchiveFolderID != msn2->imapArchiveFolderID))
       equal = FALSE;
   }
 
