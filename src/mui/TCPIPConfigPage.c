@@ -691,12 +691,7 @@ OVERLOAD(OM_NEW)
         End,
 
           // Send MailServer List (SMTP)
-          Child, ScrollgroupObject,
-            MUIA_Scrollgroup_FreeHoriz, FALSE,
-            MUIA_Scrollgroup_AutoBars, TRUE,
-            MUIA_Scrollgroup_Contents, GR_SMTP_VIRTROOT = VGroupV,
-
-              Child, HGroup,
+          Child, HGroup,
                 GroupSpacing(0),
                 Child, VGroup,
                   MUIA_HorizWeight, 30,
@@ -745,9 +740,11 @@ OVERLOAD(OM_NEW)
                   MUIA_Balance_Quiet, TRUE,
                 End,
 
-                Child, VGroup,
+                Child, ScrollgroupObject,
                   MUIA_HorizWeight, 70,
-
+                  MUIA_Scrollgroup_FreeHoriz, FALSE,
+                  MUIA_Scrollgroup_AutoBars, TRUE,
+                  MUIA_Scrollgroup_Contents, GR_SMTP_VIRTROOT = VGroupV,
                   Child, ColGroup(2), GroupFrameT(tr(MSG_CO_SMTP_SERVERSETTINGS)),
 
                     Child, HSpace(1),
@@ -823,8 +820,8 @@ OVERLOAD(OM_NEW)
                     Child, HVSpace,
 
                   End,
+                  End,
                 End,
-              End,
           End,
         End,
 
@@ -1802,11 +1799,9 @@ DECLARE(AddPOP3Entry)
     // add the server to the list
     AddTail((struct List *)&CE->pop3ServerList, (struct Node *)msn);
 
-    // set the new entry active and make sure that the host gadget will be
-    // set as the new active object of the window as that gadget will be used
-    // to automatically set the account name.
+    // set the new entry active and focus its description.
     set(data->LV_POP3, MUIA_NList_Active, MUIV_List_Active_Bottom);
-    set(_win(obj), MUIA_Window_ActiveObject, data->ST_POPHOST);
+    set(_win(obj), MUIA_Window_ActiveObject, data->ST_POPDESC);
   }
 
   RETURN(0);
@@ -2123,12 +2118,11 @@ DECLARE(AddIMAPEntry)
 
   if((msn = CreateNewMailServer(MST_IMAP, CE, FALSE)) != NULL)
   {
-    strlcpy(msn->description, tr(MSG_NewEntry), sizeof(msn->description));
     EnsureIMAPServerID(msn);
     DoMethod(data->LV_IMAP, MUIM_NList_InsertSingle, msn, MUIV_NList_Insert_Bottom);
     AddTail((struct List *)&CE->imapServerList, (struct Node *)msn);
     set(data->LV_IMAP, MUIA_NList_Active, MUIV_List_Active_Bottom);
-    set(_win(obj), MUIA_Window_ActiveObject, data->ST_IMAPHOST);
+    set(_win(obj), MUIA_Window_ActiveObject, data->ST_IMAPDESC);
   }
 
   RETURN(0);
@@ -2535,12 +2529,10 @@ DECLARE(AddSMTPEntry)
     // add the server to the list
     AddTail((struct List *)&CE->smtpServerList, (struct Node *)msn);
 
-    // set the new entry active and make sure that the host gadget will be
-    // set as the new active object of the window as that gadget will be used
-    // to automatically set the account name.
+    // set the new entry active and focus its description.
     set(data->LV_SMTP, MUIA_NList_Active, MUIV_List_Active_Bottom);
     set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Identities);
-    set(_win(obj), MUIA_Window_ActiveObject, data->ST_SMTPHOST);
+    set(_win(obj), MUIA_Window_ActiveObject, data->ST_SMTPDESC);
   }
 
   RETURN(0);

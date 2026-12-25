@@ -43,6 +43,20 @@ class ConfigUITest(unittest.TestCase):
                 r"Child, HSpace\(1\),\s*Child, GR_%s_SSLCERTWARNINGS = VGroup," % protocol,
             )
 
+    def test_smtp_server_list_is_outside_settings_scrollgroup(self):
+        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        smtp = source[source.index("// Send MailServer List (SMTP)"):
+                      source.index("TAG_MORE, inittags(msg)")]
+        list_pos = smtp.index("LV_SMTP = AccountListObject")
+        divider_pos = smtp.index("Child, NBalanceObject")
+        scroll_pos = smtp.index("Child, ScrollgroupObject")
+        settings_pos = smtp.index("GR_SMTP_VIRTROOT = VGroupV")
+        self.assertLess(list_pos, divider_pos)
+        self.assertLess(divider_pos, scroll_pos)
+        self.assertLess(scroll_pos, settings_pos)
+        self.assertIn("MUIA_HorizWeight, 70", smtp[scroll_pos:settings_pos])
+        self.assertIn("Child, ST_SMTPDESC", smtp[settings_pos:])
+
     def test_pop3_and_smtp_empty_and_selected_forms(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
         pop = source[source.index("\nDECLARE(POP3ToGUI)\n") + 1:source.index("/// DECLARE(GUIToPOP3)")]
@@ -1284,6 +1298,28 @@ int main(void) {
                 check=True,
             )
             subprocess.run([str(executable)], check=True)
+
+    def test_new_servers_focus_description_and_imap_description_starts_empty(self):
+        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        expectations = (
+            ("AddPOP3Entry", "data->ST_POPDESC"),
+            ("AddIMAPEntry", "data->ST_IMAPDESC"),
+            ("AddSMTPEntry", "data->ST_SMTPDESC"),
+        )
+        for method, description in expectations:
+            start = source.index("DECLARE(%s)" % method)
+            end = source.index("\n///", start)
+            implementation = source[start:end]
+            with self.subTest(method=method):
+                self.assertIn(
+                    "set(_win(obj), MUIA_Window_ActiveObject, %s);" % description,
+                    implementation,
+                )
+                if method == "AddIMAPEntry":
+                    self.assertNotIn(
+                        "strlcpy(msn->description, tr(MSG_NewEntry)",
+                        implementation,
+                    )
 
     def test_deleting_smtp_server_reassigns_linked_identities(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
