@@ -578,9 +578,6 @@ OVERLOAD(OM_NEW)
                   End,
 
                   Child, HSpace(1),
-                  Child, BT_POPTEST = MakeButton(tr(MSG_CO_POP3_TEST_CONNECTION_SETTINGS)),
-
-                  Child, HSpace(1),
                   Child, HBarT(tr(MSG_CO_POP_SECURITYAUTH)), End,
 
                   Child, Label2(tr(MSG_CO_POP_SECURITY)),
@@ -595,13 +592,14 @@ OVERLOAD(OM_NEW)
                   Child, Label2(tr(MSG_CO_Password)),
                   Child, ST_PASSWD = MakePassString(tr(MSG_CO_Password)),
                   Child, HSpace(1),
-                  Child, VGroup,
+                  Child, HGroup,
+                    Child, HSpace(0),
+                    Child, BT_POPTEST = MakeButton(tr(MSG_CO_POP3_TEST_CONNECTION_SETTINGS)),
                     Child, GR_POP3_SETUP = HGroup,
                       MUIA_ShowMe, FALSE,
-                      Child, HSpace(0),
                       Child, BT_POP3_APPLY = MakeButton(tr(MSG_CO_SETUP_WITHOUT_TEST)),
-                      Child, HSpace(0),
                     End,
+                    Child, HSpace(0),
                   End,
 
                   Child, HSpace(1),
@@ -791,9 +789,6 @@ OVERLOAD(OM_NEW)
                     End,
 
                     Child, HSpace(1),
-                    Child, BT_SMTPTEST = MakeButton(tr(MSG_CO_SMTP_TEST_CONNECTION_SETTINGS)),
-
-                    Child, HSpace(1),
                     Child, HBarT(tr(MSG_CO_SMTP_SECURITYAUTH)), End,
 
                     Child, Label2(tr(MSG_CO_SMTP_SECURITY)),
@@ -809,15 +804,14 @@ OVERLOAD(OM_NEW)
                     Child, ST_SMTPAUTHPASS = MakePassString(tr(MSG_CO_SMTPPass)),
 
                     Child, HSpace(1),
-                    Child, VGroup,
-                      Child, GR_SMTP_SETUP = VGroup,
+                    Child, HGroup,
+                      Child, HSpace(0),
+                      Child, BT_SMTPTEST = MakeButton(tr(MSG_CO_SMTP_TEST_CONNECTION_SETTINGS)),
+                      Child, GR_SMTP_SETUP = HGroup,
                         MUIA_ShowMe, FALSE,
-                        Child, HGroup,
-                          Child, HSpace(0),
-                          Child, BT_SMTP_APPLY = MakeButton(tr(MSG_CO_SETUP_WITHOUT_TEST)),
-                          Child, HSpace(0),
-                        End,
+                        Child, BT_SMTP_APPLY = MakeButton(tr(MSG_CO_SETUP_WITHOUT_TEST)),
                       End,
+                      Child, HSpace(0),
                     End,
 
                     Child, HSpace(1),

@@ -43,14 +43,15 @@ class ConfigUITest(unittest.TestCase):
                 r"Child, HSpace\(1\),\s*Child, GR_%s_SSLCERTWARNINGS = VGroup," % protocol,
             )
 
-    def test_incoming_account_change_is_separated_and_narrower(self):
+    def test_incoming_account_change_is_in_options_below_signature(self):
         source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
         start = source.index("Child, Label2(tr(MSG_CO_ACCOUNT_TYPE))")
-        end = source.index("Child, Label2(tr(MSG_CO_SERVER_SMTP))", start)
+        end = source.index("Child, HVSpace,\n              Child, HVSpace", start)
         incoming = source[start:end]
-        self.assertIn("Child, HBarT(tr(MSG_CO_INCOMING_ACCOUNT)), End", incoming)
-        self.assertLess(incoming.index("CY_INCOMING_SERVER"), incoming.index("MSG_CO_INCOMING_ACCOUNT"))
-        self.assertLess(incoming.index("MSG_CO_INCOMING_ACCOUNT"), incoming.index("BT_CHANGE_INCOMING"))
+        self.assertNotIn("MSG_CO_INCOMING_ACCOUNT", source)
+        self.assertIn("Child, HBarT(tr(MSG_CO_IDENTITY_COMPOSE_OPTIONS)), End", incoming)
+        self.assertLess(incoming.index("CY_IDENTITY_SIGNATURE"), incoming.index("MSG_CO_IDENTITY_COMPOSE_OPTIONS"))
+        self.assertLess(incoming.index("MSG_CO_IDENTITY_COMPOSE_OPTIONS"), incoming.index("BT_CHANGE_INCOMING"))
         self.assertRegex(
             incoming,
             r"Child, HGroup,\s*MUIA_Group_Spacing, 0,\s*"
@@ -58,16 +59,26 @@ class ConfigUITest(unittest.TestCase):
             r"Child, HSpace\(0\),\s*End",
         )
 
-    def test_imap_test_and_offline_buttons_are_grouped_below_fields_without_sync_button(self):
+    def test_connection_and_offline_buttons_are_below_fields_on_all_protocols(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
         imap = source[source.index("// IMAP account settings"):
                       source.index("// Receive MailServer List (POP3)")]
         self.assertNotIn("BT_IMAPSYNC", source)
         self.assertNotIn("MakeButton(tr(MSG_CO_IMAP_SYNC_NOW))", imap)
-        self.assertLess(imap.index("ST_IMAPPASS = MakePassString"), imap.index("BT_IMAPTEST = MakeButton"))
-        self.assertLess(imap.index("BT_IMAPTEST = MakeButton"),
-                        imap.index("BT_IMAP_APPLY = MakeButton"))
-        self.assertIn("Child, GR_IMAP_SETUP = HGroup", imap)
+        protocols = (
+            (imap, "ST_IMAPPASS = MakePassString", "BT_IMAPTEST = MakeButton", "BT_IMAP_APPLY = MakeButton"),
+            (source[source.index("// Receive MailServer List (POP3)"):
+                    source.index("// Send MailServer List (SMTP)")],
+             "ST_PASSWD = MakePassString", "BT_POPTEST = MakeButton", "BT_POP3_APPLY = MakeButton"),
+            (source[source.index("// Send MailServer List (SMTP)"):
+                    source.index("TAG_MORE, inittags(msg)")],
+             "ST_SMTPAUTHPASS = MakePassString", "BT_SMTPTEST = MakeButton", "BT_SMTP_APPLY = MakeButton"),
+        )
+        for protocol, password, test_button, offline_button in protocols:
+            with self.subTest(protocol=test_button):
+                self.assertLess(protocol.index(password), protocol.index(test_button))
+                self.assertLess(protocol.index(test_button), protocol.index(offline_button))
+                self.assertIn("Child, GR_", protocol[protocol.index(test_button):protocol.index(offline_button) + len(offline_button)])
 
     def test_smtp_server_list_is_outside_settings_scrollgroup(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
@@ -85,8 +96,10 @@ class ConfigUITest(unittest.TestCase):
         self.assertIn("Child, ST_SMTPDESC", smtp[settings_pos:])
         self.assertRegex(
             smtp,
-            r"Child, HSpace\(1\),\s*Child, VGroup,\s*"
-            r"Child, GR_SMTP_SETUP = VGroup,\s*MUIA_ShowMe, FALSE,",
+            r"Child, ST_SMTPAUTHPASS = MakePassString[\s\S]*?"
+            r"Child, HSpace\(1\),\s*Child, HGroup,\s*"
+            r"Child, HSpace\(0\),\s*Child, BT_SMTPTEST = MakeButton.*?,\s*"
+            r"Child, GR_SMTP_SETUP = HGroup,\s*MUIA_ShowMe, FALSE,",
         )
 
     def test_server_tab_object_constructors_have_balanced_ends(self):
