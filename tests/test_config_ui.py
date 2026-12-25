@@ -1757,7 +1757,7 @@ int main(void) {
             )
             subprocess.run([str(executable)], check=True)
 
-    def test_new_servers_focus_description_and_imap_description_starts_empty(self):
+    def test_new_servers_focus_description_and_description_starts_empty(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
         expectations = (
             ("AddPOP3Entry", "data->ST_POPDESC"),
@@ -1773,11 +1773,10 @@ int main(void) {
                     "set(_win(obj), MUIA_Window_ActiveObject, %s);" % description,
                     implementation,
                 )
-                if method == "AddIMAPEntry":
-                    self.assertNotIn(
-                        "strlcpy(msn->description, tr(MSG_NewEntry)",
-                        implementation,
-                    )
+                self.assertNotIn(
+                    "strlcpy(msn->description, tr(MSG_NewEntry)",
+                    implementation,
+                )
 
     def test_deleting_smtp_server_reassigns_linked_identities(self):
         source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()

@@ -2018,9 +2018,6 @@ DECLARE(AddPOP3Entry)
 
   if((msn = CreateNewMailServer(MST_POP3, CE, IsMinListEmpty(&CE->pop3ServerList))) != NULL)
   {
-    if(IsMinListEmpty(&CE->pop3ServerList) == FALSE)
-      strlcpy(msn->description, tr(MSG_NewEntry), sizeof(msn->description));
-
     DoMethod(data->LV_POP3, MUIM_NList_InsertSingle, msn, MUIV_NList_Insert_Bottom);
 
     // add the server to the list
@@ -2747,9 +2744,7 @@ DECLARE(AddSMTPEntry)
 
   if((msn = CreateNewMailServer(MST_SMTP, CE, IsMinListEmpty(&CE->smtpServerList))) != NULL)
   {
-    if(IsMinListEmpty(&CE->smtpServerList) == FALSE)
-      strlcpy(msn->description, tr(MSG_NewEntry), sizeof(msn->description));
-    else if(data->setupIdentity == NULL)
+    if(IsMinListEmpty(&CE->smtpServerList) == TRUE && data->setupIdentity == NULL)
     {
       struct UserIdentityNode *uin;
 
