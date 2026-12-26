@@ -55,7 +55,7 @@
 #include "mui/SignatureConfigPage.h"
 #include "mui/SpamConfigPage.h"
 #include "mui/StartupQuitConfigPage.h"
-#include "mui/TCPIPConfigPage.h"
+#include "mui/EmailServersConfigPage.h"
 #include "mui/UpdateConfigPage.h"
 #include "mui/WriteConfigPage.h"
 #include "mui/YAMApplication.h"
@@ -371,7 +371,7 @@ OVERLOAD(OM_NEW)
           NoFrame,
           MUIA_Group_ActivePage, 0,
           Child, PG_PAGES[cp_Identities]   = IdentitiesConfigPageObject, End,
-          Child, PG_PAGES[cp_Servers]      = TCPIPConfigPageObject, End,
+          Child, PG_PAGES[cp_Servers]      = EmailServersConfigPageObject, End,
           Child, PG_PAGES[cp_Filters   ]   = FiltersConfigPageObject, End,
           Child, PG_PAGES[cp_Spam]         = SpamConfigPageObject, End,
           Child, PG_PAGES[cp_Read]         = ReadConfigPageObject, End,

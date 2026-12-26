@@ -11,7 +11,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 class IMAPIdleAccountingTest(unittest.TestCase):
     def test_idle_checkbox_uses_localization_catalog(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         catalog = (ROOT / "locale/YAM.pot").read_text()
 
         self.assertIn('MakeCheckGroup(&CH_IMAPIDLE, tr(MSG_CO_IMAP_IDLE))', source)

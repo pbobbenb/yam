@@ -549,7 +549,7 @@ MUIOBJS = \
 	SplashWindow.o \
 	StartupQuitConfigPage.o \
 	StringRequestWindow.o \
-	TCPIPConfigPage.o \
+	EmailServersConfigPage.o \
 	ThemeList.o \
 	ThemeListGroup.o \
 	TransferControlGroup.o \

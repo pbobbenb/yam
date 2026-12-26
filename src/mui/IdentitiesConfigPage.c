@@ -49,7 +49,7 @@
 #include "mui/MailServerChooser.h"
 #include "mui/PGPKeyPopup.h"
 #include "mui/SignatureChooser.h"
-#include "mui/TCPIPConfigPage.h"
+#include "mui/EmailServersConfigPage.h"
 
 #include "Config.h"
 #include "FolderList.h"
@@ -959,7 +959,7 @@ DECLARE(IncomingServerChanged)
   {
     DoMethod(_win(obj), MUIM_ConfigWindow_ChangePage, cp_Servers);
     serverPage = (Object *)xget(_win(obj), MUIA_ConfigWindow_ServerPage);
-    DoMethod(serverPage, MUIM_TCPIPConfigPage_CreateServer, type, &server);
+    DoMethod(serverPage, MUIM_EmailServersConfigPage_CreateServer, type, &server);
     if(server == NULL)
     {
       DoMethod(obj, METHOD(IdentityToGUI));
@@ -973,7 +973,7 @@ DECLARE(IncomingServerChanged)
   uin->incomingType = type;
   uin->incomingServerID = server != NULL ? server->id : 0;
   if(serverPage != NULL)
-    DoMethod(serverPage, MUIM_TCPIPConfigPage_BeginIdentitySetup, uin);
+    DoMethod(serverPage, MUIM_EmailServersConfigPage_BeginIdentitySetup, uin);
   set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Servers);
   DoMethod(obj, METHOD(IdentityToGUI));
   return 0;
@@ -998,7 +998,7 @@ DECLARE(SMTPServerChanged)
 
     DoMethod(_win(obj), MUIM_ConfigWindow_ChangePage, cp_Servers);
     serverPage = (Object *)xget(_win(obj), MUIA_ConfigWindow_ServerPage);
-    DoMethod(serverPage, MUIM_TCPIPConfigPage_CreateServer, MST_SMTP, &server);
+    DoMethod(serverPage, MUIM_EmailServersConfigPage_CreateServer, MST_SMTP, &server);
     if(server == NULL)
     {
       DoMethod(obj, METHOD(IdentityToGUI));

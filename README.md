@@ -30,7 +30,7 @@ the MUI-based user interface allowed to implement functionality which are common
 * Multiuser support. Optionally, address books and other configuration files can be shared.
 * New identities default to IMAP. Select a POP3 or IMAP server and an SMTP server for each identity, or create a server from either selector. Incoming server assignments do not change which accounts receive mail. Existing identities start without an incoming server assigned.
   Once settings are applied, an identity's incoming type and server are locked against accidental changes. Use **Change incoming account...** to unlock them after reviewing the warning; this does not move or convert mail.
-* Configure IMAP, POP3 and SMTP servers on separate tabs of the **Shared mail servers** page. The selected server's linked identities, port and connection security are shown below its list.
+* Configure IMAP, POP3 and SMTP servers on separate tabs of the **Email servers** page. The selected server's linked identities, port and connection security are shown below its list.
   When creating an incoming server from an identity, a successful connection test offers SMTP setup; a successful SMTP test returns to the identity. Choose **Continue without testing** to proceed offline. **Use** or **Save** still applies the configuration.
   The IMAP **Use server folders** checkbox fills unselected Trash, Junk and Archive choices when they can be identified uniquely; select any missing folders manually. The choices are saved per account but do not yet change mail operations.
   The Drafts folder selection on the identity's **Write letter** tab is saved per identity but does not yet affect draft uploads.

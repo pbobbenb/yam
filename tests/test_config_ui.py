@@ -12,7 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 class ConfigUITest(unittest.TestCase):
     def test_imap_server_folder_autofill_preserves_choices_and_handles_ambiguity(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         start = source.index("static int FindAutomaticIMAPSpecialFolder(")
         end = source.index("/// DECLARE(GUIToIMAP)", start)
         code = source[start:end]
@@ -102,7 +102,7 @@ int main(void) {
             subprocess.run([str(executable)], check=True)
 
     def test_imap_folder_selection_is_account_scoped(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         start = source.index("\nDECLARE(IMAPFolderChanged) //") + 1
         end = source.index("\n///", start)
         implementation = source[start:end]
@@ -207,7 +207,7 @@ int main(void) {
         self.assertNotIn("HSpace(0)", controls)
 
     def test_account_lists_use_drag_sort_instead_of_reorder_buttons(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         account_list = (ROOT / "src/mui/AccountList.c").read_text()
         self.assertIn("MUIA_NList_DragSortable, TRUE", account_list)
         for protocol, config_list in (("POP3", "pop3"), ("IMAP", "imap"), ("SMTP", "smtp")):
@@ -217,7 +217,7 @@ int main(void) {
             self.assertNotIn(name, source)
 
     def test_server_certificate_warnings_align_with_settings(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         for protocol in ("POP3", "IMAP", "SMTP"):
             self.assertRegex(
                 source,
@@ -225,7 +225,7 @@ int main(void) {
             )
 
     def test_imap_options_heading_precedes_polling(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         imap = source[source.index("// IMAP account settings"):
                       source.index("// Receive MailServer List (POP3)")]
         self.assertRegex(
@@ -236,7 +236,7 @@ int main(void) {
         self.assertLess(imap.index("BT_IMAPTEST ="), imap.index("HBarT(tr(MSG_CO_IDENTITY_COMPOSE_OPTIONS))"))
 
     def test_imap_server_folders_heading_follows_idle(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         imap = source[source.index("// IMAP account settings"):
                       source.index("// Receive MailServer List (POP3)")]
         self.assertRegex(
@@ -263,7 +263,7 @@ int main(void) {
         )
 
     def test_connection_and_offline_buttons_are_below_fields_on_all_protocols(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         imap = source[source.index("// IMAP account settings"):
                       source.index("// Receive MailServer List (POP3)")]
         self.assertNotIn("BT_IMAPSYNC", source)
@@ -284,7 +284,7 @@ int main(void) {
                 self.assertIn("Child, GR_", protocol[protocol.index(test_button):protocol.index(offline_button) + len(offline_button)])
 
     def test_smtp_server_list_is_outside_settings_scrollgroup(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         smtp = source[source.index("// Send MailServer List (SMTP)"):
                       source.index("TAG_MORE, inittags(msg)")]
         list_pos = smtp.index("LV_SMTP = AccountListObject")
@@ -306,7 +306,7 @@ int main(void) {
         )
 
     def test_server_tab_object_constructors_have_balanced_ends(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         contents = source[source.index("RG_SERVER_TABS = RegisterGroup(serverTabs)"):
                           source.index("TAG_MORE, inittags(msg)")]
         contents = re.sub(r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\])*\"",
@@ -322,7 +322,7 @@ int main(void) {
         self.assertEqual(depth, 0, "Unclosed server tab constructor")
 
     def test_pop3_and_smtp_empty_and_selected_forms(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         pop = source[source.index("\nDECLARE(POP3ToGUI)\n") + 1:source.index("/// DECLARE(GUIToPOP3)")]
         smtp = source[source.index("\nDECLARE(SMTPToGUI)\n") + 1:source.index("/// DECLARE(GUIToSMTP)")]
         fields = sorted(set(re.findall(r"data->(\w+)", pop + smtp)))
@@ -625,7 +625,7 @@ int main(void) {
             subprocess.run([str(executable)], check=True)
 
     def test_removing_incoming_server_clears_only_matching_associations(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         start = source.index("static void ClearIncomingServerAssociations(")
         end = source.index("static BOOL IsServerIdentity(", start)
         implementation = source[start:end]
@@ -740,7 +740,7 @@ int main(void) {
 
     def test_returning_from_shared_servers_refreshes_both_choosers(self):
         source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
-        servers = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        servers = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         self.assertIn("MUIA_ConfigPage_ConfigUpdate, cp_Identities", servers)
         update = source[source.index("OVERLOAD(MUIM_ConfigPage_ConfigUpdate)\n{"):
                         source.index("static struct MailServerNode *FindIncomingServer")]
@@ -923,7 +923,7 @@ int main(void) {
 typedef unsigned long ULONG;
 enum { MST_UNKNOWN, MST_SMTP, MST_POP3, MST_IMAP };
 enum { MUIA_Cycle_Active, MUIA_Group_ActivePage, MUIA_MailServerChooser_CreateIndex, MUIA_ConfigWindow_ServerPage };
-enum { MUIM_NList_GetEntry, MUIM_TCPIPConfigPage_CreateServer, MUIM_TCPIPConfigPage_BeginIdentitySetup, MUIM_ConfigWindow_ChangePage, IdentityToGUI };
+enum { MUIM_NList_GetEntry, MUIM_EmailServersConfigPage_CreateServer, MUIM_EmailServersConfigPage_BeginIdentitySetup, MUIM_ConfigWindow_ChangePage, IdentityToGUI };
 enum { cp_Servers, MSG_CO_SERVER_CREATE_FAILED, MUIA_ConfigPage_ConfigUpdate };
 enum { MUIV_NList_GetEntry_Active };
 typedef struct Object { ULONG active, createIndex; } Object;
@@ -967,10 +967,10 @@ static int DoMethod(Object *target, int method, ...) {
   if(method == MUIM_NList_GetEntry) {
     (void)va_arg(args, int);
     *va_arg(args, struct UserIdentityNode **) = identity;
-  } else if(method == MUIM_TCPIPConfigPage_CreateServer) {
+  } else if(method == MUIM_EmailServersConfigPage_CreateServer) {
     createdType = va_arg(args, int);
     *va_arg(args, struct MailServerNode **) = created;
-  } else if(method == MUIM_TCPIPConfigPage_BeginIdentitySetup) {
+  } else if(method == MUIM_EmailServersConfigPage_BeginIdentitySetup) {
     assert(target == serverPage && va_arg(args, struct UserIdentityNode *) == identity);
     assert(identity->incomingType == createdType && identity->incomingServerID == created->id);
     setupStarts++;
@@ -1042,8 +1042,8 @@ int main(void) {
         config = (ROOT / "src/Config.c").read_text()
 
         pages = (ROOT / "src/mui/ConfigPageList.c").read_text()
-        self.assertIn("PG_PAGES[cp_Servers]      = TCPIPConfigPageObject", window)
-        self.assertNotIn("TCPIPConfigPageObject", identities)
+        self.assertIn("PG_PAGES[cp_Servers]      = EmailServersConfigPageObject", window)
+        self.assertNotIn("EmailServersConfigPageObject", identities)
         self.assertIn('MakeImageObject("config_network",', pages)
         self.assertIn("visited[cp_Servers] == TRUE", config)
         self.assertIn("page == cp_Servers || page == cp_AllPages", config)
@@ -1235,7 +1235,7 @@ int main(void) {
             subprocess.run([str(executable)], check=True)
 
     def test_servers_page_has_one_tab_for_each_protocol(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         self.assertIn("serverTabs[0] = tr(MSG_CO_IMAP)", source)
         self.assertIn("serverTabs[1] = tr(MSG_CO_POP3_TAB)", source)
         self.assertIn("serverTabs[2] = tr(MSG_CO_SMTP_TAB)", source)
@@ -1250,7 +1250,7 @@ int main(void) {
         self.assertNotIn("SC_SMTP", source)
 
     def test_server_info_shows_linked_identities_port_and_security(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         start = source.index("static BOOL IsServerIdentity(")
         end = source.index("/* Overloaded Methods */", start)
         implementation = source[start:end]
@@ -1349,7 +1349,7 @@ int main(void) {
             subprocess.run([str(executable)], check=True)
 
     def test_server_info_labels_are_localized_for_all_protocols(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         catalog = (ROOT / "locale/YAM.pot").read_text()
         swedish = (ROOT / "locale/swedish.po").read_text()
         labels = (
@@ -1473,7 +1473,7 @@ int main(void) {
             subprocess.run([str(executable)], check=True)
 
     def test_guided_server_setup_validates_and_links_only_the_originating_identity(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         matching = source[source.index("static BOOL IsServerIdentity("):
                           source.index("static void RefreshServerInfo(")]
         start = source.index("static BOOL IsConfiguredSMTPServer(")
@@ -1717,7 +1717,7 @@ int main(void) {
             subprocess.run([str(executable)], check=True)
 
     def test_smtp_focus_retries_are_bounded_and_cancelled_by_input(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         handler = source[source.index("\nOVERLOAD(MUIM_HandleEvent)\n") + 1:
                          source.index("/// OVERLOAD(MUIM_ConfigPage_ConfigToGUI)")]
         harness = r'''
@@ -1791,7 +1791,7 @@ int main(void) {
             subprocess.run([str(executable)], check=True)
 
     def test_connection_completion_only_advances_matching_guided_setup(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         start = source.index("\nOVERLOAD(MUIM_ThreadFinished)\n") + 1
         end = source.index("/// DECLARE(POP3ToGUI)", start)
         implementation = source[start:end]
@@ -1904,7 +1904,7 @@ int main(void) {
             subprocess.run([str(executable)], check=True)
 
     def test_create_server_opens_matching_tab(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         start = source.index("DECLARE(CreateServer) // ULONG type")
         end = source.index("\n///", start)
         implementation = source[start:end]
@@ -1977,7 +1977,7 @@ int main(void) {
             subprocess.run([str(executable)], check=True)
 
     def test_new_servers_focus_description_and_description_starts_empty(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         expectations = (
             ("AddPOP3Entry", "data->ST_POPDESC"),
             ("AddIMAPEntry", "data->ST_IMAPDESC"),
@@ -1998,7 +1998,7 @@ int main(void) {
                 )
 
     def test_deleting_smtp_server_reassigns_linked_identities(self):
-        source = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         start = source.index("\nDECLARE(DeleteSMTPEntry)\n") + 1
         end = source.index("\n///", start)
         implementation = source[start:end]

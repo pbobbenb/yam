@@ -26,7 +26,7 @@
 
 ***************************************************************************/
 
-#include "TCPIPConfigPage_cl.h"
+#include "EmailServersConfigPage_cl.h"
 
 #include <stdlib.h>
 

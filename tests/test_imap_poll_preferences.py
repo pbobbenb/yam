@@ -9,7 +9,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVERS = (ROOT / "src/MailServers.c").read_text()
 CONFIG = (ROOT / "src/Config.c").read_text()
-GUI = (ROOT / "src/mui/TCPIPConfigPage.c").read_text()
+GUI = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
 
 
 def section(source, start, end):
