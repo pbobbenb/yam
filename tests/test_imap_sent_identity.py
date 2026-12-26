@@ -603,7 +603,7 @@ int main(void) {
         self.assertIn('ID%02d.UploadDraftMail', config)
         self.assertIn("CH_IDENTITY_UPLOADDRAFTMAIL", ui)
         self.assertIn("uin->uploadDraftMail = GetMUICheck", ui)
-        self.assertIn("uin->incomingType != MST_IMAP || IMAP_DRAFT_UPLOADS_ENABLED == FALSE", ui)
+        self.assertIn("uin == NULL || GetDisplayedIncomingType(uin) != MST_IMAP || IMAP_DRAFT_UPLOADS_ENABLED == FALSE", ui)
         self.assertIn("MSG_CO_IDENTITY_UPLOADDRAFT_PAUSED", ui)
         self.assertIn("IMAP_DRAFT_UPLOADS_ENABLED ? MSG_CO_IDENTITY_UPLOADDRAFTMAIL :", ui)
         pop_page = ui[ui.index("Child, PG_SENT_FOLDERS = PageGroup"):
@@ -864,7 +864,8 @@ int main(void) {
         self.assertIn("Child, PO_IDENTITY_ALTSENTFOLDER = FolderRequestPopupObject", section)
         self.assertIn("Child, Label2(tr(MSG_CO_SMTP_SENTFOLDER))", section)
         self.assertNotIn("MakeCheck(tr(MSG_CO_IDENTITY_ALTSENTFOLDER))", section)
-        self.assertIn("set(data->PG_SENT_FOLDERS, MUIA_Group_ActivePage, uin->incomingType == MST_IMAP ? 1 : 0)", config_page)
+        self.assertIn("int incomingType = GetDisplayedIncomingType(uin);", config_page)
+        self.assertIn("set(data->PG_SENT_FOLDERS, MUIA_Group_ActivePage, incomingType == MST_IMAP ? 1 : 0)", config_page)
         self.assertIn("struct Folder *sentFolder = FO_GetFolderByType(FT_SENT, NULL)", config_page)
         self.assertIn("popSentFolderID = sentFolder->ID", config_page)
         self.assertIn("uin->sentFolderID = xget(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_FolderRequestPopup_FolderID)", config_page)

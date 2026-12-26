@@ -93,6 +93,7 @@ struct Data
   Object *PO_IDENTITY_POP_SENTFOLDER;
   Object *CH_IDENTITY_UPLOADSENTMAIL;
   Object *CH_IDENTITY_UPLOADDRAFTMAIL;
+  Object *PO_IDENTITY_DRAFTFOLDER;
   Object *PO_IDENTITY_ALTSENTFOLDER;
   Object *CH_IDENTITY_QUOTEMAILS;
   Object *CY_IDENTITY_QUOTEPOS;
@@ -180,6 +181,7 @@ OVERLOAD(OM_NEW)
   Object *PO_IDENTITY_POP_SENTFOLDER;
   Object *CH_IDENTITY_UPLOADSENTMAIL;
   Object *CH_IDENTITY_UPLOADDRAFTMAIL;
+  Object *PO_IDENTITY_DRAFTFOLDER;
   Object *PO_IDENTITY_ALTSENTFOLDER;
   Object *CH_IDENTITY_QUOTEMAILS;
   Object *CY_IDENTITY_QUOTEPOS;
@@ -367,6 +369,11 @@ OVERLOAD(OM_NEW)
                                                       MSG_CO_IDENTITY_UPLOADDRAFT_PAUSED)),
                       Child, HSpace(0),
                     End,
+                    Child, ColGroup(2),
+                      Child, Label2(tr(MSG_MA_DRAFTS)),
+                      Child, PO_IDENTITY_DRAFTFOLDER = FolderRequestPopupObject, End,
+                    End,
+                    Child, LLabel(tr(MSG_CO_IDENTITY_DRAFT_FOLDER_PENDING)),
                     Child, HGroup,
                       Child, CH_IDENTITY_UPLOADSENTMAIL = MakeCheck(tr(MSG_CO_IDENTITY_UPLOADSENTMAIL)),
                       Child, LLabel1(tr(MSG_CO_IDENTITY_UPLOADSENTMAIL)),
@@ -523,6 +530,7 @@ OVERLOAD(OM_NEW)
     data->PO_IDENTITY_POP_SENTFOLDER = PO_IDENTITY_POP_SENTFOLDER;
     data->CH_IDENTITY_UPLOADSENTMAIL = CH_IDENTITY_UPLOADSENTMAIL;
     data->CH_IDENTITY_UPLOADDRAFTMAIL = CH_IDENTITY_UPLOADDRAFTMAIL;
+    data->PO_IDENTITY_DRAFTFOLDER =    PO_IDENTITY_DRAFTFOLDER;
     data->PO_IDENTITY_ALTSENTFOLDER =  PO_IDENTITY_ALTSENTFOLDER;
     data->CH_IDENTITY_QUOTEMAILS =     CH_IDENTITY_QUOTEMAILS;
     data->CY_IDENTITY_QUOTEPOS =       CY_IDENTITY_QUOTEPOS;
@@ -595,6 +603,7 @@ OVERLOAD(OM_NEW)
     DoMethod(CH_IDENTITY_SAVESENTMAIL,      MUIM_Notify, MUIA_Selected,                             MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
     DoMethod(CH_IDENTITY_UPLOADSENTMAIL,    MUIM_Notify, MUIA_Selected,                             MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
     DoMethod(CH_IDENTITY_UPLOADDRAFTMAIL,   MUIM_Notify, MUIA_Selected,                             MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
+    DoMethod(PO_IDENTITY_DRAFTFOLDER,       MUIM_Notify, MUIA_FolderRequestPopup_FolderChanged,     MUIV_EveryTime, obj, 1, METHOD(DraftFolderChanged));
     DoMethod(PO_IDENTITY_POP_SENTFOLDER,    MUIM_Notify, MUIA_FolderRequestPopup_FolderChanged,     MUIV_EveryTime, obj, 1, METHOD(POP3SentFolderChanged));
     DoMethod(PO_IDENTITY_ALTSENTFOLDER,     MUIM_Notify, MUIA_FolderRequestPopup_FolderChanged,     MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
     DoMethod(CH_IDENTITY_QUOTEMAILS,        MUIM_Notify, MUIA_Selected,                             MUIV_EveryTime, obj, 1, METHOD(GUIToIdentity));
@@ -796,6 +805,7 @@ DECLARE(IdentityToGUI)
     nnset(data->CH_IDENTITY_SAVESENTMAIL,  MUIA_Selected,                    uin->saveSentMail);
     nnset(data->CH_IDENTITY_UPLOADSENTMAIL,MUIA_Selected,                    uin->uploadSentMail);
     nnset(data->CH_IDENTITY_UPLOADDRAFTMAIL,MUIA_Selected,                   uin->uploadDraftMail);
+    nnset(data->PO_IDENTITY_DRAFTFOLDER,   MUIA_FolderRequestPopup_FolderID, uin->draftFolderID);
     nnset(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID, uin->sentFolderID);
     if(incomingType != MST_IMAP)
     {
@@ -868,6 +878,8 @@ DECLARE(IdentityToGUI)
     NULL);
   set(data->CH_IDENTITY_UPLOADDRAFTMAIL, MUIA_Disabled,
       uin == NULL || GetDisplayedIncomingType(uin) != MST_IMAP || IMAP_DRAFT_UPLOADS_ENABLED == FALSE);
+  set(data->PO_IDENTITY_DRAFTFOLDER, MUIA_Disabled,
+      uin == NULL || GetDisplayedIncomingType(uin) != MST_IMAP);
   set(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_Disabled, uin == NULL || uin->saveSentMail == FALSE);
 
   RETURN(0);
@@ -1047,6 +1059,38 @@ DECLARE(SignatureChanged)
   uin->signature = signature;
   DoMethod(data->CY_IDENTITY_SIGNATURE, MUIM_SignatureChooser_UpdateSignatures);
   nnset(data->CY_IDENTITY_SIGNATURE, MUIA_SignatureChooser_Signature, signature);
+
+  return 0;
+}
+
+///
+/// DECLARE(DraftFolderChanged)
+DECLARE(DraftFolderChanged)
+{
+  GETDATA;
+  struct UserIdentityNode *uin = NULL;
+  struct MailServerNode *server;
+  struct Folder *folder;
+  int selected;
+  char key[SIZE_PATHFILE], name[SIZE_NAME];
+
+  DoMethod(data->LV_IDENTITY, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &uin);
+  if(uin == NULL || uin->incomingType != MST_IMAP)
+    return 0;
+
+  server = FindIncomingServer(&CE->imapServerList, uin->incomingServerID);
+  selected = xget(data->PO_IDENTITY_DRAFTFOLDER, MUIA_FolderRequestPopup_FolderID);
+  folder = selected != 0 ? FindFolderByID(G->folders, selected) : NULL;
+  if(server != NULL)
+    BuildIMAPFolderNames(server, "", key, sizeof(key), name, sizeof(name));
+  if(server == NULL || folder == NULL || isGroupFolder(folder) ||
+     folder->imapMailbox[0] == '\0' || strcmp(folder->imapAccountKey, key) != 0)
+  {
+    ER_NewError(tr(MSG_CO_IMAP_FOLDER_WRONG_ACCOUNT));
+    nnset(data->PO_IDENTITY_DRAFTFOLDER, MUIA_FolderRequestPopup_FolderID, uin->draftFolderID);
+  }
+  else
+    uin->draftFolderID = selected;
 
   return 0;
 }

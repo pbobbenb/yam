@@ -10246,3 +10246,7 @@ msgstr "Use server folders"
 msgctxt "MSG_CO_IMAP_FOLDER_AUTOFILL_MISSING (2650//)"
 msgid "Some server folders could not be identified uniquely. Select the missing folders manually."
 msgstr "Some server folders could not be identified uniquely. Select the missing folders manually."
+
+msgctxt "MSG_CO_IDENTITY_DRAFT_FOLDER_PENDING (2651//)"
+msgid "Draft folder selection is saved but not used yet."
+msgstr "Draft folder selection is saved but not used yet."

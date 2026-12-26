@@ -62,6 +62,7 @@ struct UserIdentityNode
 
   int sentFolderID;                  // folder ID for storing sent mail to
   char sentFolderName[SIZE_NAME];    // folder name for storing sent mail to
+  int draftFolderID;                 // saved server drafts folder selection
 
   BOOL saveSentMail;                 // store sent mail to the folder yes/no
   BOOL uploadSentMail;               // upload sent mail to an IMAP folder

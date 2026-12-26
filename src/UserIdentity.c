@@ -167,6 +167,7 @@ static BOOL CompareUserIdentityNodes(const struct Node *n1, const struct Node *n
      strcmp(uin1->photoURL, uin2->photoURL) != 0 ||
      strcmp(uin1->sentFolderName, uin2->sentFolderName) != 0 ||
      uin1->sentFolderID != uin2->sentFolderID ||
+     uin1->draftFolderID != uin2->draftFolderID ||
      uin1->saveSentMail != uin2->saveSentMail ||
      uin1->uploadSentMail != uin2->uploadSentMail ||
      uin1->uploadDraftMail != uin2->uploadDraftMail ||

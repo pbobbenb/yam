@@ -1484,6 +1484,7 @@ int LoadConfig(struct Config *co, const char *fname)
                 else if(stricmp(q, "SaveSentMail") == 0)         uin->saveSentMail = Txt2Bool(value);
                 else if(stricmp(q, "UploadSentMail") == 0)       uin->uploadSentMail = Txt2Bool(value);
                 else if(stricmp(q, "UploadDraftMail") == 0)      uin->uploadDraftMail = Txt2Bool(value);
+                else if(stricmp(q, "DraftFolderID") == 0)        uin->draftFolderID = strtoul(value, NULL, 16);
                 else if(stricmp(q, "SentFolderID") == 0)         uin->sentFolderID = strtoul(value, NULL, 16);
                 else if(stricmp(q, "SentFolder") == 0)           strlcpy(uin->sentFolderName, value, sizeof(uin->sentFolderName));
                 else if(stricmp(q, "QuoteMails") == 0)           uin->quoteMails = Txt2Bool(value);
@@ -2592,6 +2593,7 @@ BOOL SaveConfig(struct Config *co, const char *fname, BOOL savePrivateData)
       fprintf(fh, "ID%02d.SaveSentMail       = %s\n", i, Bool2Txt(uin->saveSentMail));
       fprintf(fh, "ID%02d.UploadSentMail     = %s\n", i, Bool2Txt(uin->uploadSentMail));
       fprintf(fh, "ID%02d.UploadDraftMail    = %s\n", i, Bool2Txt(uin->uploadDraftMail));
+      fprintf(fh, "ID%02d.DraftFolderID     = %08x\n", i, uin->draftFolderID);
       fprintf(fh, "ID%02d.SentFolderID       = %08x\n", i, uin->sentFolderID);
       fprintf(fh, "ID%02d.QuoteMails         = %s\n", i, Bool2Txt(uin->quoteMails));
       fprintf(fh, "ID%02d.QuotePosition      = %d\n", i, uin->quotePosition);

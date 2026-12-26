@@ -33,6 +33,7 @@ the MUI-based user interface allowed to implement functionality which are common
 * Configure IMAP, POP3 and SMTP servers on separate tabs of the **Shared mail servers** page. The selected server's linked identities, port and connection security are shown below its list.
   When creating an incoming server from an identity, a successful connection test offers SMTP setup; a successful SMTP test returns to the identity. Choose **Continue without testing** to proceed offline. **Use** or **Save** still applies the configuration.
   The IMAP **Use server folders** checkbox fills unselected Trash, Junk and Archive choices when they can be identified uniquely; select any missing folders manually. The choices are saved per account but do not yet change mail operations.
+  The Drafts folder selection on the identity's **Write letter** tab is saved per identity but does not yet affect draft uploads.
   When a new IMAP server matches disconnected folders from a previously removed server, **Use** or **Save** offers to reconnect them. Matching requires the same server name and username; declining leaves the existing folders untouched and creates separate folders.
 * Searchable address book supporting groups and distribution lists.
 * Full POP3 support allowing to check/download mails on startup, on demand or at regular time intervals.
