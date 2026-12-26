@@ -97,10 +97,11 @@ struct User *US_GetCurrentUser(void)
 ///
 /// US_SaveUsers
 //  Saves user database to .users
-static void US_SaveUsers(void)
+static BOOL US_SaveUsers(void)
 {
   FILE *fh;
   const char *fname = "PROGDIR:.users";
+  BOOL result = FALSE;
   int i;
 
   ENTER();
@@ -136,14 +137,19 @@ static void US_SaveUsers(void)
       if(user->Name[0] != '\0')
         fprintf(fh, "@USER %s\n%s\n%d\n%s\n@ENDUSER\n", user->Name, user->MailDir, flags, Encrypt(user->Password));
     }
-    fclose(fh);
+    result = (ferror(fh) == 0);
+    if(fclose(fh) != 0)
+      result = FALSE;
 
-    AppendToLogfile(LF_VERBOSE, 62, tr(MSG_LOG_SavingUsers));
+    if(result == TRUE)
+      AppendToLogfile(LF_VERBOSE, 62, tr(MSG_LOG_SavingUsers));
   }
-  else
+
+  if(result == FALSE)
     ER_NewError(tr(MSG_ER_CantCreateFile), fname);
 
-  LEAVE();
+  RETURN(result);
+  return result;
 }
 
 ///
@@ -364,6 +370,31 @@ BOOL US_Login(const char *username, const char *password, const char *maildir, c
 }
 
 ///
+/// US_UpdateAddButton
+static void US_UpdateAddButton(void)
+{
+  struct US_GUIData *gui = &G->US->GUI;
+  struct User *user = NULL;
+  BOOL newUser, ready;
+
+  DoMethod(gui->LV_USERS, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &user);
+  newUser = (user != NULL && user->IsNew == TRUE);
+  ready = (newUser && user->Name[0] != '\0' && user->MailDir[0] != '\0');
+
+  if(ready)
+  {
+    set(gui->BT_SAVE, MUIA_ShowMe, TRUE);
+    set(gui->BT_ADD, MUIA_ShowMe, FALSE);
+  }
+  else
+  {
+    set(gui->BT_ADD, MUIA_ShowMe, TRUE);
+    set(gui->BT_SAVE, MUIA_ShowMe, FALSE);
+  }
+  set(gui->BT_ADD, MUIA_Disabled, newUser || xget(gui->LV_USERS, MUIA_NList_Entries) >= MAXUSERS);
+}
+
+///
 /// US_DelFunc
 //  Removes a user from the user database
 HOOKPROTONHNONP(US_DelFunc, void)
@@ -396,8 +427,7 @@ HOOKPROTONHNONP(US_DelFunc, void)
   if(m != 0)
   {
     DoMethod(lv, MUIM_NList_Remove, userIndex);
-    // reactivate the Add/Del buttons
-    set(G->US->GUI.BT_ADD, MUIA_Disabled, FALSE);
+    US_UpdateAddButton();
     set(G->US->GUI.BT_DEL, MUIA_Disabled, xget(lv, MUIA_NList_Entries) == 0);
   }
 
@@ -423,6 +453,7 @@ HOOKPROTONHNONP(US_AddFunc, void)
     struct User user;
 
     memset(&user, 0, sizeof(struct User));
+    user.ID = GetUniqueID();
     user.Limited = TRUE;
     user.IsNew = TRUE;
 
@@ -430,9 +461,7 @@ HOOKPROTONHNONP(US_AddFunc, void)
     set(gui->LV_USERS, MUIA_NList_Active, MUIV_NList_Active_Bottom);
     set(gui->WI, MUIA_Window_ActiveObject, gui->ST_USER);
 
-    // check again if we reached the limit
-    if(n + 1 == MAXUSERS)
-      set(gui->BT_ADD, MUIA_Disabled, TRUE);
+    US_UpdateAddButton();
   }
 
   LEAVE();
@@ -527,7 +556,14 @@ static BOOL US_SaveUserList(void)
   }
 
   if(result == TRUE)
-    US_SaveUsers();
+  {
+    result = US_SaveUsers();
+    if(result == TRUE)
+    {
+      for(i = 0; i < G->Users.Num; i++)
+        G->Users.User[i].IsNew = FALSE;
+    }
+  }
 
   RETURN(result);
   return result;
@@ -564,7 +600,7 @@ HOOKPROTONHNONP(US_OpenFunc, void)
           DoMethod(G->US->GUI.LV_USERS, MUIM_NList_InsertSingle, &G->Users.User[i], MUIV_NList_Insert_Bottom);
 
         set(G->US->GUI.LV_USERS, MUIA_NList_Active, 0);
-        set(G->US->GUI.BT_ADD, MUIA_Disabled, G->Users.Num == MAXUSERS);
+        US_UpdateAddButton();
         set(G->US->GUI.BT_DEL, MUIA_Disabled, G->Users.Num == 0);
       }
       else
@@ -643,6 +679,8 @@ HOOKPROTONHNONP(US_GetUSEntryFunc, void)
                                                           gui->BT_DEL,
                                                           NULL);
 
+  US_UpdateAddButton();
+
   LEAVE();
 }
 MakeStaticHook(US_GetUSEntryHook,US_GetUSEntryFunc);
@@ -670,6 +708,7 @@ HOOKPROTONHNONP(US_PutUSEntryFunc, void)
     user->Limited = !GetMUICheck(gui->CH_ROOT);
     user->Clone   =  GetMUICheck(gui->CH_CLONE);
     DoMethod(gui->LV_USERS, MUIM_NList_Redraw, MUIV_NList_Redraw_Active);
+    US_UpdateAddButton();
   }
 
   LEAVE();
@@ -726,7 +765,10 @@ static struct US_ClassData *US_New(BOOL supervisor)
           End,
           Child, ColGroup(2),
              MUIA_ShowMe, supervisor,
-             Child, data->GUI.BT_ADD = MakeButton(tr(MSG_US_AddUser)),
+             Child, HGroup,
+               Child, data->GUI.BT_ADD = MakeButton(tr(MSG_US_AddUser)),
+               Child, data->GUI.BT_SAVE = MakeButton(tr(MSG_CO_Save)),
+             End,
              Child, data->GUI.BT_DEL = MakeButton(tr(MSG_US_DelUser)),
           End,
        End,
@@ -755,6 +797,7 @@ static struct US_ClassData *US_New(BOOL supervisor)
       DoMethod(data->GUI.CH_ROOT,   MUIM_Notify,MUIA_Selected,           MUIV_EveryTime,MUIV_Notify_Application,2,MUIM_CallHook,&US_PutUSEntryHook);
       DoMethod(data->GUI.CH_CLONE,  MUIM_Notify,MUIA_Selected,           MUIV_EveryTime,MUIV_Notify_Application,2,MUIM_CallHook,&US_PutUSEntryHook);
       DoMethod(data->GUI.BT_ADD,    MUIM_Notify,MUIA_Pressed,            FALSE         ,MUIV_Notify_Application,2,MUIM_CallHook,&US_AddHook);
+      DoMethod(data->GUI.BT_SAVE,   MUIM_Notify,MUIA_Pressed,            FALSE         ,MUIV_Notify_Application,2,MUIM_CallHook,&US_CloseHook);
       DoMethod(data->GUI.BT_DEL,    MUIM_Notify,MUIA_Pressed,            FALSE         ,MUIV_Notify_Application,2,MUIM_CallHook,&US_DelHook);
       DoMethod(data->GUI.WI,        MUIM_Notify,MUIA_Window_CloseRequest,TRUE          ,MUIV_Notify_Application,2,MUIM_CallHook,&US_CloseHook);
     }

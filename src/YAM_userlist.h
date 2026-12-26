@@ -35,6 +35,7 @@ struct US_GUIData
   Object *WI;
   Object *LV_USERS;
   Object *BT_ADD;
+  Object *BT_SAVE;
   Object *BT_DEL;
   Object *PO_MAILDIR;
   Object *ST_MAILDIR;
