@@ -1,4 +1,4 @@
-#/bin/sh
+#!/bin/sh
 #
 # A simple shell script to generate the appropriate zoneinfo files we require
 # for YAM.
@@ -10,31 +10,42 @@ RM=rm
 TZLIB="src/tools/tz"
 TZDIR="../../../dist/common/YAM/Resources/Zoneinfo"
 
+set -eu
+
 if [ ! -e "${TZLIB}" ]; then
   echo "ERROR: You have to call this script from the top-level directory."
   exit 2
 fi
 
 # change in TZLIB
-cd ${TZLIB}
+cd "${TZLIB}"
 
-# before starting we clear TZDIR
-${RM} -rf ${TZDIR}/*
+# zone.tab lists locations by country, including links defined in backward.
+links=$(mktemp "${TMPDIR:-/tmp}/yam-tz-links.XXXXXXXX")
+copy=
+trap '${RM} -f "${links}"; if [ -n "${copy}" ]; then ${RM} -f "${copy}"; fi' EXIT
+trap 'exit 1' HUP INT TERM
+awk 'NR == FNR { if ($1 !~ /^#/ && NF >= 3) zones[$3] = 1; next }
+     $1 == "Link" && $3 in zones { print }' zone.tab backward > "${links}"
 
-# use 'zic' to generate the zoneinfo files we require for yam
-TIMEZONES="africa antarctica asia australasia europe northamerica southamerica"
-for tz in ${TIMEZONES}; do
-  ${ZIC} -d ${TZDIR} -v ${tz}
-done
+${ZIC} -b fat -d "${TZDIR}" africa antarctica asia australasia europe \
+  northamerica southamerica "${links}"
 
-# copy the .tab files because YAM will use them
-${CP} zone1970.tab ${TZDIR}/zone.tab
-
-# remove some backward compatibility files the zic compiler created
-# but yam will not use
-RMFILES="CET CST6CDT EET EST EST5EDT HST MET MST MST7MDT PST8PDT WET"
-for file in ${RMFILES}; do
-  if [ -f ${TZDIR}/${file} ]; then
-    ${RM} ${TZDIR}/${file}
+# Ensure every selectable location is a regular file, even if zic used symlinks.
+while read -r country coordinates zone rest; do
+  case "${country}" in
+    ""|\#*) continue ;;
+  esac
+  if [ ! -f "${TZDIR}/${zone}" ]; then
+    echo "ERROR: Missing timezone file ${zone}" >&2
+    exit 1
   fi
-done
+  if [ -L "${TZDIR}/${zone}" ]; then
+    copy=$(mktemp "${TZDIR}/.yam-zone.XXXXXXXX")
+    ${CP} -L "${TZDIR}/${zone}" "${copy}"
+    mv -f "${copy}" "${TZDIR}/${zone}"
+    copy=
+  fi
+done < zone.tab
+
+${CP} zone.tab "${TZDIR}/zone.tab"
