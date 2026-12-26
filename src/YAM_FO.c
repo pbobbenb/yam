@@ -1042,7 +1042,7 @@ BOOL FO_ShowHiddenLocalFolders(void)
   return changed == FALSE || FO_SaveTree();
 }
 
-BOOL FO_HideUnconfiguredLocalFolders(void)
+static BOOL FO_UpdateLocalFolderLayout(void)
 {
   struct MailServerNode *server;
   struct Folder *folders[sizeof(localStandardTypes) / sizeof(localStandardTypes[0])];
@@ -1145,6 +1145,23 @@ failure:
   if(FO_ShowHiddenLocalFolders() == FALSE)
     E(DBF_FOLDER, "could not restore local folders after a tree update failure");
   return FALSE;
+}
+
+BOOL FO_HideUnconfiguredLocalFolders(void)
+{
+  static BOOL updating = FALSE;
+  BOOL result;
+
+  if(IsMainThread() == FALSE)
+    return FALSE;
+  // Loading an index can update statistics and re-enter this layout operation.
+  if(updating)
+    return TRUE;
+
+  updating = TRUE;
+  result = FO_UpdateLocalFolderLayout();
+  updating = FALSE;
+  return result;
 }
 
 ///

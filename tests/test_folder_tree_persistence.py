@@ -10,6 +10,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class FolderTreePersistenceTest(unittest.TestCase):
+    def test_folder_tree_user_data_lookup_uses_pointer_identity(self):
+        source = (ROOT / "src/mui/FolderListtree.c").read_text()
+        self.assertIn("MUIA_NListtree_FindUserDataHook,  MUIV_NListtree_FindUserDataHook_PointerCompare", source)
+
     def test_config_changes_only_restore_local_folders_when_spam_is_disabled(self):
         source = (ROOT / "src/mui/ConfigWindow.c").read_text()
         start = source.index("static BOOL PrepareLocalFoldersForConfigChange(")
@@ -92,6 +96,7 @@ static struct { struct List pop3ServerList, imapServerList; } config, *C=&config
 static struct Folder folders[FT_NUM], *current;
 static int main_thread=1, fail_hide=-1, fail_restore=-1, clears, absent=-1;
 static int save_calls;
+static int reenter_indexes, reentry_calls;
 static struct MUI_NListtree_TreeNode *active;
 #define LOCAL_FOLDER_GROUP_KEY "YAM_LOCAL_FOLDERS_V1"
 #define SIZE_NAME 64
@@ -169,7 +174,15 @@ static struct Folder *FO_GetFolderByType(enum FolderType type, int *pos) {
   assert(pos == NULL);
   return (int)type == absent ? NULL : &folders[type];
 }
-static int MA_GetIndex(struct Folder *folder) { return folder->indexOK; }
+BOOL FO_HideUnconfiguredLocalFolders(void);
+static int MA_GetIndex(struct Folder *folder) {
+  if(reenter_indexes > 0) {
+    reenter_indexes--;
+    reentry_calls++;
+    assert(FO_HideUnconfiguredLocalFolders());
+  }
+  return folder->indexOK;
+}
 static struct Folder *GetCurrentFolder(void) { return current; }
 static void MA_ClearFolderSelection(void) { current=NULL; clears++; }
 static BOOL FO_SaveTree(void) { save_calls++; return TRUE; }
@@ -207,6 +220,7 @@ static void reset(void) {
   C->pop3ServerList.first=C->imapServerList.first=NULL;
   current=&folders[FT_INCOMING];
   main_thread=1; fail_hide=fail_restore=absent=-1; clears=0; save_calls=0; active=NULL;
+  reenter_indexes=reentry_calls=0;
 }
 static void all_visible(void) {
   int i; for(i=0;i<FT_NUM;i++) assert(!folders[i].hiddenFromTree);
@@ -275,6 +289,15 @@ int main(void) {
   fail_restore=-1; assert(FO_ShowHiddenLocalFolders()); all_visible();
   reset(); main_thread=0;
   assert(!FO_HideUnconfiguredLocalFolders()); all_visible();
+  reset(); folders[FT_SENT].Total=1; reenter_indexes=20;
+  assert(FO_HideUnconfiguredLocalFolders());
+  assert(reentry_calls==12 && save_calls==1 && !folders[FT_SENT].hiddenFromTree);
+  reset(); folders[FT_DRAFTS].indexOK=0; reenter_indexes=20;
+  assert(FO_HideUnconfiguredLocalFolders());
+  assert(reentry_calls==12 && !folders[FT_DRAFTS].hiddenFromTree);
+  reenter_indexes=0; fail_hide=FT_DRAFTS; folders[FT_DRAFTS].indexOK=1;
+  assert(!FO_HideUnconfiguredLocalFolders());
+  fail_hide=-1; assert(FO_HideUnconfiguredLocalFolders());
   return 0;
 }
 '''

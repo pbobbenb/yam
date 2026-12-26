@@ -172,6 +172,7 @@ OVERLOAD(OM_NEW)
     MUIA_NList_Exports,               MUIV_NList_Exports_ColWidth|MUIV_NList_Exports_ColOrder,
     MUIA_NList_Imports,               MUIV_NList_Imports_ColWidth|MUIV_NList_Imports_ColOrder,
     MUIA_NListtree_DragDropSort,      FALSE,
+    MUIA_NListtree_FindUserDataHook,  MUIV_NListtree_FindUserDataHook_PointerCompare,
     MUIA_NListtree_Title,             TRUE,
     MUIA_NListtree_DoubleClick,       MUIV_NListtree_DoubleClick_All,
 
