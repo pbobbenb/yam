@@ -349,6 +349,9 @@ int main(void) {
   cleaned = TRUE; execution_value = IMAP_UPLOAD_EXECUTION_FINISHED;
   append_value = IMAP_APPEND_CONFIRMED;
   assert(run() && warnings == 0);
+  execution_value = IMAP_UPLOAD_FINAL_STATE_ERROR;
+  assert(!run() && warnings == 1);
+  warnings = 0; execution_value = IMAP_UPLOAD_EXECUTION_FINISHED;
   append_value = IMAP_APPEND_NOT_ATTEMPTED;
   assert(!run() && warnings == 0);
   append_value = IMAP_APPEND_UNKNOWN;

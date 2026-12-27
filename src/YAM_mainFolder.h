@@ -115,6 +115,10 @@ void  MA_FreeEMailStruct(struct ExtendedMail *email);
 BOOL  MA_GetIndex(struct Folder *folder);
 enum LoadedMode MA_LoadIndex(struct Folder *folder, BOOL full);
 BOOL  MA_NewMailFile(const struct Folder *folder, char *fullPath, const size_t fullPathSize);
+FILE *MA_OpenDraftSave(const struct Folder *folder, const char *target, BOOL replacing,
+                       char *temporary, size_t temporarySize);
+BOOL  MA_CommitDraftSave(const struct Folder *folder, const char *target,
+                         const char *temporary, BOOL replacing);
 BOOL  MA_PromptFolderPassword(struct Folder *fo, APTR win);
 BOOL  MA_ReadHeader(const char *mailFile, FILE *fh, struct MinList *headerList, enum ReadHeaderMode mode);
 BOOL  MA_SaveIndex(struct Folder *folder);

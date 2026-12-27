@@ -4312,6 +4312,8 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
       struct Mail *refMail = mnode->mail;
       struct Mail *newMail = NULL;
       char newMailFile[SIZE_PATHFILE];
+      char draftTemporary[SIZE_PATHFILE];
+      BOOL replacingDraft = FALSE;
 
       // count the number of reference
       // mails we processed already
@@ -4337,6 +4339,7 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
             if(refMail != NULL && MailExists(refMail, outfolder) == TRUE)
             {
               GetMailFile(newMailFile, sizeof(newMailFile), outfolder, refMail);
+              replacingDraft = mode == WRITE_DRAFT;
               break;
             }
           }
@@ -4351,6 +4354,7 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
             if(isDraftsFolder(outfolder) && wmData->draftMail != NULL && MailExists(wmData->draftMail, outfolder) == TRUE)
             {
               GetMailFile(newMailFile, sizeof(newMailFile), outfolder, wmData->draftMail);
+              replacingDraft = mode == WRITE_DRAFT;
 
               if(wmData->mode == NMM_EDIT)
                 newmode = NMM_EDIT; // keep EDIT mode when we were editing a drafts mail.
@@ -4368,9 +4372,13 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
       if(IsStrEmpty(newMailFile) == FALSE)
       {
         // now open the new mail file for write operations
-        if((comp.FH = fopen(newMailFile, "w")) != NULL)
+        if((comp.FH = mode == WRITE_DRAFT ?
+                      MA_OpenDraftSave(outfolder, newMailFile, replacingDraft,
+                                       draftTemporary, sizeof(draftTemporary)) :
+                      fopen(newMailFile, "w")) != NULL)
         {
           struct ExtendedMail *email = NULL;
+          BOOL writeError;
 
           // change file buffer settings
           setvbuf(comp.FH, NULL, _IOFBF, SIZE_FILEBUF);
@@ -4384,7 +4392,8 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
           set(obj, MUIA_Window_Sleep, FALSE);
 
           // close the file handle immediately
-          if(fclose(comp.FH) != 0)
+          writeError = ferror(comp.FH) != 0;
+          if(fclose(comp.FH) != 0 || writeError)
           {
             success = FALSE;
             ER_NewError(tr(MSG_ER_CANNOT_CREATE_MAIL_FILE), newMailFile);
@@ -4395,7 +4404,17 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
           // as expected stop here
           if(success == FALSE)
           {
-            DeleteFile(newMailFile);
+            if(DeleteFile(mode == WRITE_DRAFT ? draftTemporary : newMailFile) == DOSFALSE)
+              W(DBF_MAIL, "could not remove incomplete mail file");
+            goto out;
+          }
+
+          if(mode == WRITE_DRAFT &&
+             MA_CommitDraftSave(outfolder, newMailFile, draftTemporary, replacingDraft) == FALSE)
+          {
+            success = FALSE;
+            W(DBF_MAIL, "could not install draft replacement '%s'", draftTemporary);
+            ER_NewError(tr(MSG_ER_CANNOT_CREATE_MAIL_FILE), newMailFile);
             goto out;
           }
 
@@ -4548,6 +4567,7 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
         }
         else
         {
+          success = FALSE;
           ER_NewError(tr(MSG_ER_CANNOT_CREATE_MAIL_FILE), newMailFile);
           goto out;
         }

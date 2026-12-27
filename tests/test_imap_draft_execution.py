@@ -277,6 +277,30 @@ int main(void) {
   assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_ALREADY_RECORDED);
   assert(appends == 2);
 
+  initialize(&folder, &server, TRUE);
+  response.status = IMAP_APPEND_CONFIRMED; response.uidValidity = 0; response.uid = 0;
+  assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_FINAL_STATE_ERROR);
+  assert(on_disk(request.draftSnapshotKey)->phase == IMAP_UPLOAD_CONFIRMED &&
+         on_disk(request.draftSnapshotKey)->uid == 0 && appends == 1 && !draft_map_calls);
+  assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_ALREADY_RECORDED);
+  assert(appends == 1);
+  strcpy(request.draftSnapshotKey, "ABCDEFGHIJKL.003,");
+  assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_EXECUTION_ERROR);
+  assert(appends == 1 && on_disk(request.draftSnapshotKey)->phase == IMAP_UPLOAD_PENDING);
+
+  strcpy(request.draftSnapshotKey, "abcdefghijkl.001,");
+  initialize(&folder, &server, TRUE);
+  response.status = IMAP_APPEND_CONFIRMED; response.uidValidity = 8; response.uid = 42;
+  assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_FINAL_STATE_ERROR);
+  assert(on_disk(request.draftSnapshotKey)->phase == IMAP_UPLOAD_CONFIRMED &&
+         on_disk(request.draftSnapshotKey)->uidValidity == 8 && appends == 1 && !draft_map_calls);
+  assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_ALREADY_RECORDED);
+  assert(appends == 1);
+  strcpy(request.draftSnapshotKey, "ABCDEFGHIJKL.003,");
+  assert(ExecuteIMAPDraftUpload(&request, &server, "Drafts", &result) == IMAP_UPLOAD_EXECUTION_ERROR);
+  assert(appends == 1 && on_disk(request.draftSnapshotKey)->phase == IMAP_UPLOAD_PENDING);
+  strcpy(request.draftSnapshotKey, "abcdefghijkl.001,");
+
   initialize_history(&folder, &server);
   on_disk("ABCDEFGHIJKL.003,")->phase = IMAP_UPLOAD_CANCELLED;
   on_disk("ABCDEFGHIJKL.003,")->uidValidity = on_disk("ABCDEFGHIJKL.003,")->uid = 0;

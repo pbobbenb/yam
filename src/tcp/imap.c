@@ -2156,18 +2156,21 @@ static enum IMAPUploadExecutionStatus ExecuteIMAPDraftUpload(
       execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
       goto out;
     }
-    if(result->uid != 0 && result->uidValidity == request->selectedUidValidity)
+    if(result->uid == 0 || result->uidValidity != request->selectedUidValidity)
     {
-      request->uid = result->uid;
-      request->uidValidity = result->uidValidity;
-      if(SendIMAPSyncRequest(request, IMAP_SYNC_UPLOAD_DRAFT_MAP) != TRUE)
-      {
-        execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
-        goto out;
-      }
-      if(PruneConfirmedIMAPDraftHistory(request, &queue, record, previousAbsent) == FALSE)
-        W(DBF_NET, "could not fully clean up confirmed IMAP draft history");
+      W(DBF_NET, "IMAP draft was accepted but its UID could not be tracked");
+      execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
+      goto out;
     }
+    request->uid = result->uid;
+    request->uidValidity = result->uidValidity;
+    if(SendIMAPSyncRequest(request, IMAP_SYNC_UPLOAD_DRAFT_MAP) != TRUE)
+    {
+      execution = IMAP_UPLOAD_FINAL_STATE_ERROR;
+      goto out;
+    }
+    if(PruneConfirmedIMAPDraftHistory(request, &queue, record, previousAbsent) == FALSE)
+      W(DBF_NET, "could not fully clean up confirmed IMAP draft history");
   }
   else if(result->status == IMAP_APPEND_UNKNOWN)
   {

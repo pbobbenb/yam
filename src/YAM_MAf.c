@@ -266,6 +266,154 @@ static void MA_ValidateStatus(struct Folder *folder)
 }
 
 ///
+
+#define DRAFT_SAVE_BACKUP_PREFIX ".yb-"
+
+static BOOL DraftSaveFileExists(const char *path, BOOL *exists)
+{
+  BPTR lock = Lock(path, ACCESS_READ);
+
+  if(lock != 0)
+  {
+    UnLock(lock);
+    *exists = TRUE;
+    return TRUE;
+  }
+  if(IoErr() == ERROR_OBJECT_NOT_FOUND)
+  {
+    *exists = FALSE;
+    return TRUE;
+  }
+  W(DBF_FOLDER, "could not check draft file '%s'", path);
+  return FALSE;
+}
+
+static BOOL DraftSaveBackupPath(const struct Folder *folder, const char *target,
+                                char *backup, size_t size)
+{
+  char name[SIZE_MFILE + sizeof(DRAFT_SAVE_BACKUP_PREFIX)];
+  int length = snprintf(name, sizeof(name), "%s%s", DRAFT_SAVE_BACKUP_PREFIX,
+                        FilePart((char *)target));
+
+  return length >= 0 && (size_t)length < sizeof(name) &&
+         AddPath(backup, folder->Fullpath, name, size) != NULL;
+}
+
+FILE *MA_OpenDraftSave(const struct Folder *folder, const char *target, BOOL replacing,
+                       char *temporary, size_t temporarySize)
+{
+  char backup[SIZE_PATHFILE], name[24];
+  unsigned int attempt;
+  unsigned long id;
+  BOOL exists;
+
+  if(folder == NULL || target == NULL || temporary == NULL ||
+     DraftSaveBackupPath(folder, target, backup, sizeof(backup)) == FALSE ||
+     DraftSaveFileExists(backup, &exists) == FALSE || exists == TRUE ||
+     DraftSaveFileExists(target, &exists) == FALSE ||
+     (exists && !replacing) || (!exists && replacing))
+    return NULL;
+
+  id = (unsigned long)GetUniqueID() & 0xffffffffUL;
+  for(attempt = 0; attempt < 1000; attempt++)
+  {
+    snprintf(name, sizeof(name), ".yt-%08lx-%03u", id, attempt);
+    if(AddPath(temporary, folder->Fullpath, name, temporarySize) == NULL ||
+       DraftSaveFileExists(temporary, &exists) == FALSE)
+      return NULL;
+    if(exists == FALSE)
+      return fopen(temporary, "w");
+  }
+  return NULL;
+}
+
+BOOL MA_CommitDraftSave(const struct Folder *folder, const char *target,
+                        const char *temporary, BOOL replacing)
+{
+  char backup[SIZE_PATHFILE], index[SIZE_PATHFILE];
+  BOOL exists;
+
+  // A crash after either rename must force the index to be rebuilt.
+  if(folder == NULL || target == NULL || temporary == NULL ||
+     DraftSaveBackupPath(folder, target, backup, sizeof(backup)) == FALSE ||
+     AddPath(index, folder->Fullpath, ".index", sizeof(index)) == NULL ||
+     DraftSaveFileExists(backup, &exists) == FALSE || exists == TRUE ||
+     DraftSaveFileExists(target, &exists) == FALSE ||
+     (exists && !replacing) || (!exists && replacing) ||
+     DraftSaveFileExists(index, &exists) == FALSE ||
+     (exists && DeleteFile(index) == DOSFALSE))
+    return FALSE;
+  if(replacing && Rename(target, backup) == DOSFALSE)
+    return FALSE;
+  if(Rename(temporary, target) == DOSFALSE)
+  {
+    if(replacing && Rename(backup, target) == DOSFALSE)
+      W(DBF_FOLDER, "could not restore draft backup '%s'; replacement retained as '%s'", backup, temporary);
+    else if(DeleteFile(temporary) == DOSFALSE)
+      W(DBF_FOLDER, "could not remove draft temporary file '%s'", temporary);
+    return FALSE;
+  }
+  if(replacing && DeleteFile(backup) == DOSFALSE)
+    W(DBF_FOLDER, "could not remove draft backup '%s'", backup);
+  return TRUE;
+}
+
+static BOOL RecoverDraftSaves(const struct Folder *folder)
+{
+  char backup[SIZE_PATHFILE], target[SIZE_PATHFILE], index[SIZE_PATHFILE];
+  char name[SIZE_MFILE + sizeof(DRAFT_SAVE_BACKUP_PREFIX)];
+  BOOL found, exists;
+
+  do
+  {
+    APTR context;
+    struct ExamineData *ed;
+    LONG error;
+
+    found = FALSE;
+    if((context = ObtainDirContextTags(EX_StringName, (IPTR)folder->Fullpath,
+                                       EX_DataFields, EXF_TYPE|EXF_NAME, TAG_DONE)) == NULL)
+      return FALSE;
+    while((ed = ExamineDir(context)) != NULL)
+    {
+      const char *filename = ed->Name;
+      if(EXD_IS_FILE(ed) &&
+         strncmp(filename, DRAFT_SAVE_BACKUP_PREFIX, sizeof(DRAFT_SAVE_BACKUP_PREFIX) - 1) == 0 &&
+         isValidMailFile(filename + sizeof(DRAFT_SAVE_BACKUP_PREFIX) - 1) &&
+         strlen(filename) < sizeof(name))
+      {
+        strlcpy(name, filename, sizeof(name));
+        found = TRUE;
+        break;
+      }
+    }
+    error = found ? 0 : IoErr();
+    ReleaseDirContext(context);
+    if(error != 0 && error != ERROR_NO_MORE_ENTRIES)
+      return FALSE;
+    if(found)
+    {
+      if(AddPath(backup, folder->Fullpath, name, sizeof(backup)) == NULL ||
+         AddPath(target, folder->Fullpath, name + sizeof(DRAFT_SAVE_BACKUP_PREFIX) - 1,
+                 sizeof(target)) == NULL ||
+         AddPath(index, folder->Fullpath, ".index", sizeof(index)) == NULL ||
+         DraftSaveFileExists(target, &exists) == FALSE)
+        return FALSE;
+      {
+        BOOL indexExists;
+        if(DraftSaveFileExists(index, &indexExists) == FALSE ||
+           (indexExists && DeleteFile(index) == DOSFALSE))
+          return FALSE;
+      }
+      if((exists ? DeleteFile(backup) : Rename(backup, target)) == DOSFALSE)
+        return FALSE;
+    }
+  }
+  while(found);
+
+  return TRUE;
+}
+
 /// MA_LoadIndex
 //  Loads a folder index from disk
 enum LoadedMode MA_LoadIndex(struct Folder *folder, BOOL full)
@@ -281,6 +429,12 @@ enum LoadedMode MA_LoadIndex(struct Folder *folder, BOOL full)
   D(DBF_FOLDER, "Loading index for folder '%s'", folder->Name);
 
   AddPath(indexFileName, folder->Fullpath, ".index", sizeof(indexFileName));
+  if(isDraftsFolder(folder) && RecoverDraftSaves(folder) == FALSE)
+  {
+    W(DBF_FOLDER, "could not recover draft files in '%s'", folder->Fullpath);
+    ER_NewError(tr(MSG_ER_CANNOT_READ_INDEX), indexFileName, folder->Name);
+    return LM_UNLOAD;
+  }
 
   // Check the size of the index file. Even an empty folder has an index
   // file with a size of at least sizeof(struct FIndex).
