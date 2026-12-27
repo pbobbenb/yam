@@ -379,7 +379,7 @@ static BOOL RecoverDraftSaves(const struct Folder *folder)
       const char *filename = ed->Name;
       if(EXD_IS_FILE(ed) &&
          strncmp(filename, DRAFT_SAVE_BACKUP_PREFIX, sizeof(DRAFT_SAVE_BACKUP_PREFIX) - 1) == 0 &&
-         isValidMailFile(filename + sizeof(DRAFT_SAVE_BACKUP_PREFIX) - 1) &&
+         isValidMailFile((filename + sizeof(DRAFT_SAVE_BACKUP_PREFIX) - 1)) &&
          strlen(filename) < sizeof(name))
       {
         strlcpy(name, filename, sizeof(name));

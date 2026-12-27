@@ -14,6 +14,9 @@ class DraftSaveTest(unittest.TestCase):
         source = (ROOT / "src/YAM_MAf.c").read_text(encoding="latin-1")
         code = source[source.index('#define DRAFT_SAVE_BACKUP_PREFIX'):
                       source.index('/// MA_LoadIndex')]
+        utilities = (ROOT / "src/YAM_utilities.h").read_text(encoding="latin-1")
+        filename_macro = next(line for line in utilities.splitlines()
+                              if line.startswith("#define isValidMailFile("))
         harness = r'''
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
@@ -46,8 +49,6 @@ typedef void *APTR;
 #define SIZE_PATHFILE 512
 #define EXD_IS_FILE(ed) ((void)(ed), 1)
 #define W(...) ((void)0)
-#define isValidMailFile(file) (!(strlen(file) < 17 || (file)[12] != '.' || \
-                                 (file)[16] != ',' || !isdigit((unsigned char)(file)[13])))
 struct Folder { char Fullpath[SIZE_PATHFILE]; };
 struct ExamineData { const char *Name; };
 static int last_error, rename_calls, fail_rename, fail_restore, fail_delete_index;
@@ -199,8 +200,8 @@ int main(int argc, char **argv) {
             executable = pathlib.Path(tmp) / "draft-save"
             folder = pathlib.Path(tmp) / "mail"
             folder.mkdir()
-            path.write_text(harness + code + main)
-            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+            path.write_text(harness + filename_macro + "\n" + code + main)
+            subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
                             "-Wdeclaration-after-statement", str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable), str(folder)], check=True)
 
