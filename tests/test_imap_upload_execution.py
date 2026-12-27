@@ -37,7 +37,8 @@ enum IMAPUploadExecutionStatus {
   IMAP_UPLOAD_EXECUTION_FINISHED, IMAP_UPLOAD_FINAL_STATE_ERROR, IMAP_UPLOAD_FOLDER_BUSY,
   IMAP_UPLOAD_PREPARATION_ERROR, IMAP_UPLOAD_EXECUTION_CANCELLED
 };
-enum IMAPSyncOperation { IMAP_SYNC_BEGIN, IMAP_SYNC_PREPARE_SENT, IMAP_SYNC_PREPARE_DRAFT, IMAP_SYNC_END };
+enum IMAPSyncOperation { IMAP_SYNC_BEGIN, IMAP_SYNC_PREPARE_SENT, IMAP_SYNC_PREPARE_DRAFT,
+                         IMAP_SYNC_CLEAN_CANCELLED_DRAFT_SNAPSHOTS, IMAP_SYNC_END };
 struct IMAPAppendResult { enum IMAPAppendStatus status; unsigned long uidValidity, uid; };
 struct MailServerNode { int unused; };
 struct Mail { int unused; };
@@ -89,6 +90,7 @@ static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *r, enum IMAPSyncOperatio
     return begin_result;
   }
   assert(locked);
+  if (op == IMAP_SYNC_CLEAN_CANCELLED_DRAFT_SNAPSHOTS) return TRUE;
   if (op == IMAP_SYNC_PREPARE_SENT) {
     prepares++;
     if (!prepare_ok) return FALSE;

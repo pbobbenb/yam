@@ -145,6 +145,7 @@ enum IMAPSyncOperation
   IMAP_SYNC_MARK_DRAFT_MOVE,
   IMAP_SYNC_FINISH_DRAFT_MOVE,
   IMAP_SYNC_CLEAN_LOCAL_DRAFT_SNAPSHOT,
+  IMAP_SYNC_CLEAN_CANCELLED_DRAFT_SNAPSHOTS,
   IMAP_SYNC_UPLOAD_CONFIRM_RETRY,
   IMAP_SYNC_END
 };
@@ -1218,6 +1219,75 @@ enum IMAPDraftDiscardStatus InspectIMAPDraftDiscard(
   return IMAP_DRAFT_DISCARD_CANDIDATE;
 }
 
+static BOOL CleanCancelledIMAPDraftSnapshots(const struct Folder *folder,
+                                             const struct IMAPUploadQueue *queue,
+                                             const char *draftKey)
+{
+  const struct IMAPUploadRecord *record;
+  const struct IMAPUploadRecord *candidate, *latest;
+  char backup[SIZE_PATHFILE], name[sizeof(IMAP_DRAFT_SNAPSHOT_PREFIX) + 17];
+  char path[SIZE_PATHFILE];
+  BOOL exists, haveSnapshots = FALSE;
+
+  if(InspectIMAPDraftDiscard(queue, draftKey, &candidate, &latest) !=
+     IMAP_DRAFT_DISCARD_NO_REMOTE)
+    return TRUE;
+
+  for(record = queue->records; record != NULL; record = record->next)
+    if(strcmp(record->draftKey, draftKey) == 0)
+    {
+      snprintf(name, sizeof(name), "%s%s", IMAP_DRAFT_SNAPSHOT_PREFIX, record->filenameKey);
+      if(IsIMAPDraftSnapshotName(name) == FALSE ||
+         AddPath(path, folder->Fullpath, name, sizeof(path)) == NULL ||
+         IMAPLocalFileExists(path, &exists) == FALSE)
+        return FALSE;
+      if(exists)
+        haveSnapshots = TRUE;
+    }
+
+  if(haveSnapshots == FALSE)
+    return TRUE;
+  // An older journal must not revive records whose snapshots are removed.
+  if(AddPath(backup, folder->Fullpath, IMAP_DRAFT_UPLOAD_BACKUP, sizeof(backup)) == NULL ||
+     IMAPLocalFileExists(backup, &exists) == FALSE ||
+     (exists && DeleteFile(backup) == DOSFALSE))
+    return FALSE;
+
+  for(record = queue->records; record != NULL; record = record->next)
+    if(strcmp(record->draftKey, draftKey) == 0)
+    {
+      snprintf(name, sizeof(name), "%s%s", IMAP_DRAFT_SNAPSHOT_PREFIX, record->filenameKey);
+      if(AddPath(path, folder->Fullpath, name, sizeof(path)) == NULL ||
+         IMAPLocalFileExists(path, &exists) == FALSE ||
+         (exists && DeleteFile(path) == DOSFALSE))
+        return FALSE;
+    }
+  return TRUE;
+}
+
+static BOOL CleanAllCancelledIMAPDraftSnapshots(const struct Folder *folder,
+                                                const struct IMAPUploadQueue *queue)
+{
+  const struct IMAPUploadRecord *record;
+  BOOL success = TRUE;
+
+  for(record = queue->records; record != NULL; record = record->next)
+  {
+    const struct IMAPUploadRecord *other;
+
+    if(record->phase != IMAP_UPLOAD_CANCELLED)
+      continue;
+    for(other = queue->records; other != NULL; other = other->next)
+      if(strcmp(other->draftKey, record->draftKey) == 0 &&
+         other->revision > record->revision)
+        break;
+    if(other == NULL &&
+       CleanCancelledIMAPDraftSnapshots(folder, queue, record->draftKey) == FALSE)
+      success = FALSE;
+  }
+  return success;
+}
+
 enum LocalDraftDiscardResult PrepareLocalDraftDiscard(
     const struct Mail *draftMail, struct IMAPDraftDiscardTarget *target)
 {
@@ -1414,6 +1484,8 @@ static BOOL FinishIMAPDraftMove(const struct Folder *folder,
     W(DBF_NET, "could not save the confirmed IMAP draft move");
     return FALSE;
   }
+  if(CleanCancelledIMAPDraftSnapshots(folder, queue, record->draftKey) == FALSE)
+    W(DBF_NET, "could not clean up cancelled IMAP draft snapshots");
   return TRUE;
 }
 
@@ -1463,6 +1535,9 @@ enum IMAPDraftCancellationResult CancelPendingIMAPDraftUploads(
       result = FALSE;
     }
   }
+  if(result && inspection == IMAP_DRAFT_DISCARD_NO_REMOTE &&
+     CleanCancelledIMAPDraftSnapshots(folder, &queue, draftKey) == FALSE)
+    W(DBF_NET, "could not clean up cancelled IMAP draft snapshots");
   FreeIMAPUploadQueue(&queue);
   if(result == FALSE)
     return IMAP_DRAFT_CANCEL_ERROR;
@@ -3929,6 +4004,19 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
   if(request->operation == IMAP_SYNC_CLEAN_LOCAL_DRAFT_SNAPSHOT)
     return request->lockedFolder == folder && CleanAbsentIMAPFinalDraftSnapshot(request);
 
+  if(request->operation == IMAP_SYNC_CLEAN_CANCELLED_DRAFT_SNAPSHOTS)
+  {
+    struct IMAPUploadQueue queue;
+    BOOL result;
+
+    if(request->lockedFolder != folder ||
+       LoadIMAPDraftUploadQueue(folder, request->server, request->mailbox, &queue) == FALSE)
+      return FALSE;
+    result = CleanAllCancelledIMAPDraftSnapshots(folder, &queue);
+    FreeIMAPUploadQueue(&queue);
+    return result;
+  }
+
   if(request->operation == IMAP_SYNC_LOCK_DISCARD_TRASH)
   {
     struct Folder *trashFolder = FindFolderByID(G->folders, request->trashFolderID);
@@ -4823,6 +4911,9 @@ enum IMAPUploadExecutionStatus ProcessPendingIMAPDraftUploads(
     return IMAP_UPLOAD_FOLDER_BUSY;
   if(beginResult != TRUE)
     return IMAP_UPLOAD_EXECUTION_ERROR;
+
+  if(SendIMAPSyncRequest(&request, IMAP_SYNC_CLEAN_CANCELLED_DRAFT_SNAPSHOTS) != TRUE)
+    W(DBF_NET, "could not retry cancelled IMAP draft snapshot cleanup");
 
   if(LoadIMAPDraftUploadQueue(request.lockedFolder, server, mailbox, &queue) == TRUE)
   {

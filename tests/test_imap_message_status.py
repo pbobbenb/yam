@@ -838,6 +838,11 @@ static BOOL LoadIMAPDraftUploadQueue(const struct Folder *f, const struct MailSe
   }
   return LoadIMAPUploadQueue(f, s, mailbox, queue);
 }
+static int cancelled_cleanup_calls;
+static BOOL CleanAllCancelledIMAPDraftSnapshots(const struct Folder *folder,
+                                                const struct IMAPUploadQueue *queue) {
+  (void)folder; (void)queue; cancelled_cleanup_calls++; return TRUE;
+}
 static BOOL SaveIMAPUploadQueue(const struct Folder *folder,
                                 const struct MailServerNode *server,
                                 const struct IMAPUploadQueue *queue) {
@@ -1088,6 +1093,11 @@ int main(void) {
   assert(ProcessIMAPSyncRequest(&req) && final_cleanup_calls == 1);
   req.lockedFolder = &destination;
   assert(!ProcessIMAPSyncRequest(&req) && final_cleanup_calls == 1);
+  req.lockedFolder = &folder;
+  req.operation = IMAP_SYNC_CLEAN_CANCELLED_DRAFT_SNAPSHOTS;
+  assert(ProcessIMAPSyncRequest(&req) && cancelled_cleanup_calls == 1);
+  req.lockedFolder = &destination;
+  assert(!ProcessIMAPSyncRequest(&req) && cancelled_cleanup_calls == 1);
   req.lockedFolder = &folder;
   {
     struct Mail draft = { .sflags = SFLAG_READ | SFLAG_MARKED, .Folder = &folder };

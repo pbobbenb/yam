@@ -88,10 +88,12 @@ struct IMAPSyncState {
 struct IMAPSyncRequest {
   struct Folder *lockedFolder; const struct MailServerNode *server; struct IMAPSyncState state;
 };
-static int fail_install, fail_restore, fail_snapshot_rename, folder_syncing, not_main_thread, fail_marker_check, fail_intent_delete, fail_backup_delete;
+static int fail_install, fail_restore, fail_snapshot_rename, folder_syncing, not_main_thread, fail_marker_check, fail_intent_delete, fail_backup_delete, fail_snapshot_delete;
+static int snapshot_deletes, fail_snapshot_delete_after;
 BOOL GetIMAPDraftSnapshotPath(const struct Folder *folder, const struct MailServerNode *server,
                               const struct IMAPUploadQueue *queue, const char *snapshotKey,
                               char *path, size_t pathSize);
+BOOL IsIMAPDraftSnapshotName(const char *filename);
 static BOOL IsMainThread(void) { return !not_main_thread; }
 static BOOL IsIMAPFolderSyncing(const struct Folder *folder) {
   assert(folder); return folder_syncing;
@@ -126,6 +128,8 @@ static int Rename(const char *old, const char *new) {
 static int DeleteFile(const char *path) {
   if (fail_intent_delete && strstr(path, ".imd-pending")) return FALSE;
   if (fail_backup_delete && strstr(path, ".imap-draft-upload.bak")) return FALSE;
+  if (fail_snapshot_delete && strstr(path, ".imd-")) return FALSE;
+  if (strstr(path, ".imd-") && ++snapshot_deletes == fail_snapshot_delete_after) return FALSE;
   return remove(path) == 0;
 }
 static void BuildIMAPFolderNames(const struct MailServerNode *server, const char *mailbox,
@@ -153,6 +157,104 @@ int main(void) {
   fail_marker_check = 1;
   assert(!HasIMAPDraftUploadData(&folder, &hasData));
   fail_marker_check = 0;
+
+  {
+    const char *firstKey = "0123456789ab.001,", *secondKey = "0123456789ab.002,";
+    const char *otherKey = "abcdef012345.003,";
+    struct Folder cleanupFolder = {"cleanup", "17:imap.example:alice", "Drafts", FALSE};
+    struct IMAPUploadQueue initial, reloaded;
+    struct IMAPUploadRecord *item, *firstRecord = NULL;
+
+    assert(!mkdir("cleanup", 0700));
+    assert(LoadIMAPDraftUploadQueue(&cleanupFolder, &server, "Drafts", &initial));
+    assert(SetIMAPDraftUploadRecord(&initial, firstKey, two, 1, 0, 0, 0,
+                                    IMAP_UPLOAD_CONFIRMED, 7, 42));
+    assert(SetIMAPDraftUploadRecord(&initial, secondKey, two, 2, 1, 0, 0,
+                                    IMAP_UPLOAD_CANCELLED, 0, 0));
+    assert(SetIMAPDraftUploadRecord(&initial, otherKey, one, 1, 0, 0, 0,
+                                    IMAP_UPLOAD_UNCERTAIN, 0, 0));
+    assert(SaveIMAPUploadQueue(&cleanupFolder, &server, &initial));
+    fh = fopen("cleanup/.imd-present", "wb"); assert(fh); fclose(fh);
+    fh = fopen("cleanup/.imd-0123456789ab.001,", "wb"); assert(fh); fclose(fh);
+    fh = fopen("cleanup/.imd-0123456789ab.002,", "wb"); assert(fh); fclose(fh);
+    fh = fopen("cleanup/.imd-abcdef012345.003,", "wb"); assert(fh); fclose(fh);
+    assert(CleanAllCancelledIMAPDraftSnapshots(&cleanupFolder, &initial));
+    assert(FileExists("cleanup/.imd-0123456789ab.001,") &&
+           FileExists("cleanup/.imd-0123456789ab.002,"));
+    for(item = initial.records; item; item = item->next)
+      if(!strcmp(item->filenameKey, firstKey)) firstRecord = item;
+    assert(firstRecord);
+    firstRecord->phase = IMAP_UPLOAD_UNCERTAIN;
+    firstRecord->uidValidity = firstRecord->uid = 0;
+    assert(CleanAllCancelledIMAPDraftSnapshots(&cleanupFolder, &initial));
+    assert(FileExists("cleanup/.imd-0123456789ab.001,") &&
+           FileExists("cleanup/.imd-0123456789ab.002,"));
+    firstRecord->phase = IMAP_UPLOAD_CONFIRMED;
+    firstRecord->uidValidity = 7; firstRecord->uid = 42;
+    assert(firstRecord && SaveUncertainIMAPDraftMove(&cleanupFolder, &server, &initial, firstRecord));
+    assert(CleanAllCancelledIMAPDraftSnapshots(&cleanupFolder, &initial));
+    assert(FileExists("cleanup/.imd-0123456789ab.001,") &&
+           FileExists("cleanup/.imd-0123456789ab.002,"));
+    fail_backup_delete = 1;
+    assert(FinishIMAPDraftMove(&cleanupFolder, &server, &initial, firstRecord));
+    assert(FileExists("cleanup/.imd-0123456789ab.001,") &&
+           FileExists("cleanup/.imd-0123456789ab.002,"));
+    fail_backup_delete = 0; fail_snapshot_delete = 1;
+    assert(!CleanAllCancelledIMAPDraftSnapshots(&cleanupFolder, &initial));
+    assert(FileExists("cleanup/.imd-0123456789ab.001,") &&
+           FileExists("cleanup/.imd-0123456789ab.002,"));
+    fail_snapshot_delete = 0; snapshot_deletes = 0; fail_snapshot_delete_after = 2;
+    assert(!CleanAllCancelledIMAPDraftSnapshots(&cleanupFolder, &initial));
+    assert(FileExists("cleanup/.imd-0123456789ab.001,") !=
+           FileExists("cleanup/.imd-0123456789ab.002,"));
+    fail_snapshot_delete_after = 0;
+    assert(CleanAllCancelledIMAPDraftSnapshots(&cleanupFolder, &initial));
+    assert(!FileExists("cleanup/.imd-0123456789ab.001,") &&
+           !FileExists("cleanup/.imd-0123456789ab.002,") &&
+           FileExists("cleanup/.imd-abcdef012345.003,"));
+    assert(!FileExists("cleanup/.imap-draft-upload.bak"));
+    FreeIMAPUploadQueue(&initial);
+    assert(LoadIMAPDraftUploadQueue(&cleanupFolder, &server, "Drafts", &reloaded));
+    assert(CleanAllCancelledIMAPDraftSnapshots(&cleanupFolder, &reloaded));
+    for(item = reloaded.records; item; item = item->next)
+      if(!strcmp(item->draftKey, two)) assert(item->phase == IMAP_UPLOAD_CANCELLED);
+    FreeIMAPUploadQueue(&reloaded);
+  }
+
+  {
+    struct Folder immediate = {"cleanup-immediate", "17:imap.example:alice", "Drafts", FALSE};
+    struct IMAPUploadQueue initial, reloaded;
+    FILE *source = tmpfile();
+    char firstKey[18], nextKey[18], firstPath[SIZE_PATHFILE], nextPath[SIZE_PATHFILE];
+    struct IMAPUploadRecord *item, *firstRecord = NULL;
+
+    assert(source && !mkdir("cleanup-immediate", 0700));
+    assert(fputs("saved draft", source) >= 0 && fflush(source) == 0);
+    assert(QueueIMAPDraftSnapshot(&immediate, &server, "Drafts", two, 0, 0, source, firstKey));
+    assert(LoadIMAPDraftUploadQueue(&immediate, &server, "Drafts", &initial));
+    assert(GetIMAPDraftSnapshotPath(&immediate, &server, &initial, firstKey, firstPath, sizeof(firstPath)));
+    assert(SetIMAPDraftUploadRecord(&initial, firstKey, two, 1, 0, 0, 0,
+                                    IMAP_UPLOAD_CONFIRMED, 7, 42));
+    assert(SaveIMAPUploadQueue(&immediate, &server, &initial));
+    assert(SaveUncertainIMAPDraftMove(&immediate, &server, &initial, initial.records));
+    assert(FileExists(firstPath));
+    assert(FinishIMAPDraftMove(&immediate, &server, &initial, initial.records));
+    assert(!FileExists(firstPath));
+    FreeIMAPUploadQueue(&initial);
+
+    assert(QueueIMAPDraftSnapshot(&immediate, &server, "Drafts", two, 0, 0, source, nextKey));
+    assert(LoadIMAPDraftUploadQueue(&immediate, &server, "Drafts", &reloaded));
+    assert(GetIMAPDraftSnapshotPath(&immediate, &server, &reloaded, nextKey, nextPath, sizeof(nextPath)));
+    for(item = reloaded.records; item; item = item->next)
+      if(!strcmp(item->filenameKey, firstKey)) firstRecord = item;
+    assert(firstRecord && firstRecord->phase == IMAP_UPLOAD_CANCELLED);
+    assert(GetIMAPDraftUploadReadiness(&reloaded, nextKey, 7, &previousUid) == IMAP_DRAFT_UPLOAD_READY);
+    FreeIMAPUploadQueue(&reloaded);
+    assert(CancelPendingIMAPDraftUploads(&immediate, &server, "Drafts", two) ==
+           IMAP_DRAFT_CANCEL_NO_KNOWN_REMOTE);
+    assert(!FileExists(nextPath));
+    fclose(source);
+  }
 
   {
     struct IMAPUploadQueue selection = {0};
