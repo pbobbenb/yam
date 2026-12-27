@@ -325,6 +325,10 @@ enum IMAPDraftDiscardStatus InspectIMAPDraftDiscard(
     const struct IMAPUploadRecord **latest);
 enum LocalDraftDiscardResult PrepareLocalDraftDiscard(
     const struct Mail *draftMail, struct IMAPDraftDiscardTarget *target);
+// The reference must be revalidated against local and server state before any cleanup.
+BOOL FindIMAPDraftSnapshotReference(const struct Folder *folder,
+                                    const struct MailServerNode *server,
+                                    const struct Mail *draftMail, char snapshotKey[18]);
 BOOL IsIMAPDraftSnapshotName(const char *filename);
 // Worker-side discard: verifies the local snapshot and candidate server copy,
 // then moves only the server copy to Trash and reports success.

@@ -3620,6 +3620,39 @@ static BOOL IMAPLocalDraftMatchesSnapshot(const struct Folder *folder,
   return same;
 }
 
+BOOL FindIMAPDraftSnapshotReference(const struct Folder *folder,
+                                    const struct MailServerNode *server,
+                                    const struct Mail *draftMail, char snapshotKey[18])
+{
+  struct IMAPUploadQueue queue;
+  const struct IMAPUploadRecord *candidate, *latest;
+  char draftKey[18];
+  BOOL found = FALSE;
+
+  if(snapshotKey == NULL)
+    return FALSE;
+  snapshotKey[0] = '\0';
+  if(IsMainThread() == FALSE || folder == NULL || server == NULL ||
+     folder->imapIconType != FT_DRAFTS || folder->imapEditing ||
+     IsIMAPFolderSyncing(folder) || draftMail == NULL ||
+     !isDraftsFolder(draftMail->Folder) || strlen(draftMail->MailFile) < 17 ||
+     MailExists(draftMail, draftMail->Folder) == FALSE ||
+     LoadIMAPDraftUploadQueue(folder, server, folder->imapMailbox, &queue) == FALSE)
+    return FALSE;
+  strlcpy(draftKey, draftMail->MailFile, sizeof(draftKey));
+  if(InspectIMAPDraftDiscard(&queue, draftKey, &candidate, &latest) ==
+       IMAP_DRAFT_DISCARD_CANDIDATE &&
+     latest->phase == IMAP_UPLOAD_CONFIRMED &&
+     IMAPLocalDraftMatchesSnapshot(folder, server, &queue, latest) &&
+     MailExists(draftMail, draftMail->Folder))
+  {
+    strlcpy(snapshotKey, latest->filenameKey, 18);
+    found = TRUE;
+  }
+  FreeIMAPUploadQueue(&queue);
+  return found;
+}
+
 static BOOL IMAPLocalDraftAbsentOnDisk(const struct Folder *folder, const char *draftKey,
                                        BOOL *absent)
 {

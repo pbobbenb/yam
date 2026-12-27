@@ -154,6 +154,9 @@ struct Compose
   struct WritePart *        FirstPart;      // ptr to first MIME part of mail
   struct Mail *             refMail;        // ptr to the original mail we composing a new one from.
   struct Mail *             DraftMail;      // ptr to the local or server draft we are sending.
+  const char *              DraftSnapshot;
+  const char *              DraftAccount;
+  const char *              DraftMailbox;
   enum NewMailMode          Mode;           // the mode this mail was composed of
   int                       Importance;     // the importance level of the mail (low/normal/high)
   struct SignatureNode *    Signature;      // the signature that is used when composing the mail

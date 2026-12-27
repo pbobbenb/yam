@@ -3989,6 +3989,53 @@ static BOOL QueueLocalDraftSnapshot(const struct UserIdentityNode *identity,
   return TRUE;
 }
 
+struct SendDraftReference
+{
+  char account[SIZE_PATHFILE];
+  char mailbox[SIZE_PATHFILE];
+  char snapshot[18];
+};
+
+static BOOL CaptureSendDraftReference(const struct UserIdentityNode *identity,
+                                      const struct Mail *draftMail,
+                                      struct SendDraftReference *reference)
+{
+  struct MailServerNode *server;
+  struct FolderNode *node;
+  struct Folder *draftFolder = NULL;
+  char account[SIZE_PATHFILE], name[SIZE_NAME];
+  unsigned int matches = 0;
+  BOOL found;
+
+  if(identity == NULL || draftMail == NULL || reference == NULL ||
+     identity->incomingType != MST_IMAP || identity->uploadDraftMail == FALSE ||
+     identity->incomingServerID == 0 ||
+     (server = FindMailServer(&C->imapServerList, identity->incomingServerID)) == NULL ||
+     isServerActive(server) == FALSE)
+    return FALSE;
+  BuildIMAPFolderNames(server, "", account, sizeof(account), name, sizeof(name));
+  LockFolderListShared(G->folders);
+  ForEachFolderNode(G->folders, node)
+  {
+    struct Folder *folder = node->folder;
+    if(folder != NULL && !isGroupFolder(folder) && folder->imapIconType == FT_DRAFTS &&
+       folder->imapMailbox[0] != '\0' && strcmp(folder->imapAccountKey, account) == 0)
+    {
+      draftFolder = folder;
+      matches++;
+    }
+  }
+  found = matches == 1 &&
+          FindIMAPDraftSnapshotReference(draftFolder, server, draftMail, reference->snapshot);
+  if(found)
+  {
+    strlcpy(reference->account, account, sizeof(reference->account));
+    strlcpy(reference->mailbox, draftFolder->imapMailbox, sizeof(reference->mailbox));
+  }
+  UnlockFolderList(G->folders);
+  return found;
+}
+
 ///
 /// DECLARE(ComposeMail)
 //  Validates write window options and generates a new message
@@ -3996,6 +4043,7 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
 {
   GETDATA;
   struct Compose comp;
+  struct SendDraftReference draftReference;
   struct MailList *newMailList = NULL;
   struct MailList *refMailList = NULL;
   char *addr;
@@ -4284,6 +4332,19 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
   comp.Mode = wmData->mode;
   comp.Identity = wmData->identity;
   comp.DraftMail = wmData->draftMail;
+  if((mode == WRITE_SEND || mode == WRITE_QUEUE) && IMAP_DRAFT_UPLOADS_ENABLED == TRUE &&
+     wmData->draftMail != NULL && wmData->identity != NULL &&
+     wmData->identity->incomingType == MST_IMAP && wmData->identity->uploadDraftMail == TRUE)
+  {
+    if(CaptureSendDraftReference(wmData->identity, wmData->draftMail, &draftReference))
+    {
+      comp.DraftSnapshot = draftReference.snapshot;
+      comp.DraftAccount = draftReference.account;
+      comp.DraftMailbox = draftReference.mailbox;
+    }
+    else
+      W(DBF_NET, "could not capture a confirmed IMAP draft revision for sending");
+  }
 
   outfolder = FO_GetFolderByType(mode == WRITE_DRAFT ? FT_DRAFTS : FT_OUTGOING, NULL);
   D(DBF_MAIL, "outfolder '%s'", outfolder->Name);

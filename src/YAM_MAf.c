@@ -2878,6 +2878,16 @@ struct ExtendedMail *MA_ExamineMail(const struct Folder *folder, const char *fil
       {
         strlcpy(email->DraftFile, value, sizeof(email->DraftFile));
       }
+      else if(stricmp(field, "x-yam-draft-snapshot") == 0)
+      {
+        if(strlen(value) == sizeof(email->DraftSnapshot) - 1)
+          strlcpy(email->DraftSnapshot, value, sizeof(email->DraftSnapshot));
+        else
+        {
+          email->DraftSnapshot[0] = '\0';
+          W(DBF_MAIL, "invalid draft snapshot reference");
+        }
+      }
       else if(deep == TRUE) // and if we end up here we check if we really have to go further
       {
         if(stricmp(field, "x-yam-options") == 0)

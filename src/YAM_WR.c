@@ -1268,6 +1268,9 @@ BOOL WriteOutMessage(struct Compose *comp)
       tcomp.DelSent = FALSE;
       tcomp.RequestMDN = FALSE;
       tcomp.UserInfo = FALSE;
+      tcomp.DraftSnapshot = NULL;
+      tcomp.DraftAccount = NULL;
+      tcomp.DraftMailbox = NULL;
 
       if(WriteOutMessage(&tcomp) == TRUE)    /* recurse! */
       {
@@ -1336,7 +1339,13 @@ BOOL WriteOutMessage(struct Compose *comp)
     strlcpy(draftFile, comp->DraftMail->MailFile, sizeof(draftFile));
     draftFile[17] = '\0';
     EmitHeader(fh, "X-YAM-Draft-File", draftFile, comp->codeset);
-    if(comp->DraftMail->Folder != NULL &&
+    if(comp->DraftSnapshot != NULL && comp->DraftAccount != NULL && comp->DraftMailbox != NULL)
+    {
+      EmitHeader(fh, "X-YAM-Draft-Account", comp->DraftAccount, comp->codeset);
+      EmitHeader(fh, "X-YAM-Draft-Mailbox", comp->DraftMailbox, comp->codeset);
+      EmitHeader(fh, "X-YAM-Draft-Snapshot", comp->DraftSnapshot, comp->codeset);
+    }
+    else if(comp->DraftMail->Folder != NULL &&
        comp->DraftMail->Folder->imapMailbox[0] != '\0' &&
        comp->DraftMail->Folder->imapAccountKey[0] != '\0')
     {

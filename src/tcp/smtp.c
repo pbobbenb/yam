@@ -212,6 +212,7 @@ static void CaptureIMAPDraftCleanupInfo(struct MailTransferNode *tn, struct Mail
     strlcpy(tn->draftAccountKey, email->DraftAccount, sizeof(tn->draftAccountKey));
     strlcpy(tn->draftMailbox, email->DraftMailbox, sizeof(tn->draftMailbox));
     strlcpy(tn->draftFile, email->DraftFile, sizeof(tn->draftFile));
+    strlcpy(tn->draftSnapshot, email->DraftSnapshot, sizeof(tn->draftSnapshot));
     MA_FreeEMailStruct(email);
   }
 }
