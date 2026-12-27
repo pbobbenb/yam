@@ -86,6 +86,13 @@ struct Data
 */
 
 /* Private Functions */
+static BOOL ShowMailRecipients(const struct Folder *folder)
+{
+  return isSentMailFolder(folder) ||
+         (isStandardIMAPFolder(folder) &&
+          (folder->imapIconType == FT_SENT || folder->imapIconType == FT_DRAFTS));
+}
+
 static BOOL CanRetryIMAPSentUpload(const struct Mail *mail)
 {
   const struct Folder *folder = mail != NULL ? mail->Folder : NULL;
@@ -143,7 +150,7 @@ static int MailCompare(struct Mail *entry1, struct Mail *entry2, LONG column)
       char *addr1;
       char *addr2;
 
-      if(isSentMailFolder(entry1->Folder))
+      if(ShowMailRecipients(entry1->Folder))
       {
         pe1 = &entry1->To;
         pe2 = &entry2->To;
@@ -471,8 +478,10 @@ OVERLOAD(MUIM_NList_Display)
         struct Person *pe;
         char *addr = NULL;
 
-        if(((isCustomMixedFolder(mail->Folder) || isTrashFolder(mail->Folder) || isSpamFolder(mail->Folder)) &&
-            (hasStatusSent(mail) || hasStatusError(mail))) || (data->inSearchWindow == TRUE && isSentMailFolder(mail->Folder)))
+        if((!ShowMailRecipients(mail->Folder) &&
+            (isCustomMixedFolder(mail->Folder) || isTrashFolder(mail->Folder) || isSpamFolder(mail->Folder)) &&
+            (hasStatusSent(mail) || hasStatusError(mail))) ||
+           (data->inSearchWindow == TRUE && ShowMailRecipients(mail->Folder)))
         {
           pe = &mail->To;
 
@@ -480,7 +489,7 @@ OVERLOAD(MUIM_NList_Display)
           toPrefix = TRUE;
         }
         else
-          pe = isSentMailFolder(mail->Folder) ? &mail->To : &mail->From;
+          pe = ShowMailRecipients(mail->Folder) ? &mail->To : &mail->From;
 
         // in case the user wants to take the additional pain
         // of performing an addressbook lookup for every mail in the
@@ -620,21 +629,25 @@ OVERLOAD(MUIM_NList_Display)
 
       // depending on the current folder and the parent object we
       // display different titles for different columns
-      if(data->inSearchWindow == FALSE && isSentMailFolder(folder))
+      if(data->inSearchWindow == FALSE && ShowMailRecipients(folder))
       {
         ndm->strings[1] = (STRPTR)tr(MSG_To);
-        ndm->strings[7] = (STRPTR)tr(MSG_DATE_SENT);
       }
       else if(data->inSearchWindow == TRUE || isCustomMixedFolder(folder) || isTrashFolder(folder) || isSpamFolder(folder))
       {
         ndm->strings[1] = (STRPTR)tr(MSG_FROMTO);
-        ndm->strings[7] = (STRPTR)tr(MSG_DATE_SNTRCVD);
       }
       else
       {
         ndm->strings[1] = (STRPTR)tr(MSG_From);
-        ndm->strings[7] = (STRPTR)tr(MSG_DATE_RECEIVED);
       }
+
+      if(data->inSearchWindow == FALSE && isSentMailFolder(folder))
+        ndm->strings[7] = (STRPTR)tr(MSG_DATE_SENT);
+      else if(data->inSearchWindow == TRUE || isCustomMixedFolder(folder) || isTrashFolder(folder) || isSpamFolder(folder))
+        ndm->strings[7] = (STRPTR)tr(MSG_DATE_SNTRCVD);
+      else
+        ndm->strings[7] = (STRPTR)tr(MSG_DATE_RECEIVED);
 
       ndm->strings[2] = (STRPTR)tr(MSG_ReturnAddress);
       ndm->strings[3] = (STRPTR)tr(MSG_Subject);
@@ -717,11 +730,12 @@ OVERLOAD(MUIM_NList_ContextMenuBuild)
       if(mail != NULL)
       {
         BOOL isSentMail = isSentMailFolder(fo);
+        BOOL showRecipients = ShowMailRecipients(fo);
         BOOL isArchive = isArchiveFolder(fo);
         BOOL canUploadToIMAP = CanRetryIMAPSentUpload(mail);
         BOOL hasattach = FALSE;
         ULONG numSelected = 0;
-        struct Person *pers = isSentMail ? &mail->To : &mail->From;
+        struct Person *pers = showRecipients ? &mail->To : &mail->From;
         char address[SIZE_LARGE];
         Object *afterThis;
 
@@ -738,7 +752,7 @@ OVERLOAD(MUIM_NList_ContextMenuBuild)
         DoMethod(obj, MUIM_NList_Select, MUIV_NList_Select_All, MUIV_NList_Select_Ask, &numSelected);
 
         // now we create the menu title of the context menu
-        snprintf(data->context_menu_title, sizeof(data->context_menu_title), "%s: ", tr(isSentMail ? MSG_To : MSG_From));
+        snprintf(data->context_menu_title, sizeof(data->context_menu_title), "%s: ", tr(showRecipients ? MSG_To : MSG_From));
         strlcat(data->context_menu_title, BuildAddress(address, sizeof(address), pers->Address, pers->RealName), 20-strlen(data->context_menu_title) > 0 ? 20-strlen(data->context_menu_title) : 0);
         strlcat(data->context_menu_title, "...", sizeof(data->context_menu_title));
 
