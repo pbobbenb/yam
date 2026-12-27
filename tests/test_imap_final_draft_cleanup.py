@@ -1,4 +1,4 @@
-"""Verify cleanup of absent final server drafts only when a local copy is safe."""
+"""Verify cleanup of absent final server drafts and protection of local drafts."""
 
 import pathlib
 import subprocess
@@ -10,19 +10,23 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPFinalDraftCleanupTest(unittest.TestCase):
-    def test_absence_and_local_copy_are_both_required(self):
+    def test_absent_server_draft_cleanup(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         start = source.index("static BOOL IsFinalIMAPDraftSnapshot(")
         end = source.index("///\n// read UIDVALIDITY", start)
         worker = source[start:end]
-        start = source.index("static BOOL CleanAbsentIMAPFinalDraftSnapshot(")
+        start = source.index("static BOOL IMAPLocalDraftAbsentOnDisk(")
         end = source.index("// All operations in this function", start)
         cleanup = source[start:end]
         start = source.index("static BOOL IMAPFilesMatch(FILE *first, FILE *second)\n{")
         end = source.index("static BOOL RemoveVanishedIMAPMessages(", start)
         compare = source[start:end]
+        header = (ROOT / "src/YAM_mainFolder.h").read_text()
+        draft_macros = "\n".join(line for line in header.splitlines()
+                                 if line.startswith("#define DRAFT_SAVE_")) + "\n"
         harness = r'''
 #include <assert.h>
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +34,8 @@ class IMAPFinalDraftCleanupTest(unittest.TestCase):
 #include <sys/stat.h>
 typedef int BOOL;
 typedef long IPTR;
+typedef long LONG;
+typedef void *APTR;
 #define TRUE 1
 #define FALSE 0
 #define DOSFALSE 0
@@ -38,8 +44,9 @@ typedef long IPTR;
 #define IMAP_UID_BATCH_SIZE 100
 #define FT_DRAFTS 1
 #define IMAP_SYNC_CLEAN_LOCAL_DRAFT_SNAPSHOT 9
+#define ERROR_NO_MORE_ENTRIES 232
 #define W(...) ((void)0)
-enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED };
+enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED, IMAP_UPLOAD_CANCELLED };
 enum IMAPUploadQueueKind { IMAP_UPLOAD_QUEUE_SENT, IMAP_UPLOAD_QUEUE_DRAFT };
 struct IMAPUploadRecord {
   struct IMAPUploadRecord *next;
@@ -80,12 +87,32 @@ static int disk_count, saves, fail_save_before, fail_save_after, fail_delete, fa
 static int fetch_calls, fetch_fail, all_present, send_calls, disappear, local_available, index_ok;
 static int change_uid_before_cleanup, change_name_during_unpack;
 static int compressed_local, unpack_finished;
+static int fail_directory_open, fail_directory_read, fail_cancel_cleanup, cancelled_cleanup_calls;
 static unsigned long present_uid;
 static struct Folder remote, local;
 static struct MailList list;
 static struct Mail mail, duplicate_mail;
 static struct MailNode node, duplicate_node;
 static char local_path[SIZE_PATHFILE], snapshot_path[SIZE_PATHFILE];
+struct ExamineData { const char *Name; };
+static struct ExamineData entry;
+static LONG directory_error;
+static APTR open_directory(const char *path) {
+  if (fail_directory_open) return NULL;
+  return opendir(path);
+}
+#define ObtainDirContextTags(tag, path, ...) open_directory((const char *)(path))
+static struct ExamineData *ExamineDir(APTR context) {
+  struct dirent *item;
+  if (fail_directory_read) { directory_error = 123; return NULL; }
+  errno = 0;
+  item = readdir(context);
+  if (!item) { directory_error = errno ? 123 : ERROR_NO_MORE_ENTRIES; return NULL; }
+  entry.Name = item->d_name;
+  return &entry;
+}
+static LONG IoErr(void) { return directory_error; }
+static void ReleaseDirContext(APTR context) { assert(closedir(context) == 0); }
 static BOOL CleanAbsentIMAPFinalDraftSnapshot(struct IMAPSyncRequest *request);
 static BOOL LoadIMAPDraftUploadQueue(const struct Folder *folder, const struct MailServerNode *server,
                                      const char *mailbox, struct IMAPUploadQueue *queue) {
@@ -157,6 +184,18 @@ static BOOL IMAPLocalFileExists(const char *path, BOOL *exists) {
   if (errno == ENOENT) { *exists = FALSE; return TRUE; }
   return FALSE;
 }
+static BOOL CleanCancelledIMAPDraftSnapshots(const struct Folder *folder,
+                                             const struct IMAPUploadQueue *queue,
+                                             const char *draftKey) {
+  const struct IMAPUploadRecord *record = queue->records;
+  (void)folder;
+  assert(record && record->phase == IMAP_UPLOAD_CANCELLED &&
+         record->uid == 0 && record->uidValidity == 0 &&
+         strcmp(record->draftKey, draftKey) == 0);
+  cancelled_cleanup_calls++;
+  if (fail_cancel_cleanup) return FALSE;
+  return remove(snapshot_path) == 0 || errno == ENOENT;
+}
 static BOOL FetchIMAPStatusBatch(struct Connection *conn, int *number,
                                  struct IMAPUIDMapping *const mappings[], size_t count,
                                  struct IMAPStatusFetchBatch *batch) {
@@ -209,10 +248,12 @@ static void reset(const char *dir, struct IMAPSyncRequest *request) {
   fetch_calls = fetch_fail = all_present = send_calls = disappear = 0;
   change_uid_before_cleanup = change_name_during_unpack = 0;
   compressed_local = unpack_finished = 0;
+  fail_directory_open = fail_directory_read = fail_cancel_cleanup = cancelled_cleanup_calls = 0;
   present_uid = 0; local_available = index_ok = TRUE;
 }
 int main(int argc, char **argv) {
   struct IMAPSyncRequest request;
+  struct IMAPUploadQueue queue;
   struct Connection conn = {0};
   struct MailServerNode server = {0};
   int command = 1, i;
@@ -227,7 +268,7 @@ int main(int argc, char **argv) {
   assert(RetryAbsentIMAPFinalDraftSnapshots(&conn, &command, &request, 7));
   assert(unpack_finished == 1 && disk_count == 0 && !exists(snapshot_path) && exists(local_path));
 
-  reset(argv[1], &request); request.server = &server; present_uid = 42;
+  reset(argv[1], &request); request.server = &server; present_uid = 42; list.head = NULL;
   assert(RetryAbsentIMAPFinalDraftSnapshots(&conn, &command, &request, 7));
   assert(fetch_calls == 1 && send_calls == 0 && disk_count == 1 && exists(snapshot_path));
 
@@ -240,15 +281,73 @@ int main(int argc, char **argv) {
   assert(RetryAbsentIMAPFinalDraftSnapshots(&conn, &command, &request, 7));
   assert(disk_count == 1 && exists(snapshot_path) && saves == 0);
 
+  reset(argv[1], &request); request.server = &server; list.head = NULL;
+  assert(RetryAbsentIMAPFinalDraftSnapshots(&conn, &command, &request, 7));
+  assert(send_calls == 1 && saves == 1 && disk_count == 1 &&
+         disk[0].phase == IMAP_UPLOAD_CANCELLED && disk[0].uid == 0 &&
+         disk[0].uidValidity == 0 && cancelled_cleanup_calls == 1 && !exists(snapshot_path));
+
+  reset(argv[1], &request); request.server = &server; list.head = NULL;
+  {
+    char path[SIZE_PATHFILE];
+    snprintf(path, sizeof(path), "%s/mnopqrstuvwx.002,N", argv[1]);
+    write_file(path, "unindexed");
+    assert(RetryAbsentIMAPFinalDraftSnapshots(&conn, &command, &request, 7));
+    assert(saves == 0 && exists(snapshot_path));
+    assert(remove(path) == 0);
+    snprintf(path, sizeof(path), "%s/.yb-mnopqrstuvwx.002,N", argv[1]);
+    write_file(path, "backup");
+    assert(RetryAbsentIMAPFinalDraftSnapshots(&conn, &command, &request, 7));
+    assert(saves == 0 && exists(snapshot_path));
+    assert(remove(path) == 0);
+    snprintf(path, sizeof(path), "%s/.yt-test", argv[1]);
+    write_file(path, "staged");
+    assert(RetryAbsentIMAPFinalDraftSnapshots(&conn, &command, &request, 7));
+    assert(saves == 0 && exists(snapshot_path));
+    assert(remove(path) == 0);
+  }
+
+  reset(argv[1], &request); request.server = &server; list.head = NULL; fail_directory_open = TRUE;
+  assert(!RetryAbsentIMAPFinalDraftSnapshots(&conn, &command, &request, 7));
+  assert(saves == 0 && exists(snapshot_path));
+  reset(argv[1], &request); request.server = &server; list.head = NULL; fail_directory_read = TRUE;
+  assert(!RetryAbsentIMAPFinalDraftSnapshots(&conn, &command, &request, 7));
+  assert(saves == 0 && exists(snapshot_path));
+  reset(argv[1], &request); request.server = &server; list.head = NULL; index_ok = FALSE;
+  assert(!RetryAbsentIMAPFinalDraftSnapshots(&conn, &command, &request, 7));
+  assert(saves == 0 && exists(snapshot_path));
+
+  reset(argv[1], &request); request.server = &server; list.head = NULL; fail_save_before = 1;
+  assert(!RetryAbsentIMAPFinalDraftSnapshots(&conn, &command, &request, 7));
+  assert(disk[0].phase == IMAP_UPLOAD_CONFIRMED && !cancelled_cleanup_calls && exists(snapshot_path));
+  reset(argv[1], &request); request.server = &server; list.head = NULL; fail_save_after = 1;
+  assert(!RetryAbsentIMAPFinalDraftSnapshots(&conn, &command, &request, 7));
+  assert(disk[0].phase == IMAP_UPLOAD_CANCELLED && !cancelled_cleanup_calls && exists(snapshot_path));
+  assert(LoadIMAPDraftUploadQueue(&remote, &server, "Drafts", &queue));
+  assert(CleanCancelledIMAPDraftSnapshots(&remote, &queue, disk[0].draftKey));
+  assert(!exists(snapshot_path));
+  FreeIMAPUploadQueue(&queue);
+  reset(argv[1], &request); request.server = &server; list.head = NULL; fail_cancel_cleanup = TRUE;
+  assert(!RetryAbsentIMAPFinalDraftSnapshots(&conn, &command, &request, 7));
+  assert(disk[0].phase == IMAP_UPLOAD_CANCELLED && cancelled_cleanup_calls == 1 && exists(snapshot_path));
+  fail_cancel_cleanup = FALSE;
+  assert(LoadIMAPDraftUploadQueue(&remote, &server, "Drafts", &queue));
+  assert(CleanCancelledIMAPDraftSnapshots(&remote, &queue, disk[0].draftKey));
+  assert(!exists(snapshot_path));
+  FreeIMAPUploadQueue(&queue);
+
   reset(argv[1], &request); request.server = &server; fetch_fail = TRUE;
+  list.head = NULL;
   assert(!RetryAbsentIMAPFinalDraftSnapshots(&conn, &command, &request, 7));
   assert(send_calls == 0 && disk_count == 1 && exists(snapshot_path));
 
   reset(argv[1], &request); request.server = &server;
+  list.head = NULL;
   assert(RetryAbsentIMAPFinalDraftSnapshots(&conn, &command, &request, 8));
   assert(fetch_calls == 0 && disk_count == 1 && exists(snapshot_path));
 
   reset(argv[1], &request); request.server = &server;
+  list.head = NULL;
   disk[1] = disk[0]; strcpy(disk[1].filenameKey, "ABCDEFGHIJKL.003,");
   disk[1].phase = IMAP_UPLOAD_UNCERTAIN; disk[1].revision = 2; disk_count = 2;
   assert(RetryAbsentIMAPFinalDraftSnapshots(&conn, &command, &request, 7));
@@ -258,11 +357,11 @@ int main(int argc, char **argv) {
   assert(RetryAbsentIMAPFinalDraftSnapshots(&conn, &command, &request, 7));
   assert(fetch_calls == 0 && disk_count == 1 && exists(snapshot_path));
 
-  reset(argv[1], &request); request.server = &server; request.state.uidValidity = 8;
+  reset(argv[1], &request); request.server = &server; request.state.uidValidity = 8; list.head = NULL;
   assert(!RetryAbsentIMAPFinalDraftSnapshots(&conn, &command, &request, 7));
   assert(send_calls == 1 && saves == 0 && disk_count == 1 && exists(snapshot_path));
 
-  reset(argv[1], &request); request.server = &server; change_uid_before_cleanup = TRUE;
+  reset(argv[1], &request); request.server = &server; change_uid_before_cleanup = TRUE; list.head = NULL;
   assert(RetryAbsentIMAPFinalDraftSnapshots(&conn, &command, &request, 7));
   assert(send_calls == 1 && saves == 0 && disk_count == 1 && exists(snapshot_path));
 
@@ -327,7 +426,7 @@ int main(int argc, char **argv) {
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "test.c"
             executable = pathlib.Path(tmp) / "test"
-            path.write_text(harness + compare + worker + cleanup + main)
+            path.write_text(harness + draft_macros + compare + worker + cleanup + main)
             subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
                             "-Wdeclaration-after-statement", str(path), "-o", str(executable)],
                            check=True)

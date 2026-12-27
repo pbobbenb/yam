@@ -3620,6 +3620,36 @@ static BOOL IMAPLocalDraftMatchesSnapshot(const struct Folder *folder,
   return same;
 }
 
+static BOOL IMAPLocalDraftAbsentOnDisk(const struct Folder *folder, const char *draftKey,
+                                       BOOL *absent)
+{
+  APTR context;
+  struct ExamineData *ed;
+  LONG error;
+
+  *absent = FALSE;
+  if((context = ObtainDirContextTags(EX_StringName, (IPTR)folder->Fullpath,
+                                     EX_DataFields, EXF_TYPE|EXF_NAME, TAG_DONE)) == NULL)
+    return FALSE;
+  while((ed = ExamineDir(context)) != NULL)
+  {
+    const char *name = ed->Name;
+
+    // A staging file cannot be associated with a draft until it is installed.
+    if(strncmp(name, DRAFT_SAVE_TEMP_PREFIX, sizeof(DRAFT_SAVE_TEMP_PREFIX) - 1) == 0 ||
+       strncmp(name, draftKey, 17) == 0 ||
+       (strncmp(name, DRAFT_SAVE_BACKUP_PREFIX, sizeof(DRAFT_SAVE_BACKUP_PREFIX) - 1) == 0 &&
+        strncmp(name + sizeof(DRAFT_SAVE_BACKUP_PREFIX) - 1, draftKey, 17) == 0))
+      break;
+  }
+  error = ed != NULL ? 0 : IoErr();
+  *absent = ed == NULL;
+  ReleaseDirContext(context);
+  if(error != 0 && error != ERROR_NO_MORE_ENTRIES)
+    return FALSE;
+  return TRUE;
+}
+
 static BOOL CleanAbsentIMAPFinalDraftSnapshot(struct IMAPSyncRequest *request)
 {
   struct IMAPUploadQueue queue;
@@ -3640,6 +3670,7 @@ static BOOL CleanAbsentIMAPFinalDraftSnapshot(struct IMAPSyncRequest *request)
   BOOL same = FALSE;
   BOOL result = TRUE;
   BOOL exists;
+  BOOL absent;
 
   if(request == NULL || request->lock == NULL || request->lockedFolder == NULL ||
      request->lockedFolder->imapIconType != FT_DRAFTS ||
@@ -3683,6 +3714,24 @@ static BOOL CleanAbsentIMAPFinalDraftSnapshot(struct IMAPSyncRequest *request)
   else
     mail = NULL;
   UnlockMailList(localFolder->messages);
+  if(matches == 0)
+  {
+    if(IMAPLocalDraftAbsentOnDisk(localFolder, record->draftKey, &absent) == FALSE)
+    {
+      result = FALSE;
+      goto out;
+    }
+    if(absent == FALSE || FO_GetFolderByType(FT_DRAFTS, NULL) != localFolder)
+      goto out;
+
+    record->phase = IMAP_UPLOAD_CANCELLED;
+    record->uid = 0;
+    record->uidValidity = 0;
+    if(SaveIMAPUploadQueue(request->lockedFolder, request->server, &queue) == FALSE ||
+       CleanCancelledIMAPDraftSnapshots(request->lockedFolder, &queue, record->draftKey) == FALSE)
+      result = FALSE;
+    goto out;
+  }
   if(mail == NULL)
     goto out;
 

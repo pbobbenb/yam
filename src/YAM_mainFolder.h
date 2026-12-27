@@ -30,6 +30,9 @@
 
 #include "YAM_utilities.h"
 
+#define DRAFT_SAVE_BACKUP_PREFIX ".yb-"
+#define DRAFT_SAVE_TEMP_PREFIX ".yt-"
+
 // forward declarations
 struct Folder;
 struct UserIdentityNode;

@@ -267,8 +267,6 @@ static void MA_ValidateStatus(struct Folder *folder)
 
 ///
 
-#define DRAFT_SAVE_BACKUP_PREFIX ".yb-"
-
 static BOOL DraftSaveFileExists(const char *path, BOOL *exists)
 {
   BPTR lock = Lock(path, ACCESS_READ);
@@ -317,7 +315,7 @@ FILE *MA_OpenDraftSave(const struct Folder *folder, const char *target, BOOL rep
   id = (unsigned long)GetUniqueID() & 0xffffffffUL;
   for(attempt = 0; attempt < 1000; attempt++)
   {
-    snprintf(name, sizeof(name), ".yt-%08lx-%03u", id, attempt);
+    snprintf(name, sizeof(name), DRAFT_SAVE_TEMP_PREFIX "%08lx-%03u", id, attempt);
     if(AddPath(temporary, folder->Fullpath, name, temporarySize) == NULL ||
        DraftSaveFileExists(temporary, &exists) == FALSE)
       return NULL;

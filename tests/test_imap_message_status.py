@@ -661,7 +661,7 @@ int main(void) {
         match_start = source.index("static BOOL IMAPFilesMatch(FILE *first, FILE *second)\n{")
         files_match = source[match_start:source.index("static BOOL RemoveVanishedIMAPMessages(", match_start)]
         files_match = files_match.replace("IMAPFilesMatch(", "RealIMAPFilesMatch(", 1)
-        cleanup = source[source.index("static BOOL CleanAbsentIMAPFinalDraftSnapshot("):
+        cleanup = source[source.index("static BOOL IMAPLocalDraftAbsentOnDisk("):
                          source.index("// All operations in this function")]
         implementation = implementation.replace(
             cleanup, "static int final_cleanup_calls;\n"

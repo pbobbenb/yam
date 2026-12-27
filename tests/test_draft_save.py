@@ -12,8 +12,11 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class DraftSaveTest(unittest.TestCase):
     def test_replacement_failures_and_recovery(self):
         source = (ROOT / "src/YAM_MAf.c").read_text(encoding="latin-1")
-        code = source[source.index('#define DRAFT_SAVE_BACKUP_PREFIX'):
+        code = source[source.index('static BOOL DraftSaveFileExists('):
                       source.index('/// MA_LoadIndex')]
+        header = (ROOT / "src/YAM_mainFolder.h").read_text(encoding="latin-1")
+        draft_macros = "\n".join(line for line in header.splitlines()
+                                 if line.startswith("#define DRAFT_SAVE_")) + "\n"
         utilities = (ROOT / "src/YAM_utilities.h").read_text(encoding="latin-1")
         filename_macro = next(line for line in utilities.splitlines()
                               if line.startswith("#define isValidMailFile("))
@@ -200,7 +203,7 @@ int main(int argc, char **argv) {
             executable = pathlib.Path(tmp) / "draft-save"
             folder = pathlib.Path(tmp) / "mail"
             folder.mkdir()
-            path.write_text(harness + filename_macro + "\n" + code + main)
+            path.write_text(harness + filename_macro + "\n" + draft_macros + code + main)
             subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
                             "-Wdeclaration-after-statement", str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable), str(folder)], check=True)
