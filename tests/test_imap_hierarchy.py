@@ -624,6 +624,9 @@ int main(void) {
   assert((struct Folder *)EnsureIMAPFolder(&msg) == fau);
   assert(!strcmp(fau->Name, "Utkast") && fau->marker == 987);
   assert(fau->type == FT_CUSTOM && fau->imapIconType == FT_DRAFTS && saved_icon_type == FT_DRAFTS);
+  fau->imapIconType = FT_CUSTOM;
+  assert((struct Folder *)EnsureIMAPFolder(&msg) == fau);
+  assert(fau->imapIconType == FT_DRAFTS && saved_icon_type == FT_DRAFTS && fau->marker == 987);
   strlcpy(fau->Name, "My drafts", sizeof(fau->Name));
   assert((struct Folder *)EnsureIMAPFolder(&msg) == fau);
   assert(!strcmp(fau->Name, "My drafts"));

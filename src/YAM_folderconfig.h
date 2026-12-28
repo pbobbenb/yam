@@ -82,6 +82,9 @@ extern const char* const FolderName[FT_NUM];
                                       (folder)->imapIconType == FT_SPAM || \
                                       (folder)->imapIconType == FT_DRAFTS))
 
+#define isDraftMailFolder(folder) (isDraftsFolder(folder) || \
+                                   (isStandardIMAPFolder(folder) && (folder)->imapIconType == FT_DRAFTS))
+
 #define isSentMailFolder(folder) (isOutgoingFolder(folder)   || \
                                   isDraftsFolder(folder)     || \
                                   isSentFolder(folder)       || \

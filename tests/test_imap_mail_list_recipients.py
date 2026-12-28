@@ -10,6 +10,79 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPMailListRecipientsTest(unittest.TestCase):
+    def test_remote_drafts_use_local_draft_status_and_read_rules(self):
+        source = (ROOT / "src/mui/MainMailList.c").read_text()
+        header = (ROOT / "src/YAM_folderconfig.h").read_text()
+        types = header[header.index("enum FolderType"):header.index("extern const")]
+        macros = header[header.index("#define isCustomFolder"):header.index("// LoadedMode")]
+        start = source.index("      if(hasStatusError(mail) || isPartialMail(mail))")
+        status = source[start:source.index("      // then we add", start)]
+        reader = (ROOT / "src/mui/ReadMailGroup.c").read_text()
+        start = reader.index("          if(!isOutgoingFolder(mail->Folder)")
+        condition = reader[start:reader.index("\n", start)].strip()[3:-1]
+        timer = (ROOT / "src/Timer.c").read_text()
+        start = timer.index("      if(mail != NULL && !isOutgoingFolder(mail->Folder)")
+        delayed = timer[start:timer.index("\n", start)].strip()[3:-1]
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+#include <string.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+'''
+        stubs = r'''
+struct Folder { enum FolderType Type, imapIconType; char imapMailbox[32]; };
+struct Mail { struct Folder *Folder; int error, partial, sent, newMail, read; };
+struct Data { char statusBuffer[64]; };
+struct { int SpamFilterEnabled; } config = { TRUE }, *C = &config;
+#define hasStatusError(mail) ((mail)->error)
+#define isPartialMail(mail) ((mail)->partial)
+#define hasStatusSent(mail) ((mail)->sent)
+#define hasStatusNew(mail) ((mail)->newMail)
+#define hasStatusRead(mail) ((mail)->read)
+#define SI_STR(value) #value
+static size_t test_strlcat(char *dst, const char *src, size_t size) {
+  size_t len = strlen(dst), n = strlen(src);
+  if(len + n < size) memcpy(dst + len, src, n + 1);
+  return len + n;
+}
+#define strlcat test_strlcat
+'''
+        main = r'''
+static const char *icon(struct Mail *mail) {
+  static struct Data value;
+  struct Data *data = &value;
+  data->statusBuffer[0] = '\0';
+''' + status + r'''
+  return data->statusBuffer;
+}
+static int immediate_read(struct Mail *mail) { return ''' + condition + r'''; }
+static int delayed_read(struct Mail *mail) { return ''' + delayed + r'''; }
+int main(void) {
+  struct Folder local = { FT_DRAFTS, FT_CUSTOM, "" };
+  struct Folder remote = { FT_CUSTOM, FT_DRAFTS, "Drafts" };
+  struct Folder incoming = { FT_CUSTOM, FT_INCOMING, "INBOX" };
+  struct Mail mail = { &local, 0, 0, 0, 1, 0 };
+  assert(!strcmp(icon(&mail), "SI_HOLD") && !immediate_read(&mail) && !delayed_read(&mail));
+  mail.Folder = &remote;
+  assert(!strcmp(icon(&mail), "SI_HOLD") && !immediate_read(&mail) && !delayed_read(&mail));
+  mail.Folder = &incoming;
+  assert(!strcmp(icon(&mail), "SI_NEW") && immediate_read(&mail) && delayed_read(&mail));
+  mail.Folder = &remote; mail.error = 1;
+  assert(!strcmp(icon(&mail), "SI_ERROR"));
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.c"
+            executable = pathlib.Path(tmp) / "test"
+            path.write_text(harness + types + stubs + macros + main)
+            subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                            "-Wdeclaration-after-statement", str(path), "-o", str(executable)],
+                           check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_recipient_title_values_and_sorting(self):
         source = (ROOT / "src/mui/MainMailList.c").read_text()
         header = (ROOT / "src/YAM_folderconfig.h").read_text()

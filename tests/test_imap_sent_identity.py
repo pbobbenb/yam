@@ -537,7 +537,7 @@ int main(void) {
         guard = source[start:source.index(";", source.index("ER_NewError", start)) + 1]
         catalog = (ROOT / "locale/YAM.pot").read_text()
         self.assertIn('msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_START_FAILED (2629//)"\n'
-                      'msgid "The draft was saved locally, but YAM could not start its IMAP upload."',
+                      'msgid "The draft was saved locally, but\\nYAM could not start its IMAP upload."',
                       catalog)
         harness = r'''
 #include <assert.h>

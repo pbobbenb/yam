@@ -737,6 +737,8 @@ struct MailNode { struct Mail *mail; };
 struct FolderNode { struct FolderNode *next; struct Folder *folder; };
 #define ForEachFolderNode(list, node) \
   for ((node) = (list); (node) != NULL; (node) = (node)->next)
+#define LockFolderListShared(list) ((void)(list))
+#define UnlockFolderList(list) ((void)(list))
 struct IMAPDeleteItem { unsigned long uid; char mailFile[30]; };
 struct IMAPDeleteBatch {
   struct IMAPDeleteBatch *nextActive;
@@ -1097,6 +1099,29 @@ int main(void) {
   struct MailServerNode server = {0};
   struct IMAPSyncRequest req = { .server = &server, .mailbox = "INBOX" };
   struct IMAPSyncRequest concurrent = { .server = &server, .mailbox = "INBOX" };
+  {
+    struct Folder first = { .ID = 40, .imapIconType = FT_DRAFTS, .imapDelimiter = '/',
+      .imapAccountKey = "account", .imapMailbox = "Drafts" };
+    struct Folder duplicate = { .ID = 41, .imapIconType = FT_DRAFTS,
+      .imapAccountKey = "account", .imapMailbox = "Drafts" };
+    struct FolderNode secondNode = { NULL, &duplicate }, firstNode = { NULL, &first };
+    struct IMAPSyncRequest cleanup = { .server = &server, .mailbox = "Drafts",
+      .sentDraftCleanup = TRUE, .operation = IMAP_SYNC_BEGIN };
+
+    G->folders = &firstNode;
+    firstNode.next = &secondNode;
+    assert(!ProcessIMAPSyncRequest(&cleanup));
+    firstNode.next = NULL;
+    first.imapIconType = 0;
+    assert(!ProcessIMAPSyncRequest(&cleanup));
+    first.imapIconType = FT_DRAFTS;
+    assert(ProcessIMAPSyncRequest(&cleanup));
+    assert(cleanup.folderID == 40 && cleanup.lockedFolder == &first &&
+           first.imapIconType == FT_DRAFTS && first.imapDelimiter == '/');
+    cleanup.operation = IMAP_SYNC_END;
+    assert(ProcessIMAPSyncRequest(&cleanup));
+    G->folders = NULL;
+  }
   req.operation = IMAP_SYNC_BEGIN;
   assert(ProcessIMAPSyncRequest(&req) && req.folderID == 12);
   assert(IsIMAPFolderSyncing(&folder));

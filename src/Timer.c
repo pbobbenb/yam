@@ -685,7 +685,7 @@ static void TimerDispatcher(const enum Timer tid)
       DoMethod(gui->PG_MAILLIST, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &mail);
 
       // update the status of the mail to READ now if this is not the outgoing/draft folder
-      if(mail != NULL && !isOutgoingFolder(mail->Folder) && !isDraftsFolder(mail->Folder) && (hasStatusNew(mail) || !hasStatusRead(mail)))
+      if(mail != NULL && !isOutgoingFolder(mail->Folder) && !isDraftMailFolder(mail->Folder) && (hasStatusNew(mail) || !hasStatusRead(mail)))
       {
         setStatusToRead(mail); // set to OLD
         DisplayStatistics(mail->Folder, TRUE);

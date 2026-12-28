@@ -4021,7 +4021,28 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     return released && request->lock == NULL && request->trashLock == NULL;
   }
 
-  if((request->operation == IMAP_SYNC_BEGIN || request->operation == IMAP_SYNC_DELETE_BEGIN) &&
+  if(request->operation == IMAP_SYNC_BEGIN && request->sentDraftCleanup == TRUE &&
+     request->folderID == 0)
+  {
+    struct FolderNode *node;
+    unsigned int matches = 0;
+
+    folder = NULL;
+    BuildIMAPFolderNames(request->server, "", key, sizeof(key), name, sizeof(name));
+    LockFolderListShared(G->folders);
+    ForEachFolderNode(G->folders, node)
+      if(node->folder != NULL && !isGroupFolder(node->folder) &&
+         strcmp(node->folder->imapAccountKey, key) == 0 &&
+         strcmp(node->folder->imapMailbox, request->mailbox) == 0)
+      {
+        folder = node->folder;
+        matches++;
+      }
+    UnlockFolderList(G->folders);
+    if(matches != 1 || folder->imapIconType != FT_DRAFTS)
+      return FALSE;
+  }
+  else if((request->operation == IMAP_SYNC_BEGIN || request->operation == IMAP_SYNC_DELETE_BEGIN) &&
      request->folderID == 0)
     folder = (struct Folder *)DoMethod(G->App, MUIM_YAMApplication_EnsureIMAPFolder,
                                       request->server, request->mailbox, request->delimiter, request->kind);
@@ -5544,7 +5565,6 @@ static BOOL MoveIMAPDraftToTrash(struct MailServerNode *server,
   prepare.mailbox = draftMailbox;
   prepare.folderID = draftFolderID;
   prepare.trashFolderID = trashFolderID;
-  prepare.kind = FT_DRAFTS;
   prepare.sentDraftCleanup = sentDraftCleanup;
   prepare.discardTrashMailbox = trashMailbox;
   strlcpy(prepare.draftDiscardKey, draftKey, sizeof(prepare.draftDiscardKey));
