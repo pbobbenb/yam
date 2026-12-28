@@ -14,9 +14,6 @@ class IMAPUploadExecutionTest(unittest.TestCase):
         source = (ROOT / "src/tcp/imap.c").read_text()
         code = source[source.index("static enum IMAPUploadExecutionStatus UploadIMAPSentMailInternal("):
                       source.index("static BOOL\nReconcileIMAPStatus(")]
-        header = (ROOT / "src/tcp/imap.h").read_text()
-        draft_switch = next(line for line in header.splitlines()
-                            if line.startswith("#define IMAP_DRAFT_UPLOADS_ENABLED "))
         harness = r'''
 #include <assert.h>
 #include <stdio.h>
@@ -188,8 +185,7 @@ int main(void) {
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "test.c"
             executable = pathlib.Path(tmp) / "test"
-            path.write_text(harness.replace("#define IMAP_DRAFT_UPLOADS_ENABLED FALSE",
-                                            draft_switch) + code + main)
+            path.write_text(harness + code + main)
             subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra",
                             "-Wdeclaration-after-statement", "-Werror",
                             str(path), "-o", str(executable)], check=True)

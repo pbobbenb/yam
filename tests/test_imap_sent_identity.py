@@ -597,7 +597,7 @@ int main(void) {
                             str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
 
-    def test_draft_server_upload_is_persisted_and_default_off(self):
+    def test_draft_server_upload_is_persisted_and_enabled(self):
         identity = (ROOT / "src/UserIdentity.h").read_text()
         config = (ROOT / "src/Config.c").read_text()
         ui = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
@@ -607,7 +607,7 @@ int main(void) {
         folder = (ROOT / "src/YAM_folderconfig.h").read_text()
         imap = (ROOT / "src/tcp/imap.h").read_text()
 
-        self.assertIn("#define IMAP_DRAFT_UPLOADS_ENABLED FALSE", imap)
+        self.assertIn("#define IMAP_DRAFT_UPLOADS_ENABLED TRUE", imap)
         self.assertNotIn("#define IMAP_DRAFT_UPLOADS_ENABLED", (ROOT / "src/tcp/imap.c").read_text())
         self.assertIn("BOOL uploadDraftMail;", identity)
         self.assertIn('stricmp(q, "UploadDraftMail")', config)
