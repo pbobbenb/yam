@@ -1740,6 +1740,8 @@ static void InitAfterLogin(void)
   MA_RebuildIndexes();
   if(FO_HideUnconfiguredLocalFolders() == FALSE)
     ER_NewError(tr(MSG_FO_LAYOUT_FAILED));
+  // the hidden state of an IMAP account group is not part of the saved folder tree
+  DoMethod(G->App, MUIM_YAMApplication_UpdateIMAPAccountFolderTree, TRUE);
 
   SplashProgress(tr(MSG_LOADINGUPDATESTATE), 70);
   LoadUpdateState();
