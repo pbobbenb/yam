@@ -132,12 +132,6 @@ static int FindAutomaticIMAPFolder(const struct MailServerNode *server, int icon
   ForEachFolderNode(G->folders, node)
   {
     const struct Folder *folder = node->folder;
-    if(!isGroupFolder(folder) && folder->imapMailbox[0] != '\0')
-    {
-      D(DBF_GUI, "IMAP folder %08lx '%s': mailbox '%s', account key '%s', type %ld",
-        (unsigned long)folder->ID, folder->Name, folder->imapMailbox,
-        folder->imapAccountKey, (long)folder->imapIconType);
-    }
     if(!isGroupFolder(folder) && folder->ID != 0 && (int)folder->imapIconType == iconType &&
        folder->imapMailbox[0] != '\0' && strcmp(folder->imapAccountKey, key) == 0)
     {
@@ -145,13 +139,24 @@ static int FindAutomaticIMAPFolder(const struct MailServerNode *server, int icon
       folderID = folder->ID;
     }
   }
-  UnlockFolderList(G->folders);
   if(matches != 1)
   {
-    W(DBF_GUI, "cannot select IMAP folder of type %ld automatically: %lu matching folders",
-      (long)iconType, (unsigned long)matches);
+    W(DBF_GUI, "cannot select IMAP folder of type %ld automatically: %lu matching folders for server %08lx, account key '%s'",
+      (long)iconType, (unsigned long)matches, (unsigned long)server->id, key);
+    // repeat the candidates at warning level, as debug output is often filtered
+    ForEachFolderNode(G->folders, node)
+    {
+      const struct Folder *folder = node->folder;
+      if(!isGroupFolder(folder) && folder->imapMailbox[0] != '\0')
+      {
+        W(DBF_GUI, "  candidate %08lx '%s': mailbox '%s', account key '%s', type %ld",
+          (unsigned long)folder->ID, folder->Name, folder->imapMailbox,
+          folder->imapAccountKey, (long)folder->imapIconType);
+      }
+    }
     folderID = 0;
   }
+  UnlockFolderList(G->folders);
   return folderID;
 }
 
