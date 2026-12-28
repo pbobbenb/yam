@@ -9993,18 +9993,18 @@ msgid "Synchronizing IMAP mailboxes on server '%s' failed."
 msgstr "Synchronizing IMAP mailboxes on server '%s' failed."
 
 msgctxt "MSG_CO_IMAP_SETTINGS_IN_USE (2592//)"
-msgid "Please wait until the IMAP operation has finished before changing or closing the settings."
-msgstr "Please wait until the IMAP operation has finished before changing or closing the settings."
+msgid "Please wait until the IMAP operation has\nfinished before changing or closing the settings."
+msgstr "Please wait until the IMAP operation has\nfinished before changing or closing the settings."
 
 #. PATH
 msgctxt "MSG_ER_DELETE_FOLDER_DIRECTORY (2593//)"
-msgid "Could not completely delete folder directory '%s'. Some files may remain on disk."
-msgstr "Could not completely delete folder directory '%s'. Some files may remain on disk."
+msgid "Could not completely delete folder '%s'.\nSome files may remain on disk."
+msgstr "Could not completely delete folder '%s'.\nSome files may remain on disk."
 
 #. FOLDER
 msgctxt "MSG_CO_IMAP_MOVE_STATUS_BUSY (2594//)"
-msgid "Please wait until the IMAP move from '%s' has finished before changing, moving or deleting the message."
-msgstr "Please wait until the IMAP move from '%s' has finished before changing, moving or deleting the message."
+msgid "Please wait until the IMAP move from '%s' has finished\nbefore changing, moving or deleting the message."
+msgstr "Please wait until the IMAP move from '%s' has finished\nbefore changing, moving or deleting the message."
 
 #. FOLDER
 msgctxt "MSG_CO_IMAP_UPLOAD_STATUS_BUSY (2595//)"
@@ -10029,24 +10029,24 @@ msgstr ""
 
 #. FOLDER
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_WARNING (2598//)"
-msgid "The message was sent, but its copy in the IMAP 'Sent' folder could not be confirmed. Check the server before retrying."
-msgstr "The message was sent, but its copy in the IMAP 'Sent' folder could not be confirmed. Check the server before retrying."
+msgid "The message was sent, but its copy in the\nIMAP 'Sent' folder could not be confirmed.\nCheck the server before retrying."
+msgstr "The message was sent, but its copy in the\nIMAP 'Sent' folder could not be confirmed.\nCheck the server before retrying."
 
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_RETRY_CONFIRM (2599//)"
-msgid "The previous IMAP 'Sent' upload may have succeeded. Check the server's 'Sent' folder first, and retry only if you confirmed no copy is present. Retry now?"
-msgstr "The previous IMAP 'Sent' upload may have succeeded. Check the server's 'Sent' folder first, and retry only if you confirmed no copy is present. Retry now?"
+msgid "The previous IMAP 'Sent' upload may have succeeded.\nCheck the server's 'Sent' folder first, and retry\nonly if you confirmed no copy is present. Retry now?"
+msgstr "The previous IMAP 'Sent' upload may have succeeded.\nCheck the server's 'Sent' folder first, and retry\nonly if you confirmed no copy is present. Retry now?"
 
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_ACTION (2600//)"
 msgid "Upload/Retry this message to IMAP 'Sent'"
 msgstr "Upload/Retry this message to IMAP 'Sent'"
 
 msgctxt "MSG_CO_IMAP_SENT_UPLOAD_MANUAL_CONFIRM (2601//)"
-msgid "This message may already be present in the server's IMAP 'Sent' folder. Check the server first, and continue only if you confirmed no copy is present. Upload now?"
-msgstr "This message may already be present in the server's IMAP 'Sent' folder. Check the server first, and continue only if you confirmed no copy is present. Upload now?"
+msgid "This message may already be present in\nthe server's IMAP 'Sent' folder. Check the server first,\nand continue only if you confirmed no copy is present.\nUpload now?"
+msgstr "This message may already be present in\nthe server's IMAP 'Sent' folder. Check the server first,\nand continue only if you confirmed no copy is present.\nUpload now?"
 
 msgctxt "MSG_CO_IMAP_SENT_SELECT_FOLDER (2602//)"
-msgid "YAM could not choose an IMAP 'Sent' folder automatically. Please select the correct server folder below."
-msgstr "YAM could not choose an IMAP 'Sent' folder automatically. Please select the correct server folder below."
+msgid "YAM could not choose an IMAP 'Sent' folder\nautomatically. Please select the correct server folder below."
+msgstr "YAM could not choose an IMAP 'Sent' folder\nautomatically. Please select the correct server folder below."
 
 msgctxt "MSG_CO_IMAP_IDLE (2603//)"
 msgid "Use IMAP IDLE"
@@ -10093,8 +10093,8 @@ msgid "Could not create the mail server."
 msgstr "Could not create the mail server."
 
 msgctxt "MSG_CO_ADD_IDENTITY (2616//)"
-msgid "It looks like you haven't set up an identity in YAM yet. Would you like to set one up now?"
-msgstr "It looks like you haven't set up an identity in YAM yet. Would you like to set one up now?"
+msgid "It looks like you haven't set up an identity\nin YAM yet. Would you like to set one up now?"
+msgstr "It looks like you haven't set up an identity\nin YAM yet. Would you like to set one up now?"
 
 msgctxt "MSG_CO_CREATE_SIGNATURE (2617//)"
 msgid "Create new signature..."
@@ -10112,43 +10112,41 @@ msgstr "Save drafts on the server."
 #. HELP
 msgctxt "MSG_HELP_CO_CH_IDENTITY_UPLOADDRAFTMAIL (2620//)"
 msgid ""
-"If enabled, YAM saves drafts on the selected IMAP server. The local draft\n"
-"is kept when the server upload fails or its result is uncertain."
+"If enabled, YAM saves drafts on the selected IMAP server.\nThe local draft is kept when the server upload fails or its result is uncertain."
 msgstr ""
-"If enabled, YAM saves drafts on the selected IMAP server. The local draft\n"
-"is kept when the server upload fails or its result is uncertain."
+"If enabled, YAM saves drafts on the selected IMAP server.\nThe local draft is kept when the server upload fails or its result is uncertain."
 
 msgctxt "MSG_CO_IDENTITY_UPLOADDRAFT_PAUSED (2621//)"
 msgid "Save drafts on the server (temporarily unavailable)."
 msgstr "Save drafts on the server (temporarily unavailable)."
 
 msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_PAUSED (2622//)"
-msgid "Server draft uploads are temporarily unavailable. This draft was saved locally only."
-msgstr "Server draft uploads are temporarily unavailable. This draft was saved locally only."
+msgid "Server draft uploads are temporarily unavailable.\nThis draft was saved locally only."
+msgstr "Server draft uploads are temporarily unavailable.\nThis draft was saved locally only."
 
 msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_WARNING (2623//)"
-msgid "YAM could not complete or safely track the server draft upload. The local draft is kept. Check the server before retrying."
-msgstr "YAM could not complete or safely track the server draft upload. The local draft is kept. Check the server before retrying."
+msgid "YAM could not complete or safely track\nthe server draft upload. The local draft\nis kept. Check the server before retrying."
+msgstr "YAM could not complete or safely track\nthe server draft upload. The local draft\nis kept. Check the server before retrying."
 
 msgctxt "MSG_CO_IMAP_DRAFT_EDIT_COPY (2624//)"
-msgid "This server draft will be opened as a new editable copy. Sending the copy will not change or remove the server draft. Continue?"
-msgstr "This server draft will be opened as a new editable copy. Sending the copy will not change or remove the server draft. Continue?"
+msgid "This server draft will be opened as a\nnew editable copy. Sending the copy will not\nchange or remove the server draft. Continue?"
+msgstr "This server draft will be opened as a\nnew editable copy. Sending the copy will not\nchange or remove the server draft. Continue?"
 
 msgctxt "MSG_CO_IMAP_DRAFT_EDIT_UNAVAILABLE (2625//)"
-msgid "The selected server draft is no longer available in the current folder. Try again."
-msgstr "The selected server draft is no longer available in the current folder. Try again."
+msgid "The selected server draft is no longer\navailable in the current folder. Try again."
+msgstr "The selected server draft is no longer\navailable in the current folder. Try again."
 
 msgctxt "MSG_WR_DRAFT_CLEANUP_PAUSED (2626//)"
-msgid "Messages were sent, but their IMAP drafts could not be safely cleaned up and were kept."
-msgstr "Messages were sent, but their IMAP drafts could not be safely cleaned up and were kept."
+msgid "Messages were sent, but their IMAP drafts\ncould not be safely cleaned up and were kept."
+msgstr "Messages were sent, but their IMAP drafts\ncould not be safely cleaned up and were kept."
 
 msgctxt "MSG_WR_IMAP_DRAFT_DISCARD_FAILED (2628//)"
-msgid "The saved IMAP draft could not be discarded safely. The draft has been kept."
-msgstr "The saved IMAP draft could not be discarded safely. The draft has been kept."
+msgid "The saved IMAP draft could not be\ndiscarded safely. The draft has been kept."
+msgstr "The saved IMAP draft could not be\ndiscarded safely. The draft has been kept."
 
 msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_START_FAILED (2629//)"
-msgid "The draft was saved locally, but YAM could not start its IMAP upload."
-msgstr "The draft was saved locally, but YAM could not start its IMAP upload."
+msgid "The draft was saved locally, but\nYAM could not start its IMAP upload."
+msgstr "The draft was saved locally, but\nYAM could not start its IMAP upload."
 
 msgctxt "MSG_FO_SELECT_FOLDER_FIRST (2630//)"
 msgid "Please select a folder first."
@@ -10180,36 +10178,36 @@ msgid "Change incoming account..."
 msgstr "Change incoming account..."
 
 msgctxt "MSG_CO_CHANGE_INCOMING_WARNING (2637//)"
-msgid "Changing the incoming account does not move or convert mail. Sent mail settings and the destination for draft uploads may be affected. Continue?"
-msgstr "Changing the incoming account does not move or convert mail. Sent mail settings and the destination for draft uploads may be affected. Continue?"
+msgid "Changing the incoming account does not move or convert mail.\nSent mail settings and the destination for\ndraft uploads may be affected. Continue?"
+msgstr "Changing the incoming account does not move or convert mail.\nSent mail settings and the destination for\ndraft uploads may be affected. Continue?"
 
 msgctxt "MSG_CO_SETUP_SMTP_SELECT (2639//)"
 msgid "Would you like to use an existing SMTP server\nor set up a new one?"
 msgstr "Would you like to use an existing SMTP server\nor set up a new one?"
 
 msgctxt "MSG_CO_SETUP_SMTP_ASK (2640//)"
-msgid "No SMTP server is configured. Would you like to set one up now?"
-msgstr "No SMTP server is configured. Would you like to set one up now?"
+msgid "No SMTP server is configured.\nWould you like to set one up now?"
+msgstr "No SMTP server is configured.\nWould you like to set one up now?"
 
 msgctxt "MSG_CO_SETUP_INCOMING_REQUIRED (2641//)"
-msgid "Enter the incoming server name, username and password before continuing."
-msgstr "Enter the incoming server name, username and password before continuing."
+msgid "Enter the incoming server name, username\nand password before continuing."
+msgstr "Enter the incoming server name, username\nand password before continuing."
 
 msgctxt "MSG_CO_SETUP_SMTP_REQUIRED (2642//)"
-msgid "Choose an SMTP server with a server name and, if authentication is enabled, enter its username and password."
-msgstr "Choose an SMTP server with a server name and, if authentication is enabled, enter its username and password."
+msgid "Choose an SMTP server with a server name and,\nif authentication is enabled, enter its username and password."
+msgstr "Choose an SMTP server with a server name and,\nif authentication is enabled, enter its username and password."
 
 msgctxt "MSG_CO_SETUP_INCOMING_REMOVED (2643//)"
-msgid "The incoming server was removed. Choose an incoming server for this identity before continuing."
-msgstr "The incoming server was removed. Choose an incoming server for this identity before continuing."
+msgid "The incoming server was removed.\nChoose an incoming server for this\nidentity before continuing."
+msgstr "The incoming server was removed. Choose an incoming server for this\nidentity before continuing."
 
 msgctxt "MSG_CO_SETUP_WITHOUT_TEST (2644//)"
 msgid "Continue without testing"
 msgstr "Continue without testing"
 
 msgctxt "MSG_CO_IMAP_RECONNECT_FOLDERS (2645//)"
-msgid "Existing IMAP folders match %s on %s:\n%s (account ID %08lx)\n\nReconnect these folders? Choose No to look for other matches or create new folders."
-msgstr "Existing IMAP folders match %s on %s:\n%s (account ID %08lx)\n\nReconnect these folders? Choose No to look for other matches or create new folders."
+msgid "Existing IMAP folders match %s on %s:\n%s (account ID %08lx)\n\nReconnect these folders?\nChoose No to look for other matches or create new folders."
+msgstr "Existing IMAP folders match %s on %s:\n%s (account ID %08lx)\n\nReconnect these folders?\nChoose No to look for other matches or create new folders."
 
 msgctxt "MSG_CO_IMAP_FOLDER_PENDING (2646//)"
 msgid "Folder choices are saved but not used yet."
@@ -10228,8 +10226,8 @@ msgid "Use server folders"
 msgstr "Use server folders"
 
 msgctxt "MSG_CO_IMAP_FOLDER_AUTOFILL_MISSING (2650//)"
-msgid "Some server folders could not be identified uniquely. Select the missing folders manually."
-msgstr "Some server folders could not be identified uniquely. Select the missing folders manually."
+msgid "Some server folders could not be identified uniquely.\nSelect the missing folders manually."
+msgstr "Some server folders could not be identified uniquely.\nSelect the missing folders manually."
 
 msgctxt "MSG_CO_IDENTITY_DRAFT_FOLDER_PENDING (2651//)"
 msgid "Draft folder selection is saved but not used yet."
