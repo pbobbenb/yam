@@ -1595,6 +1595,16 @@ enum LoadTreeResult FO_LoadTree(void)
           {
             strlcpy(fnode_root->folder->imapAccountKey, Trim(&buffer[13]),
                     sizeof(fnode_root->folder->imapAccountKey));
+            if(strcmp(fnode_root->folder->imapAccountKey, LOCAL_FOLDER_GROUP_KEY) == 0 &&
+               stricmp(fnode_root->folder->Name, "Local folders") == 0 &&
+               strcmp(fnode_root->folder->Name, tr(MSG_FO_LOCAL_FOLDERS)) != 0)
+            {
+              strlcpy(fnode_root->folder->Name, tr(MSG_FO_LOCAL_FOLDERS),
+                      sizeof(fnode_root->folder->Name));
+              DoMethod(lv, MUIM_NListtree_Rename, fnode_root->folder->Treenode,
+                       fnode_root->folder->Name, MUIF_NONE);
+              saveTree = TRUE;
+            }
           }
           else if(strncmp(buffer, "@IMAPDIR ", 9) == 0 && fnode_root != NULL)
           {

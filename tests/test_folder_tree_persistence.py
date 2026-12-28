@@ -428,6 +428,51 @@ int main(void) {
                             str(cfile), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True, cwd=tmp)
 
+    def test_saved_english_local_group_name_is_translated(self):
+        source = (ROOT / "src/YAM_FO.c").read_text(encoding="latin-1")
+        start = source.index('if(strcmp(fnode_root->folder->imapAccountKey, LOCAL_FOLDER_GROUP_KEY)')
+        end = source.index('else if(strncmp(buffer, "@IMAPDIR "', start)
+        body = source[start:end].rsplit("}", 1)[0]
+        code = r'''
+#include <assert.h>
+#include <string.h>
+#include <strings.h>
+typedef struct { char Name[80]; const char *imapAccountKey; int Treenode; } Folder;
+static Folder folder = {"Local Folders", "local", 1};
+static struct { Folder *folder; } node = {&folder}, *fnode_root = &node;
+static int saveTree, renamed, lv;
+#define LOCAL_FOLDER_GROUP_KEY "local"
+#define stricmp strcasecmp
+#define MSG_FO_LOCAL_FOLDERS 1
+#define tr(x) "Lokala mappar"
+#define MUIM_NListtree_Rename 1
+#define MUIF_NONE 0
+#define TRUE 1
+#define strlcpy(dst, src, size) strcpy(dst, src)
+#define DoMethod(...) (++renamed)
+static void restore(void) {
+BODY
+}
+int main(void) {
+  (void)lv;
+  restore();
+  assert(!strcmp(folder.Name, "Lokala mappar") && renamed == 1 && saveTree);
+  strcpy(folder.Name, "My folders"); saveTree = renamed = 0;
+  restore();
+  assert(!strcmp(folder.Name, "My folders") && !renamed && !saveTree);
+  strcpy(folder.Name, "Local folders"); folder.imapAccountKey = "other";
+  restore();
+  assert(!strcmp(folder.Name, "Local folders") && !renamed && !saveTree);
+}
+'''.replace("BODY", body)
+        with tempfile.TemporaryDirectory() as tmp:
+            cfile = pathlib.Path(tmp) / "check.c"
+            executable = pathlib.Path(tmp) / "check"
+            cfile.write_text(code)
+            subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", str(cfile),
+                            "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_new_layout_is_selected_only_for_a_new_configuration_and_tree(self):
         source = (ROOT / "src/YAM_FO.c").read_text(encoding="latin-1")
         start = source.index("static BOOL FO_LayoutFileMissing(")
