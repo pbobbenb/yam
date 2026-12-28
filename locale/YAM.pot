@@ -8953,14 +8953,6 @@ msgctxt "MSG_HELP_CO_BT_SIGDEL (2367//)"
 msgid "Removes selected signature from list."
 msgstr "Removes selected signature from list."
 
-msgctxt "MSG_HELP_CO_BT_SIGUP (2368//)"
-msgid "Moves signature one entry up."
-msgstr "Moves signature one entry up."
-
-msgctxt "MSG_HELP_CO_BT_SIGDOWN (2369//)"
-msgid "Moves signature one entry down."
-msgstr "Moves signature one entry down."
-
 msgctxt "MSG_HELP_CO_BT_SIG_ACTIVE (2370//)"
 msgid ""
 "Flags the currently selected signature\n"
@@ -9988,10 +9980,6 @@ msgctxt "MSG_CO_IMAP_CONNECTION_FAILURE (2587//)"
 msgid "Connection to IMAP server '%s' failed."
 msgstr "Connection to IMAP server '%s' failed."
 
-msgctxt "MSG_CO_IMAP_SYNC_NOW (2588//)"
-msgid "Sync Mailboxes"
-msgstr "Sync Mailboxes"
-
 msgctxt "MSG_CO_IMAP_SYNC_TITLE (2589//)"
 msgid "IMAP synchronization"
 msgstr "IMAP synchronization"
@@ -10194,10 +10182,6 @@ msgstr "Change incoming account..."
 msgctxt "MSG_CO_CHANGE_INCOMING_WARNING (2637//)"
 msgid "Changing the incoming account does not move or convert mail. Sent mail settings and the destination for draft uploads may be affected. Continue?"
 msgstr "Changing the incoming account does not move or convert mail. Sent mail settings and the destination for draft uploads may be affected. Continue?"
-
-msgctxt "MSG_CO_SETUP_APPLY (2638//)"
-msgid "Apply"
-msgstr "Apply"
 
 msgctxt "MSG_CO_SETUP_SMTP_SELECT (2639//)"
 msgid "Would you like to use an existing SMTP server\nor set up a new one?"

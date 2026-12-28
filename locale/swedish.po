@@ -11804,6 +11804,10 @@ msgctxt "MSG_WR_IMAP_DRAFT_DISCARD_FAILED (2628//)"
 msgid "The saved IMAP draft could not be discarded safely. The draft has been kept."
 msgstr "Det sparade IMAP-utkastet kunde inte tas bort säkert. Utkastet har behållits."
 
+msgctxt "MSG_CO_IMAP_DRAFT_UPLOAD_START_FAILED (2629//)"
+msgid "The draft was saved locally, but YAM could not start its IMAP upload."
+msgstr "Utkastet sparades lokalt, men YAM kunde inte starta IMAP-uppladdningen."
+
 msgctxt "MSG_FO_SELECT_FOLDER_FIRST (2630//)"
 msgid "Please select a folder first."
 msgstr "Välj en mapp först."
@@ -11811,6 +11815,11 @@ msgstr "Välj en mapp först."
 msgctxt "MSG_FO_LAYOUT_FAILED (2631//)"
 msgid "YAM could not update the folder tree."
 msgstr "YAM kunde inte uppdatera mappträdet."
+
+#. FOLDER
+msgctxt "MSG_FO_LOCAL_FOLDERS (2632//)"
+msgid "Local folders"
+msgstr "Lokala mappar"
 
 msgctxt "MSG_CO_SERVER_INFO_ACCOUNT (2633//)"
 msgid "Connected to identity:"
