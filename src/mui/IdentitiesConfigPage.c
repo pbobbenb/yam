@@ -117,27 +117,41 @@ static int FindAutomaticIMAPFolder(const struct MailServerNode *server, int icon
   struct FolderNode *node;
   char key[SIZE_PATHFILE], name[SIZE_NAME];
   int folderID = 0;
+  unsigned int matches = 0;
 
   if(server == NULL)
+  {
+    W(DBF_GUI, "cannot select IMAP folder of type %ld automatically: no incoming server", (long)iconType);
     return 0;
+  }
 
   BuildIMAPFolderNames(server, "", key, sizeof(key), name, sizeof(name));
+  D(DBF_GUI, "looking for IMAP folder of type %ld for server %08lx, account key '%s'",
+    (long)iconType, (unsigned long)server->id, key);
   LockFolderListShared(G->folders);
   ForEachFolderNode(G->folders, node)
   {
     const struct Folder *folder = node->folder;
+    if(!isGroupFolder(folder) && folder->imapMailbox[0] != '\0')
+    {
+      D(DBF_GUI, "IMAP folder %08lx '%s': mailbox '%s', account key '%s', type %ld",
+        (unsigned long)folder->ID, folder->Name, folder->imapMailbox,
+        folder->imapAccountKey, (long)folder->imapIconType);
+    }
     if(!isGroupFolder(folder) && folder->ID != 0 && (int)folder->imapIconType == iconType &&
        folder->imapMailbox[0] != '\0' && strcmp(folder->imapAccountKey, key) == 0)
     {
-      if(folderID != 0)
-      {
-        folderID = 0;
-        break;
-      }
+      matches++;
       folderID = folder->ID;
     }
   }
   UnlockFolderList(G->folders);
+  if(matches != 1)
+  {
+    W(DBF_GUI, "cannot select IMAP folder of type %ld automatically: %lu matching folders",
+      (long)iconType, (unsigned long)matches);
+    folderID = 0;
+  }
   return folderID;
 }
 
@@ -1155,7 +1169,11 @@ DECLARE(GUIToIdentity)
 
         if(selectedFolder == NULL || selectedFolder->imapMailbox[0] == '\0')
         {
-          int folderID = FindAutomaticIMAPFolder(FindIncomingServer(&CE->imapServerList, uin->incomingServerID), FT_DRAFTS);
+          int folderID;
+
+          D(DBF_GUI, "selecting IMAP Drafts folder for identity '%s', incoming server %08lx",
+            uin->description, (unsigned long)uin->incomingServerID);
+          folderID = FindAutomaticIMAPFolder(FindIncomingServer(&CE->imapServerList, uin->incomingServerID), FT_DRAFTS);
           if(folderID != 0)
           {
             nnset(data->PO_IDENTITY_DRAFTFOLDER, MUIA_FolderRequestPopup_FolderID, folderID);

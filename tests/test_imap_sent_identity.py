@@ -771,14 +771,16 @@ typedef int BOOL;
 #define tr(message) (message)
 #define _app(obj) (obj)
 #define _win(obj) (obj)
+#define D(...) ((void)0)
+#define W(...) ((void)0)
 struct MailServerNode { struct MailServerNode *next; int active, id; };
-struct Folder { int ID, group, imapIconType; char imapAccountKey[64], imapMailbox[64]; };
+struct Folder { int ID, group, imapIconType; char imapAccountKey[64], imapMailbox[64], Name[32]; };
 struct FolderNode { struct FolderNode *next; struct Folder *folder; };
 struct Config { struct MailServerNode *imapServerList; };
 struct Widget { int value; };
 struct Data { struct Widget *CH_IDENTITY_UPLOADSENTMAIL, *PO_IDENTITY_ALTSENTFOLDER,
                             *CH_IDENTITY_UPLOADDRAFTMAIL, *PO_IDENTITY_DRAFTFOLDER; };
-struct UserIdentityNode { int uploadSentMail, incomingType, uploadDraftMail, incomingServerID, draftFolderID; };
+struct UserIdentityNode { int uploadSentMail, incomingType, uploadDraftMail, incomingServerID, draftFolderID; char description[32]; };
 static struct MailServerNode *FindIncomingServer(struct MailServerNode **list, int id) {
   struct MailServerNode *node;
   for(node = *list; node; node = node->next)
@@ -808,7 +810,7 @@ static void BuildIMAPFolderNames(const struct MailServerNode *server, const char
   snprintf(key, keySize, "account-%d", server->id);
 }
 static struct Folder *FindFolderByID(struct FolderNode *list, int id) {
-  static struct Folder manual = {42, 0, FT_SENT, "account-1", "Manual"};
+  static struct Folder manual = {42, 0, FT_SENT, "account-1", "Manual", ""};
   struct FolderNode *node;
   if(id == 42) return &manual;
   for(node = list; node; node = node->next)
@@ -829,12 +831,12 @@ static void toggle_drafts(struct Data *data, struct UserIdentityNode *uin) {
 }
 int main(void) {
   struct MailServerNode second = { NULL, 0, 2 }, first = { &second, 1, 1 };
-  struct Folder sent = { 7, 0, FT_SENT, "account-1", "Sent Items" };
-  struct Folder other = { 8, 0, FT_SENT, "account-2", "Sent" };
+  struct Folder sent = { 7, 0, FT_SENT, "account-1", "Sent Items", "" };
+  struct Folder other = { 8, 0, FT_SENT, "account-2", "Sent", "" };
   struct FolderNode otherNode = { NULL, &other }, sentNode = { &otherNode, &sent };
   struct Widget upload = { 1 }, popup = { 0 };
   struct Data data = { &upload, &popup, &upload, &popup };
-  struct UserIdentityNode identity = { 0, MST_IMAP, 0, 1, 0 };
+  struct UserIdentityNode identity = { 0, MST_IMAP, 0, 1, 0, "" };
   CE->imapServerList = &first;
   G->folders = &sentNode;
   toggle(&data, &identity);
