@@ -336,6 +336,8 @@ BOOL DiscardIMAPDraftMail(struct MailServerNode *server,
                           const char *draftMailbox, const char *trashMailbox,
                           int draftFolderID, int trashFolderID,
                           const char *draftKey);
+BOOL CleanupSentIMAPDraft(struct MailServerNode *server, const char *draftMailbox,
+                          const char *draftKey, const char *snapshotKey);
 // Call on the main thread; a busy destination is rejected. Keep the source stable.
 // The source is copied verbatim, including any XPK compression or encryption.
 // Supply a previous UID only when its link to this draft is known and no revision is queued.

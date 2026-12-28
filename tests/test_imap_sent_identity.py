@@ -10,7 +10,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPSentIdentityTest(unittest.TestCase):
-    def test_confirmed_send_retains_original_draft_after_smtp_disconnect(self):
+    def test_confirmed_send_cleans_up_only_after_smtp_disconnect(self):
         write = (ROOT / "src/mui/WriteWindow.c").read_text()
         compose = (ROOT / "src/YAM_WR.c").read_text()
         draft_block_start = compose.index("  if(comp->DraftMail != NULL)",
@@ -28,7 +28,7 @@ class IMAPSentIdentityTest(unittest.TestCase):
         self.assertIn("x-yam-draft-mailbox", parser)
         self.assertIn("x-yam-draft-file", parser)
         self.assertIn("comp.DraftMail = wmData->draftMail;", write)
-        self.assertIn("Keep the original draft; send-time cleanup is paused.", write)
+        self.assertIn("safe IMAP cleanup runs after sending.", write)
         self.assertIn("X-YAM-Draft-Account", compose)
         self.assertIn("X-YAM-Draft-Mailbox", compose)
         self.assertIn("X-YAM-Draft-File", compose)
@@ -36,12 +36,15 @@ class IMAPSentIdentityTest(unittest.TestCase):
         self.assertNotIn("BuildIMAPFolderNames", compose_draft)
         self.assertIn("TRF_IMAP_DRAFT_CLEANUP", transfer)
         self.assertIn("CaptureIMAPDraftCleanupInfo(tn, mail, tc->outFolder);", smtp)
+        self.assertIn("CleanupSentIMAPDraft(server, tn->draftMailbox, tn->draftFile, tn->draftSnapshot)", smtp)
         self.assertLess(smtp.index("DisconnectFromHost(tc->conn);"),
-                        smtp.index("WarnRetainedDraftsAfterSend(transferList);"))
+                        smtp.index("CleanupQueuedIMAPDraftsAfterSend(transferList);"))
+        self.assertLess(smtp.index("UploadQueuedSentMailsToIMAP(tc, transferList);"),
+                        smtp.index("CleanupQueuedIMAPDraftsAfterSend(transferList);"))
         self.assertNotIn("DeleteLocalDraftAfterSend(", smtp)
         self.assertNotIn("RemoveIMAPDraftAfterSend(", smtp)
 
-    def test_retained_drafts_warn_once_only_for_successful_sends(self):
+    def test_retained_drafts_warn_once_only_when_cleanup_failed(self):
         source = (ROOT / "src/tcp/smtp.c").read_text()
         start = source.index("static void WarnRetainedDraftsAfterSend(")
         code = source[start:source.index("/// SendSMTPCommand", start)]
@@ -620,7 +623,7 @@ int main(void) {
         self.assertIn("QueueIMAPDraftSnapshot(draftFolder, server", write)
         self.assertIn("DoAction(NULL, TA_UploadIMAPDraft", write)
         self.assertIn("IMAP_DRAFT_UPLOADS_ENABLED == FALSE || identity == NULL", write)
-        self.assertIn("Keep the original draft; send-time cleanup is paused.", write)
+        self.assertIn("safe IMAP cleanup runs after sending.", write)
         self.assertIn("IsIMAPMailUploadInProgress(data->wmData->draftMail)", write)
         self.assertIn("IsIMAPMailMoveInProgress(data->wmData->draftMail)", write)
         self.assertIn("ER_NewError(tr(MSG_WR_IMAP_DRAFT_DISCARD_FAILED))", write)
@@ -895,7 +898,7 @@ int main(void) {
     def test_sent_upload_waits_until_smtp_disconnect_and_only_uploads_successes(self):
         source = (ROOT / "src/tcp/smtp.c").read_text()
         start = source.index("static void UploadQueuedSentMailsToIMAP(")
-        end = source.index("static void CaptureIMAPDraftCleanupInfo(", start)
+        end = source.index("static void CleanupQueuedIMAPDraftsAfterSend(", start)
         code = source[start:end]
         sending = source[source.index("BOOL SendMails("):]
         self.assertLess(sending.index("DisconnectFromHost(tc->conn);"),
@@ -946,6 +949,68 @@ int main(void) {
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "test.c"
             executable = pathlib.Path(tmp) / "test"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
+    def test_cleanup_clears_flag_only_after_success(self):
+        source = (ROOT / "src/tcp/smtp.c").read_text()
+        start = source.index("static void CleanupQueuedIMAPDraftsAfterSend(")
+        code = source[start:source.index("static void CaptureIMAPDraftCleanupInfo(", start)]
+        harness = r'''
+#include <assert.h>
+#include <string.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+#define TRF_IMAP_DRAFT_CLEANUP 1
+#define isFlagSet(flags, flag) (((flags) & (flag)) != 0)
+#define clearFlag(flags, flag) ((flags) &= ~(flag))
+#define ForEachMailTransferNode(list, node) \
+  for ((node) = (list)->head; (node) != 0; (node) = (node)->next)
+#define W(...) ((void)0)
+struct MailServerNode { int unused; };
+struct MailTransferNode {
+  struct MailTransferNode *next;
+  unsigned int tflags;
+  char draftAccountKey[16], draftMailbox[16], draftFile[18], draftSnapshot[18];
+};
+struct MailTransferList { struct MailTransferNode *head; };
+static struct MailServerNode server;
+static int cleanup_result = TRUE, cleanup_calls;
+static struct MailServerNode *FindIMAPServerForAccountKey(const char *key) {
+  return !strcmp(key, "account") ? &server : 0;
+}
+static BOOL CleanupSentIMAPDraft(struct MailServerNode *matched, const char *mailbox,
+                                 const char *draft, const char *snapshot) {
+  assert(matched == &server && !strcmp(mailbox, "Drafts"));
+  assert(!strcmp(draft, "abcdefghijkl.001,") &&
+         !strcmp(snapshot, "mnopqrstuvwx.002,"));
+  cleanup_calls++;
+  return cleanup_result;
+}
+'''
+        main = r'''
+int main(void) {
+  struct MailTransferNode node = {0, TRF_IMAP_DRAFT_CLEANUP,
+    "account", "Drafts", "abcdefghijkl.001,", "mnopqrstuvwx.002,"};
+  struct MailTransferList list = {&node};
+  CleanupQueuedIMAPDraftsAfterSend(&list);
+  assert(cleanup_calls == 1 && node.tflags == 0);
+  node.tflags = TRF_IMAP_DRAFT_CLEANUP;
+  cleanup_result = FALSE;
+  CleanupQueuedIMAPDraftsAfterSend(&list);
+  assert(cleanup_calls == 2 && node.tflags == TRF_IMAP_DRAFT_CLEANUP);
+  node.draftSnapshot[0] = '\0';
+  CleanupQueuedIMAPDraftsAfterSend(&list);
+  assert(cleanup_calls == 2 && node.tflags == TRF_IMAP_DRAFT_CLEANUP);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "cleanup.c"
+            executable = pathlib.Path(tmp) / "cleanup"
             path.write_text(harness + code + main)
             subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
                             str(path), "-o", str(executable)], check=True)

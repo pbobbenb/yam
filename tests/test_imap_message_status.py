@@ -721,6 +721,11 @@ struct IMAPUploadRecord {
   unsigned long revision, previousRevision;
 };
 struct IMAPUploadQueue { int kind; struct IMAPUploadRecord *records; };
+static BOOL IsUniqueConfirmedSentIMAPDraftSnapshot(
+    const struct IMAPUploadQueue *queue, const char *draftKey,
+    const char *snapshotKey, const struct IMAPUploadRecord *record) {
+  (void)queue; (void)draftKey; (void)snapshotKey; return record != NULL;
+}
 struct Mail { unsigned int sflags; int transDate; struct Folder *Folder; char MailFile[64]; };
 struct TempFile { FILE *FP; int unused; };
 enum IMAPUploadPhase { IMAP_UPLOAD_PENDING, IMAP_UPLOAD_UNCERTAIN, IMAP_UPLOAD_CONFIRMED, IMAP_UPLOAD_CANCELLED };
@@ -729,6 +734,9 @@ enum IMAPDraftDiscardStatus {
   IMAP_DRAFT_DISCARD_NO_REMOTE, IMAP_DRAFT_DISCARD_CANDIDATE
 };
 struct MailNode { struct Mail *mail; };
+struct FolderNode { struct FolderNode *next; struct Folder *folder; };
+#define ForEachFolderNode(list, node) \
+  for ((node) = (list); (node) != NULL; (node) = (node)->next)
 struct IMAPDeleteItem { unsigned long uid; char mailFile[30]; };
 struct IMAPDeleteBatch {
   struct IMAPDeleteBatch *nextActive;
@@ -740,6 +748,7 @@ struct IMAPDeleteBatch {
 };
 #define FT_TRASH 1
 #define FT_DRAFTS 2
+#define isGroupFolder(folder) FALSE
 #define isDraftsFolder(folder) ((folder) != NULL && (folder)->Type == FT_DRAFTS)
 #define MVCPF_CLOSE_WINDOWS 2
 #define MVCPF_CHECK_CONNECTIONS 4
@@ -861,15 +870,19 @@ static enum IMAPDraftDiscardStatus InspectIMAPDraftDiscard(
   return discardInspection;
 }
 static BOOL SaveUncertainIMAPDraftMove(const struct Folder *f, const struct MailServerNode *s,
-                                       struct IMAPUploadQueue *q, struct IMAPUploadRecord *record) {
+                                       struct IMAPUploadQueue *q, struct IMAPUploadRecord *record,
+                                       const struct IMAPSyncRequest *request) {
   (void)f; (void)s; (void)q;
+  (void)request;
   assert(record == &uploadRecord);
   draftMoveMarks++;
   return TRUE;
 }
 static BOOL FinishIMAPDraftMove(const struct Folder *f, const struct MailServerNode *s,
-                                struct IMAPUploadQueue *q, struct IMAPUploadRecord *record) {
+                                struct IMAPUploadQueue *q, struct IMAPUploadRecord *record,
+                                struct IMAPSyncRequest *request) {
   (void)f; (void)s; (void)q;
+  (void)request;
   assert(record == &uploadRecord);
   draftMoveFinishes++;
   return TRUE;

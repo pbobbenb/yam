@@ -15,7 +15,8 @@ class IMAPIdleProtocolTest(unittest.TestCase):
         types = header[header.index("enum IMAPIdlePhase"):header.index("// Feed complete CRLF")]
         source = (ROOT / "src/tcp/imap.c").read_text()
         protocol = source[source.index("BOOL InitIMAPIdle("):source.index("BOOL StartIMAPIdleExchange(")]
-        capability = source[source.index("struct IMAPCapabilityData\n"):source.index("BOOL DiscardIMAPDraftMail(")]
+        capability = source[source.index("struct IMAPCapabilityData\n"):
+                             source.index("static BOOL MoveIMAPDraftToTrash(")]
         harness = r'''
 #include <assert.h>
 #include <ctype.h>

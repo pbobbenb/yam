@@ -158,6 +158,22 @@ static struct MailServerNode *FindIMAPServerForFolder(const struct Folder *folde
   return NULL;
 }
 
+static struct MailServerNode *FindIMAPServerForAccountKey(const char *accountKey)
+{
+  struct MailServerNode *server;
+  char key[SIZE_PATHFILE], name[SIZE_NAME];
+
+  if(accountKey == NULL || accountKey[0] == '\0')
+    return NULL;
+  IterateList(&C->imapServerList, struct MailServerNode *, server)
+  {
+    BuildIMAPFolderNames(server, "", key, sizeof(key), name, sizeof(name));
+    if(isIMAPServer(server) && isServerActive(server) && strcmp(key, accountKey) == 0)
+      return server;
+  }
+  return NULL;
+}
+
 static void UploadSentMailToIMAP(struct TransferContext *tc, struct Mail *mail)
 {
   struct MailServerNode *server;
@@ -200,6 +216,24 @@ static void UploadQueuedSentMailsToIMAP(struct TransferContext *tc, struct MailT
   }
 }
 
+static void CleanupQueuedIMAPDraftsAfterSend(struct MailTransferList *transferList)
+{
+  struct MailTransferNode *tn;
+
+  ForEachMailTransferNode(transferList, tn)
+    if(isFlagSet(tn->tflags, TRF_IMAP_DRAFT_CLEANUP) &&
+       tn->draftAccountKey[0] != '\0' && tn->draftMailbox[0] != '\0' &&
+       tn->draftFile[0] != '\0' && tn->draftSnapshot[0] != '\0')
+    {
+      struct MailServerNode *server = FindIMAPServerForAccountKey(tn->draftAccountKey);
+      if(server != NULL &&
+         CleanupSentIMAPDraft(server, tn->draftMailbox, tn->draftFile, tn->draftSnapshot) == TRUE)
+        clearFlag(tn->tflags, TRF_IMAP_DRAFT_CLEANUP);
+      else
+        W(DBF_NET, "could not safely clean up the sent IMAP draft");
+    }
+}
+
 static void CaptureIMAPDraftCleanupInfo(struct MailTransferNode *tn, struct Mail *mail,
                                         struct Folder *outFolder)
 {
@@ -225,7 +259,7 @@ static void WarnRetainedDraftsAfterSend(struct MailTransferList *transferList)
   {
     if(isFlagSet(tn->tflags, TRF_IMAP_DRAFT_CLEANUP) && tn->draftFile[0] != '\0')
     {
-      W(DBF_NET, "automatic draft cleanup after send is paused; original drafts retained");
+      W(DBF_NET, "could not safely clean up a sent IMAP draft; original draft retained");
       ER_NewError(tr(MSG_WR_DRAFT_CLEANUP_PAUSED));
       break;
     }
@@ -1684,7 +1718,7 @@ BOOL SendMails(struct UserIdentityNode *uin, struct MailList *mailsToSend, enum 
                           {
                             setStatusToSent(mail);
                             CaptureIMAPDraftCleanupInfo(tn, mail, tc->outFolder);
-                            if(tn->draftFile[0] != '\0')
+                            if(tn->draftFile[0] != '\0' && tn->draftAccountKey[0] != '\0')
                               setFlag(tn->tflags, TRF_IMAP_DRAFT_CLEANUP);
                             if(PushMethodOnStackWait(G->App, 3, MUIM_YAMApplication_FilterMail, sentMailFilters, mail) == TRUE)
                             {
@@ -1706,7 +1740,7 @@ BOOL SendMails(struct UserIdentityNode *uin, struct MailList *mailsToSend, enum 
                           {
                             setStatusToSent(mail);
                             CaptureIMAPDraftCleanupInfo(tn, mail, tc->outFolder);
-                            if(tn->draftFile[0] != '\0')
+                            if(tn->draftFile[0] != '\0' && tn->draftAccountKey[0] != '\0')
                               setFlag(tn->tflags, TRF_IMAP_DRAFT_CLEANUP);
                             if(PushMethodOnStackWait(G->App, 3, MUIM_YAMApplication_FilterMail, sentMailFilters, mail) == TRUE)
                             {
@@ -1753,6 +1787,7 @@ BOOL SendMails(struct UserIdentityNode *uin, struct MailList *mailsToSend, enum 
 
                 // AmiSSL's socket state is task-local; SMTP must be closed before IMAP opens.
                 UploadQueuedSentMailsToIMAP(tc, transferList);
+                CleanupQueuedIMAPDraftsAfterSend(transferList);
                 WarnRetainedDraftsAfterSend(transferList);
 
                 // if we got an error here, let's throw it

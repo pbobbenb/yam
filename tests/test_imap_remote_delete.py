@@ -12,8 +12,11 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class IMAPRemoteDeleteTest(unittest.TestCase):
     def test_discard_worker_finishes_only_confirmed_moves(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
-        start = source.index("BOOL DiscardIMAPDraftMail(")
-        end = source.index("\nint MoveIMAPMessagesToTrash(", start)
+        helper_start = source.index("static BOOL MoveIMAPDraftToTrash(")
+        helper_end = source.index("BOOL DiscardIMAPDraftMail(", helper_start)
+        api_start = helper_end
+        api_end = source.index("\nint MoveIMAPMessagesToTrash(", api_start)
+        implementation = source[helper_start:helper_end] + source[api_start:api_end]
         harness = r'''
 #include <assert.h>
 #include <stddef.h>
@@ -24,6 +27,7 @@ typedef long IPTR;
 #define TRUE 1
 #define FALSE 0
 #define SIZE_PATHFILE 512
+#define FT_DRAFTS 1
 #define IMAP_UPLOAD_CONFIRMED 1
 #define IMAP_SYNC_BEGIN 1
 #define IMAP_SYNC_END 2
@@ -34,6 +38,7 @@ typedef long IPTR;
 #define IMAP_SYNC_MARK_DRAFT_MOVE 7
 #define IMAP_SYNC_FINISH_DRAFT_MOVE 8
 struct MailServerNode;
+struct Folder { int ID; };
 struct Connection;
 struct TempFile;
 struct IMAPSelection { unsigned long uidValidity, uidNext; };
@@ -44,8 +49,12 @@ struct IMAPStatusFetchBatch { int unused; };
 struct IMAPStatusFetchResult;
 struct IMAPSyncRequest {
   struct MailServerNode *server;
+  struct Folder *lockedFolder;
   const char *mailbox, *discardTrashMailbox;
   int folderID, trashFolderID;
+  int kind;
+  BOOL sentDraftCleanup;
+  char draftSnapshotKey[18];
   char draftDiscardKey[18], delimiter, discardTrashDelimiter;
   unsigned long uid, uidValidity, selectedUidValidity;
   struct TempFile *comparisonFile;
@@ -78,14 +87,26 @@ struct IMAPStatusFetchResult { int unused; };
 static struct Connection connection;
 static struct TempFile comparison;
 static struct IMAPStatusFetchResult status;
+static struct Folder source_folder = {1};
 static int no_remote, verified, fail_mark, move_success, fail_finish, fail_end, absent;
-static int ends, marks, moves, connections, finishes, syncs;
+static int ends, marks, moves, connections, finishes, syncs, selected_validity = 7;
 IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *request, int operation) {
-  if(operation == IMAP_SYNC_BEGIN || operation == IMAP_SYNC_LOCK_DISCARD_TRASH ||
-     operation == IMAP_SYNC_UPLOAD_SELECTED) return TRUE;
+  if(operation == IMAP_SYNC_BEGIN) {
+    if(request->sentDraftCleanup) request->lockedFolder = &source_folder;
+    return TRUE;
+  }
+  if(operation == IMAP_SYNC_LOCK_DISCARD_TRASH) return TRUE;
+  if(operation == IMAP_SYNC_UPLOAD_SELECTED)
+    return request->selectedUidValidity == 7;
   if(operation == IMAP_SYNC_PREPARE_DRAFT_DISCARD) {
     if(no_remote) return IMAP_SYNC_DRAFT_DISCARD_NO_REMOTE;
     request->uid = 42; request->uidValidity = 7; request->comparisonFile = &comparison;
+    if(request->sentDraftCleanup) {
+      request->discardTrashMailbox = "Trash";
+      request->trashFolderID = 2;
+      request->delimiter = '/';
+      request->discardTrashDelimiter = '/';
+    }
     return TRUE;
   }
   if(operation == IMAP_SYNC_MARK_DRAFT_MOVE) {
@@ -107,7 +128,7 @@ BOOL SendIMAPCommand(struct Connection *conn, int *number, const char *command, 
                      BOOL (*callback)(const char *, void *), void *data) {
   (void)conn; (void)number; (void)sensitive; (void)callback;
   if(!strcmp(command, "CAPABILITY")) ((struct IMAPCapabilityData *)data)->moveSupported = TRUE;
-  else if(!strncmp(command, "SELECT ", 7)) ((struct IMAPSelection *)data)->uidValidity = 7;
+  else if(!strncmp(command, "SELECT ", 7)) ((struct IMAPSelection *)data)->uidValidity = selected_validity;
   else if(!strncmp(command, "UID MOVE ", 9)) {
     assert(marks && !fail_mark); moves++; return move_success;
   }
@@ -176,13 +197,19 @@ int main(void) {
   absent = TRUE; verified = FALSE;
   assert(DiscardIMAPDraftMail(&server, "Drafts", "Trash", 1, 2, key));
   assert(ends == 8 && finishes == 4 && moves == 4 && syncs == 4);
+  absent = FALSE; verified = TRUE;
+  assert(CleanupSentIMAPDraft(&server, "Drafts", key, "mnopqrstuvwx.002,"));
+  assert(ends == 9 && finishes == 5 && moves == 5 && syncs == 6);
+  selected_validity = 8;
+  assert(!CleanupSentIMAPDraft(&server, "Drafts", key, "mnopqrstuvwx.002,"));
+  assert(ends == 10 && finishes == 5 && moves == 5 && syncs == 6);
   return 0;
 }
 '''
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "test.c"
             executable = pathlib.Path(tmp) / "test"
-            path.write_text(harness + source[start:end] + main)
+            path.write_text(harness + implementation + main)
             subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
                             str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
@@ -190,10 +217,10 @@ int main(void) {
     def test_move_requires_capability_matching_uidvalidity_and_server_success(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         start = source.index("struct IMAPCapabilityData\n")
-        end = source.index("BOOL DiscardIMAPDraftMail(", start)
+        end = source.index("static BOOL MoveIMAPDraftToTrash(", start)
         move_start = source.index("int MoveIMAPMessagesToTrash(", start)
         move_end = source.index("struct IMAPFetchData\n", move_start)
-        implementation = (source[start:source.index("BOOL DiscardIMAPDraftMail(", start)] +
+        implementation = (source[start:end] +
                           source[move_start:move_end])
         harness = r'''
 #define _GNU_SOURCE

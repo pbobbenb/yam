@@ -10151,8 +10151,8 @@ msgid "The selected server draft is no longer available in the current folder. T
 msgstr "The selected server draft is no longer available in the current folder. Try again."
 
 msgctxt "MSG_WR_DRAFT_CLEANUP_PAUSED (2626//)"
-msgid "Messages were sent, but their original drafts were kept because automatic cleanup is temporarily unavailable."
-msgstr "Messages were sent, but their original drafts were kept because automatic cleanup is temporarily unavailable."
+msgid "Messages were sent, but their IMAP drafts could not be safely cleaned up and were kept."
+msgstr "Messages were sent, but their IMAP drafts could not be safely cleaned up and were kept."
 
 msgctxt "MSG_WR_IMAP_DRAFT_DISCARD_FAILED (2628//)"
 msgid "The saved IMAP draft could not be discarded safely. The draft has been kept."

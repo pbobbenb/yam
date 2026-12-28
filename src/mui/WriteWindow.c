@@ -4608,7 +4608,7 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
               {
                 if(mode == WRITE_SEND || mode == WRITE_QUEUE)
                 {
-                  // Keep the original draft; send-time cleanup is paused.
+                  // Keep the original draft; safe IMAP cleanup runs after sending.
                 }
                 else
                 {
