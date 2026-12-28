@@ -42,7 +42,9 @@
 #include "DynamicString.h"
 #include "Locale.h"
 #include "FolderList.h"
+#include "MailServers.h"
 #include "MUIObjects.h"
+#include "tcp/imap.h"
 
 #include "Debug.h"
 
@@ -56,6 +58,7 @@ struct Data
   int folderID;
   struct Folder *folder;
   char folderPath[SIZE_PATH];
+  BOOL showAccount;
 
   struct Hook Text2ListHook;
   struct Hook List2TextHook;
@@ -97,6 +100,34 @@ static void BuildFolderPathString(struct Data *data, const struct Folder *folder
 
 ///
 
+static void BuildFolderDisplayString(struct Data *data, const struct Folder *folder)
+{
+  if(data->showAccount)
+  {
+    const char *accountName = tr(MSG_FO_LOCAL_FOLDERS);
+    struct MailServerNode *server;
+
+    if(folder->imapMailbox[0] != '\0')
+    {
+      accountName = folder->imapAccountKey;
+      IterateList(&C->imapServerList, struct MailServerNode *, server)
+      {
+        char key[SIZE_PATHFILE], name[SIZE_NAME];
+
+        BuildIMAPFolderNames(server, "", key, sizeof(key), name, sizeof(name));
+        if(strcmp(key, folder->imapAccountKey) == 0)
+        {
+          accountName = IsStrEmpty(server->description) ? server->hostname : server->description;
+          break;
+        }
+      }
+    }
+    snprintf(data->folderPath, sizeof(data->folderPath), "%s / %s", accountName, folder->Name);
+  }
+  else
+    BuildFolderPathString(data, folder);
+}
+
 /* Hooks */
 /// Text2ListFunc
 // select the currently active folder
@@ -134,7 +165,7 @@ HOOKPROTONONP(List2TextFunc, void)
 
     data->folderID = folder->ID;
     data->folder = folder;
-    BuildFolderPathString(data, folder);
+    BuildFolderDisplayString(data, folder);
     set(data->TX_FOLDER, MUIA_Text_Contents, data->folderPath);
     set(data->self, ATTR(FolderChanged), folder->ID);
   }
@@ -175,6 +206,7 @@ OVERLOAD(OM_NEW)
     data->self = obj;
     data->TX_FOLDER = TX_FOLDER;
     data->LT_FOLDER = LT_FOLDER;
+    data->showAccount = GetTagData(ATTR(ShowAccount), FALSE, inittags(msg));
 
     InitHook(&data->Text2ListHook, Text2ListHook, data);
     InitHook(&data->List2TextHook, List2TextHook, data);
@@ -209,7 +241,7 @@ OVERLOAD(OM_SET)
         data->folderID = tag->ti_Data;
         if((data->folder = FindFolderByID(G->folders, data->folderID)) != NULL)
         {
-          BuildFolderPathString(data, data->folder);
+          BuildFolderDisplayString(data, data->folder);
         }
         else
         {
@@ -221,6 +253,17 @@ OVERLOAD(OM_SET)
         set(data->TX_FOLDER, MUIA_Text_Contents, data->folderPath);
 
         // make the superMethod call ignore those tags
+        tag->ti_Tag = TAG_IGNORE;
+      }
+      break;
+      case ATTR(ShowAccount):
+      {
+        data->showAccount = tag->ti_Data;
+        if(data->folder != NULL)
+        {
+          BuildFolderDisplayString(data, data->folder);
+          set(data->TX_FOLDER, MUIA_Text_Contents, data->folderPath);
+        }
         tag->ti_Tag = TAG_IGNORE;
       }
       break;

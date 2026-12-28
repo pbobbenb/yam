@@ -160,24 +160,6 @@ static int FindAutomaticIMAPFolder(const struct MailServerNode *server, int icon
   return folderID;
 }
 
-static int FindAutomaticIMAPSentFolder(const struct Config *config)
-{
-  struct MailServerNode *server;
-  struct MailServerNode *active = NULL;
-
-  IterateList(&config->imapServerList, struct MailServerNode *, server)
-  {
-    if(isServerActive(server))
-    {
-      if(active != NULL)
-        return 0;
-      active = server;
-    }
-  }
-
-  return FindAutomaticIMAPFolder(active, FT_SENT);
-}
-
 /* Overloaded Methods */
 /// OVERLOAD(OM_NEW)
 OVERLOAD(OM_NEW)
@@ -382,7 +364,9 @@ OVERLOAD(OM_NEW)
                     End,
                     Child, ColGroup(2),
                       Child, Label2(tr(MSG_CO_SMTP_SENTFOLDER)),
-                      Child, PO_IDENTITY_POP_SENTFOLDER = FolderRequestPopupObject, End,
+                      Child, PO_IDENTITY_POP_SENTFOLDER = FolderRequestPopupObject,
+                        MUIA_FolderRequestPopup_ShowAccount, TRUE,
+                      End,
                     End,
                   End,
                   Child, VGroup,
@@ -397,7 +381,9 @@ OVERLOAD(OM_NEW)
                     End,
                     Child, ColGroup(2),
                       Child, Label2(tr(MSG_MA_DRAFTS)),
-                      Child, PO_IDENTITY_DRAFTFOLDER = FolderRequestPopupObject, End,
+                      Child, PO_IDENTITY_DRAFTFOLDER = FolderRequestPopupObject,
+                        MUIA_FolderRequestPopup_ShowAccount, TRUE,
+                      End,
                     End,
                     Child, HGroup,
                       Child, CH_IDENTITY_UPLOADSENTMAIL = MakeCheck(tr(MSG_CO_IDENTITY_UPLOADSENTMAIL)),
@@ -406,7 +392,9 @@ OVERLOAD(OM_NEW)
                     End,
                     Child, ColGroup(2),
                       Child, Label2(tr(MSG_CO_SMTP_SENTFOLDER)),
-                      Child, PO_IDENTITY_ALTSENTFOLDER = FolderRequestPopupObject, End,
+                      Child, PO_IDENTITY_ALTSENTFOLDER = FolderRequestPopupObject,
+                        MUIA_FolderRequestPopup_ShowAccount, TRUE,
+                      End,
                     End,
                   End,
                 End,
@@ -1199,7 +1187,7 @@ DECLARE(GUIToIdentity)
 
         if(selectedFolder == NULL || selectedFolder->imapMailbox[0] == '\0')
         {
-          int folderID = FindAutomaticIMAPSentFolder(CE);
+          int folderID = FindAutomaticIMAPFolder(FindIncomingServer(&CE->imapServerList, uin->incomingServerID), FT_SENT);
           if(folderID != 0)
             nnset(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID, folderID);
           else

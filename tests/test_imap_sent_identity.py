@@ -852,7 +852,14 @@ int main(void) {
   assert(popup.value == 42);
   upload.value = 1; popup.value = 0; second.active = 1;
   toggle(&data, &identity);
+  assert(popup.value == 7 && warnings == 0);
+  popup.value = 0; identity.incomingServerID = 2;
+  toggle(&data, &identity);
+  assert(popup.value == 8 && warnings == 0);
+  popup.value = 0; identity.incomingServerID = 99;
+  toggle(&data, &identity);
   assert(popup.value == 0 && warnings == 1);
+  identity.incomingServerID = 1;
   second.active = 0; strcpy(other.imapAccountKey, "account-1");
   toggle(&data, &identity);
   assert(popup.value == 0 && warnings == 2);
