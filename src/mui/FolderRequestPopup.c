@@ -39,6 +39,7 @@
 
 #include "mui/FolderRequestListtree.h"
 
+#include "Config.h"
 #include "DynamicString.h"
 #include "Locale.h"
 #include "FolderList.h"
