@@ -14,8 +14,8 @@ class IMAPSentFileTest(unittest.TestCase):
         source = (ROOT / "src/tcp/imap.c").read_text()
         normalize = source[source.index("BOOL PrepareIMAPSentMessage("):
                            source.index("static BOOL IMAPSentMailIsPresent(")]
-        prepare = source[source.index("static struct TempFile *PrepareIMAPDraftSnapshot("):
-                         source.index("static BOOL IMAPLocalDraftMatchesSnapshot(")]
+        start = source.index("static struct TempFile *PrepareIMAPDraftSnapshot(")
+        prepare = source[start:source.index("static BOOL IMAPLocalDraftMatchesSnapshot(", start)]
         harness = r'''
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>

@@ -122,6 +122,10 @@ static const struct IMAPStatusFetchResult *FindIMAPStatusFetchResult(
 static BOOL VerifyIMAPDraftServerCopy(struct Connection *conn, int *commandNumber,
                                       unsigned long uid, struct TempFile *expected);
 static BOOL IMAPFilesMatch(FILE *first, FILE *second);
+static BOOL IMAPLocalDraftMatchesSnapshot(const struct Folder *folder,
+                                           const struct MailServerNode *server,
+                                           const struct IMAPUploadQueue *queue,
+                                           const struct IMAPUploadRecord *record);
 
 enum IMAPSyncOperation
 {
