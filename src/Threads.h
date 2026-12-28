@@ -70,6 +70,7 @@ enum ThreadAction
 
 #define TT_TestIMAPConnection_MailServer            (TAG_USER + 1)
 #define TT_SyncIMAPMailboxes_MailServer              (TAG_USER + 1)
+#define TT_SyncIMAPMailboxes_ServerID                (TAG_USER + 2)
 #define TT_DiscoverIMAPMailboxes_ServerID            (TAG_USER + 1)
 #define TT_DiscoverIMAPMailboxes_PollToken           (TAG_USER + 2)
 #define TT_SyncIMAPFolder_ServerID                  (TAG_USER + 1)

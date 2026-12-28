@@ -4107,6 +4107,7 @@ struct MA_ClassData *MA_New(void)
         MenuChild, data->GUI.MI_DELDEL = Menuitem(tr(MSG_MA_REMOVEDELETED), "K", TRUE, FALSE, MMEN_DELDEL),
         MenuChild, data->GUI.MI_UPDINDEX = Menuitem(tr(MSG_MA_UPDATEINDEX), NULL, TRUE, FALSE, MMEN_INDEX),
         MenuChild, Menuitem(tr(MSG_MA_FLUSH_ALL_INDICES), NULL, TRUE, FALSE, MMEN_FLUSH),
+        MenuChild, Menuitem(tr(MSG_MA_IMAP_SYNC), NULL, TRUE, FALSE, MMEN_IMAP_SYNC),
         MenuChild, MenuBarLabel,
         MenuChild, data->GUI.MI_IMPORT = Menuitem(tr(MSG_FOLDER_IMPORT), NULL, TRUE, FALSE, MMEN_IMPORT),
         MenuChild, data->GUI.MI_EXPORT = Menuitem(tr(MSG_FOLDER_EXPORT), NULL, TRUE, FALSE, MMEN_EXPORT),
@@ -4281,6 +4282,7 @@ struct MA_ClassData *MA_New(void)
       DoMethod(data->GUI.WI, MUIM_Notify, MUIA_Window_MenuAction, MMEN_DELSPAM,        MUIV_Notify_Application, 2, MUIM_YAMApplication_DeleteSpamMails, FALSE);
       DoMethod(data->GUI.WI, MUIM_Notify, MUIA_Window_MenuAction, MMEN_INDEX,          MUIV_Notify_Application, 1, MUIM_YAMApplication_RebuildFolderIndex);
       DoMethod(data->GUI.WI, MUIM_Notify, MUIA_Window_MenuAction, MMEN_FLUSH,          MUIV_Notify_Application, 2, MUIM_YAMApplication_FlushFolderIndexes, FALSE);
+      DoMethod(data->GUI.WI, MUIM_Notify, MUIA_Window_MenuAction, MMEN_IMAP_SYNC,      MUIV_Notify_Application, 1, MUIM_YAMApplication_SyncIMAPAccounts);
       DoMethod(data->GUI.WI, MUIM_Notify, MUIA_Window_MenuAction, MMEN_ABOOK,          MUIV_Notify_Application, 4, MUIM_YAMApplication_OpenAddressBookWindow, ABM_EDIT, -1, NULL);
       DoMethod(data->GUI.WI, MUIM_Notify, MUIA_Window_MenuAction, MMEN_EXPORT,         MUIV_Notify_Application, 3, MUIM_CallHook,             &MA_ExportMessagesHook, TRUE);
       DoMethod(data->GUI.WI, MUIM_Notify, MUIA_Window_MenuAction, MMEN_IMPORT,         MUIV_Notify_Application, 2, MUIM_CallHook,             &MA_ImportMessagesHook);

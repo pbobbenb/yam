@@ -10232,3 +10232,7 @@ msgstr "Some server folders could not be identified uniquely.\nSelect the missin
 msgctxt "MSG_CO_IMAP_DRAFTS_SELECT_FOLDER (2652//)"
 msgid "YAM could not choose an IMAP 'Drafts' folder\nautomatically. Please select the correct server folder below."
 msgstr "YAM could not choose an IMAP 'Drafts' folder\nautomatically. Please select the correct server folder below."
+
+msgctxt "MSG_MA_IMAP_SYNC (2653//)"
+msgid "Synchronize IMAP folders"
+msgstr "Synchronize IMAP folders"

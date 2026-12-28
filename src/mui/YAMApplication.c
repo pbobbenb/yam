@@ -2889,6 +2889,28 @@ DECLARE(DeleteSpamMails) // ULONG quiet
 }
 
 ///
+/// DECLARE(SyncIMAPAccounts)
+// discover and synchronize all mailboxes of every active IMAP account
+DECLARE(SyncIMAPAccounts)
+{
+  struct MailServerNode *msn;
+
+  ENTER();
+
+  IterateList(&C->imapServerList, struct MailServerNode *, msn)
+  {
+    if(isServerActive(msn) && msn->id != 0 &&
+       DoAction(NULL, TA_SyncIMAPMailboxes,
+                TT_SyncIMAPMailboxes_ServerID, msn->id,
+                TAG_DONE) == NULL)
+      ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), msn->hostname);
+  }
+
+  RETURN(0);
+  return 0;
+}
+
+///
 /// DECLARE(RebuildFolderIndex)
 DECLARE(RebuildFolderIndex)
 {

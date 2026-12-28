@@ -11967,3 +11967,8 @@ msgid ""
 msgstr ""
 "YAM kunde inte välja en IMAP-mapp för\n"
 "'Utkast' automatiskt. Välj rätt servermapp nedan."
+
+
+msgctxt "MSG_MA_IMAP_SYNC (2653//)"
+msgid "Synchronize IMAP folders"
+msgstr "Synkronisera IMAP-mappar"

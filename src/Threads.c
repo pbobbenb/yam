@@ -359,7 +359,29 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
 
     case TA_SyncIMAPMailboxes:
     {
-      result = SyncIMAPMailboxes((struct MailServerNode *)GetTagData(TT_SyncIMAPMailboxes_MailServer, (IPTR)NULL, msg->actionTags));
+      struct MailServerNode *msn = (struct MailServerNode *)GetTagData(TT_SyncIMAPMailboxes_MailServer, (IPTR)NULL, msg->actionTags);
+
+      if(msn != NULL)
+        result = SyncIMAPMailboxes(msn);
+      else
+      {
+        // the main menu identifies the account by ID, as the server list may change
+        int id = GetTagData(TT_SyncIMAPMailboxes_ServerID, 0, msg->actionTags);
+
+        result = FALSE;
+        ObtainSemaphoreShared(G->configSemaphore);
+        IterateList(&C->imapServerList, struct MailServerNode *, msn)
+        {
+          if(id != 0 && msn->id == id && isServerActive(msn))
+          {
+            result = SyncIMAPMailboxes(msn);
+            if(result == FALSE)
+              ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), msn->hostname);
+            break;
+          }
+        }
+        ReleaseSemaphore(G->configSemaphore);
+      }
     }
     break;
 
