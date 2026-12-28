@@ -854,6 +854,11 @@ static BOOL CleanAllCancelledIMAPDraftSnapshots(const struct Folder *folder,
                                                 const struct IMAPUploadQueue *queue) {
   (void)folder; (void)queue; cancelled_cleanup_calls++; return TRUE;
 }
+static BOOL PruneCancelledIMAPDraftRecords(const struct Folder *folder,
+                                           const struct MailServerNode *server,
+                                           struct IMAPUploadQueue *queue) {
+  (void)folder; (void)server; (void)queue; return TRUE;
+}
 static BOOL SaveIMAPUploadQueue(const struct Folder *folder,
                                 const struct MailServerNode *server,
                                 const struct IMAPUploadQueue *queue) {

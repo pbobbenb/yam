@@ -1326,6 +1326,59 @@ static BOOL CleanAllCancelledIMAPDraftSnapshots(const struct Folder *folder,
   return success;
 }
 
+// Forget cancelled drafts which have neither a server copy nor a snapshot left.
+static BOOL PruneCancelledIMAPDraftRecords(const struct Folder *folder,
+                                           const struct MailServerNode *server,
+                                           struct IMAPUploadQueue *queue)
+{
+  struct IMAPUploadRecord **link = &queue->records;
+  BOOL changed = FALSE;
+
+  while(*link != NULL)
+  {
+    const struct IMAPUploadRecord *candidate, *latest, *record;
+    char draftKey[18];
+    BOOL removable;
+
+    strlcpy(draftKey, (*link)->draftKey, sizeof(draftKey));
+    removable = (*link)->phase == IMAP_UPLOAD_CANCELLED &&
+      InspectIMAPDraftDiscard(queue, draftKey, &candidate, &latest) == IMAP_DRAFT_DISCARD_NO_REMOTE;
+
+    for(record = queue->records; removable && record != NULL; record = record->next)
+      if(strcmp(record->draftKey, draftKey) == 0)
+      {
+        char name[sizeof(IMAP_DRAFT_SNAPSHOT_PREFIX) + 17], path[SIZE_PATHFILE];
+        BOOL exists;
+
+        snprintf(name, sizeof(name), "%s%s", IMAP_DRAFT_SNAPSHOT_PREFIX, record->filenameKey);
+        removable = AddPath(path, folder->Fullpath, name, sizeof(path)) != NULL &&
+                    IMAPLocalFileExists(path, &exists) == TRUE && exists == FALSE;
+      }
+
+    if(removable)
+    {
+      struct IMAPUploadRecord **match = link;
+      // earlier records of this draft would have been removed already
+      while(*match != NULL)
+      {
+        struct IMAPUploadRecord *entry = *match;
+        if(strcmp(entry->draftKey, draftKey) == 0)
+        {
+          *match = entry->next;
+          free(entry);
+        }
+        else
+          match = &entry->next;
+      }
+      changed = TRUE;
+    }
+    else
+      link = &(*link)->next;
+  }
+
+  return changed == FALSE || SaveIMAPUploadQueue(folder, server, queue);
+}
+
 enum LocalDraftDiscardResult PrepareLocalDraftDiscard(
     const struct Mail *draftMail, struct IMAPDraftDiscardTarget *target)
 {
@@ -4250,6 +4303,8 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
        LoadIMAPDraftUploadQueue(folder, request->server, request->mailbox, &queue) == FALSE)
       return FALSE;
     result = CleanAllCancelledIMAPDraftSnapshots(folder, &queue);
+    if(PruneCancelledIMAPDraftRecords(folder, request->server, &queue) == FALSE)
+      result = FALSE;
     FreeIMAPUploadQueue(&queue);
     return result;
   }

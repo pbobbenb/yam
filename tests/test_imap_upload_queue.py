@@ -228,6 +228,22 @@ int main(void) {
     assert(CleanAllCancelledIMAPDraftSnapshots(&cleanupFolder, &reloaded));
     for(item = reloaded.records; item; item = item->next)
       if(!strcmp(item->draftKey, two)) assert(item->phase == IMAP_UPLOAD_CANCELLED);
+    fh = fopen("cleanup/.imd-0123456789ab.002,", "wb"); assert(fh); fclose(fh);
+    assert(PruneCancelledIMAPDraftRecords(&cleanupFolder, &server, &reloaded));
+    count = 0;
+    for(item = reloaded.records; item; item = item->next) count++;
+    assert(count == 3);
+    assert(!remove("cleanup/.imd-0123456789ab.002,"));
+    assert(PruneCancelledIMAPDraftRecords(&cleanupFolder, &server, &reloaded));
+    assert(reloaded.records && !reloaded.records->next &&
+           !strcmp(reloaded.records->filenameKey, otherKey));
+    reloaded.records->phase = IMAP_UPLOAD_CANCELLED;
+    assert(!remove("cleanup/.imd-abcdef012345.003,"));
+    assert(PruneCancelledIMAPDraftRecords(&cleanupFolder, &server, &reloaded));
+    assert(!reloaded.records);
+    FreeIMAPUploadQueue(&reloaded);
+    assert(LoadIMAPDraftUploadQueue(&cleanupFolder, &server, "Drafts", &reloaded));
+    assert(!reloaded.records);
     FreeIMAPUploadQueue(&reloaded);
   }
 
