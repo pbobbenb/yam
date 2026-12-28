@@ -91,16 +91,11 @@ int main(void) {
         start = ui.index("Child, CH_IDENTITY_UPLOADDRAFTMAIL = MakeCheck")
         end = ui.index("Child, CH_IDENTITY_UPLOADSENTMAIL = MakeCheck", start)
         self.assertIn("PO_IDENTITY_DRAFTFOLDER = FolderRequestPopupObject", ui[start:end])
-        self.assertIn("MSG_CO_IDENTITY_DRAFT_FOLDER_PENDING", ui[start:end])
         self.assertIn("MUIA_FolderRequestPopup_FolderID, uin->draftFolderID", ui)
         self.assertIn("METHOD(DraftFolderChanged)", ui)
         self.assertIn('stricmp(q, "DraftFolderID") == 0', config)
         self.assertRegex(config, r'ID%02d\.DraftFolderID\s+= %08x\\n", i, uin->draftFolderID')
         self.assertIn("uin1->draftFolderID != uin2->draftFolderID", identity)
-        for name in ("YAM.pot", "swedish.po"):
-            catalog = (ROOT / "locale" / name).read_text()
-            self.assertRegex(catalog, r'msgctxt "MSG_CO_IDENTITY_DRAFT_FOLDER_PENDING '
-                                      r'\(2651//\)"\s+msgid "Draft folder selection is saved but not used yet."')
 
     def test_preference_round_trip_and_missing_default(self):
         config = (ROOT / "src/Config.c").read_text()

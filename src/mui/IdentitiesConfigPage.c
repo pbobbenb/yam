@@ -112,32 +112,21 @@ struct Data
 };
 */
 
-static int FindAutomaticIMAPSentFolder(const struct Config *config)
+static int FindAutomaticIMAPFolder(const struct MailServerNode *server, int iconType)
 {
-  struct MailServerNode *server;
-  struct MailServerNode *active = NULL;
   struct FolderNode *node;
   char key[SIZE_PATHFILE], name[SIZE_NAME];
   int folderID = 0;
 
-  IterateList(&config->imapServerList, struct MailServerNode *, server)
-  {
-    if(isServerActive(server))
-    {
-      if(active != NULL)
-        return 0;
-      active = server;
-    }
-  }
-  if(active == NULL)
+  if(server == NULL)
     return 0;
 
-  BuildIMAPFolderNames(active, "", key, sizeof(key), name, sizeof(name));
+  BuildIMAPFolderNames(server, "", key, sizeof(key), name, sizeof(name));
   LockFolderListShared(G->folders);
   ForEachFolderNode(G->folders, node)
   {
     const struct Folder *folder = node->folder;
-    if(!isGroupFolder(folder) && folder->ID != 0 && folder->imapIconType == FT_SENT &&
+    if(!isGroupFolder(folder) && folder->ID != 0 && (int)folder->imapIconType == iconType &&
        folder->imapMailbox[0] != '\0' && strcmp(folder->imapAccountKey, key) == 0)
     {
       if(folderID != 0)
@@ -150,6 +139,24 @@ static int FindAutomaticIMAPSentFolder(const struct Config *config)
   }
   UnlockFolderList(G->folders);
   return folderID;
+}
+
+static int FindAutomaticIMAPSentFolder(const struct Config *config)
+{
+  struct MailServerNode *server;
+  struct MailServerNode *active = NULL;
+
+  IterateList(&config->imapServerList, struct MailServerNode *, server)
+  {
+    if(isServerActive(server))
+    {
+      if(active != NULL)
+        return 0;
+      active = server;
+    }
+  }
+
+  return FindAutomaticIMAPFolder(active, FT_SENT);
 }
 
 /* Overloaded Methods */
@@ -373,7 +380,6 @@ OVERLOAD(OM_NEW)
                       Child, Label2(tr(MSG_MA_DRAFTS)),
                       Child, PO_IDENTITY_DRAFTFOLDER = FolderRequestPopupObject, End,
                     End,
-                    Child, LLabel(tr(MSG_CO_IDENTITY_DRAFT_FOLDER_PENDING)),
                     Child, HGroup,
                       Child, CH_IDENTITY_UPLOADSENTMAIL = MakeCheck(tr(MSG_CO_IDENTITY_UPLOADSENTMAIL)),
                       Child, LLabel1(tr(MSG_CO_IDENTITY_UPLOADSENTMAIL)),
@@ -1141,6 +1147,27 @@ DECLARE(GUIToIdentity)
       GetMUIString(uin->mailReplyTo,  data->ST_IDENTITY_REPLYTO,     sizeof(uin->mailReplyTo));
       GetMUIString(uin->extraHeaders, data->ST_IDENTITY_EXTRAHEADER, sizeof(uin->extraHeaders));
       GetMUIString(uin->photoURL,     data->ST_IDENTITY_PHOTOURL,    sizeof(uin->photoURL));
+
+      if(uin->incomingType == MST_IMAP && uin->uploadDraftMail == FALSE && GetMUICheck(data->CH_IDENTITY_UPLOADDRAFTMAIL) == TRUE)
+      {
+        int selectedID = xget(data->PO_IDENTITY_DRAFTFOLDER, MUIA_FolderRequestPopup_FolderID);
+        struct Folder *selectedFolder = selectedID != 0 ? FindFolderByID(G->folders, selectedID) : NULL;
+
+        if(selectedFolder == NULL || selectedFolder->imapMailbox[0] == '\0')
+        {
+          int folderID = FindAutomaticIMAPFolder(FindIncomingServer(&CE->imapServerList, uin->incomingServerID), FT_DRAFTS);
+          if(folderID != 0)
+          {
+            nnset(data->PO_IDENTITY_DRAFTFOLDER, MUIA_FolderRequestPopup_FolderID, folderID);
+            uin->draftFolderID = folderID;
+          }
+          else
+            MUI_Request(_app(obj), _win(obj), MUIF_NONE, NULL, tr(MSG_OkayReq),
+                        tr(MSG_CO_IMAP_DRAFTS_SELECT_FOLDER));
+        }
+        else
+          uin->draftFolderID = selectedID;
+      }
 
       if(uin->incomingType == MST_IMAP && uin->uploadSentMail == FALSE && GetMUICheck(data->CH_IDENTITY_UPLOADSENTMAIL) == TRUE)
       {

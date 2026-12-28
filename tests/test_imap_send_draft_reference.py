@@ -23,8 +23,10 @@ def run_c(code):
 class IMAPSendDraftReferenceTest(unittest.TestCase):
     def test_reference_requires_unique_drafts_folder_for_identity(self):
         source = (ROOT / "src/mui/WriteWindow.c").read_text()
+        start = source.index("static struct Folder *FindIMAPDraftsFolder(")
+        code = source[start:source.index("static BOOL QueueLocalDraftSnapshot(", start)]
         start = source.index("struct SendDraftReference\n")
-        code = source[start:source.index("/// DECLARE(ComposeMail)", start)]
+        code += source[start:source.index("/// DECLARE(ComposeMail)", start)]
         harness = r'''
 #include <assert.h>
 #include <string.h>
@@ -35,13 +37,16 @@ typedef int BOOL;
 #define SIZE_NAME 128
 #define MST_IMAP 1
 #define FT_DRAFTS 2
+#define FT_CUSTOM 0
 struct Mail { int unused; };
-struct Folder { int imapIconType; char imapMailbox[32], imapAccountKey[32]; };
+struct Folder { int imapIconType; char imapMailbox[32], imapAccountKey[32]; int ID; };
 struct FolderNode { struct FolderNode *next; struct Folder *folder; };
 struct MailServerNode { int active; };
-struct UserIdentityNode { int incomingType, uploadDraftMail, incomingServerID; };
+struct UserIdentityNode { int incomingType, uploadDraftMail, incomingServerID, draftFolderID; };
 static struct MailServerNode server = {1};
 static struct FolderNode *head;
+static int save_ok = 1;
+static int FO_SaveConfig(struct Folder *folder) { (void)folder; return save_ok; }
 static struct { int imapServerList; } config, *C = &config;
 static struct { int folders; } global, *G = &global;
 static int snapshot_ok = 1;
@@ -63,19 +68,28 @@ static void BuildIMAPFolderNames(struct MailServerNode *node, const char *mailbo
   (void)node; (void)mailbox; (void)name; (void)nameSize;
   strlcpy(account, "account", size);
 }
+static struct Folder *FindFolderByID(int list, int id) {
+  struct FolderNode *node;
+  (void)list;
+  for (node = head; node; node = node->next)
+    if (node->folder->ID == id) return node->folder;
+  return NULL;
+}
+static const struct Folder *referenced;
 static int FindIMAPDraftSnapshotReference(const struct Folder *folder,
     const struct MailServerNode *node, const struct Mail *draft, char key[18]) {
   assert(folder && node == &server && draft);
+  referenced = folder;
   if (!snapshot_ok) return FALSE;
   strlcpy(key, "abcdefghijkl.001,", 18); return TRUE;
 }
 '''
         main = r'''
 int main(void) {
-  struct Folder drafts = { FT_DRAFTS, "Drafts", "account" };
-  struct Folder duplicate = { FT_DRAFTS, "Other", "account" };
+  struct Folder drafts = { FT_DRAFTS, "Drafts", "account", 1 };
+  struct Folder duplicate = { FT_DRAFTS, "Other", "account", 2 };
   struct FolderNode second = { NULL, &duplicate }, first = { NULL, &drafts };
-  struct UserIdentityNode identity = { MST_IMAP, TRUE, 7 };
+  struct UserIdentityNode identity = { MST_IMAP, TRUE, 7, 0 };
   struct SendDraftReference reference;
   struct Mail mail = {0};
   head = &first;
@@ -84,6 +98,21 @@ int main(void) {
   assert(!strcmp(reference.snapshot, "abcdefghijkl.001,"));
   first.next = &second;
   assert(!CaptureSendDraftReference(&identity, &mail, &reference));
+  /* The chosen folder resolves ambiguity and may lack a detected role. */
+  duplicate.ID = 5; duplicate.imapIconType = FT_CUSTOM; identity.draftFolderID = 5;
+  save_ok = FALSE;
+  assert(!CaptureSendDraftReference(&identity, &mail, &reference));
+  assert(duplicate.imapIconType == FT_CUSTOM);
+  save_ok = TRUE;
+  assert(CaptureSendDraftReference(&identity, &mail, &reference));
+  assert(referenced == &duplicate && duplicate.imapIconType == FT_DRAFTS);
+  duplicate.imapIconType = 9; /* another standard role is never taken over */
+  assert(!CaptureSendDraftReference(&identity, &mail, &reference));
+  assert(duplicate.imapIconType == 9);
+  strcpy(duplicate.imapAccountKey, "other"); /* stale choice: use detection */
+  assert(CaptureSendDraftReference(&identity, &mail, &reference));
+  assert(referenced == &drafts);
+  identity.draftFolderID = 0;
   first.next = NULL; snapshot_ok = FALSE;
   assert(!CaptureSendDraftReference(&identity, &mail, &reference));
   snapshot_ok = TRUE; identity.incomingServerID = 0;

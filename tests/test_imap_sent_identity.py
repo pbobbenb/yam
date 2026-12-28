@@ -481,30 +481,35 @@ int main(void) {
 
     def test_draft_upload_requires_unique_account_mailbox(self):
         source = (ROOT / "src/mui/WriteWindow.c").read_text()
-        start = source.index("  LockFolderListShared(G->folders);",
-                             source.index("static BOOL QueueLocalDraftSnapshot("))
-        end = source.index("  strlcpy(draftKey,", start)
+        start = source.index("static struct Folder *FindIMAPDraftsFolder(")
+        end = source.index("static BOOL QueueLocalDraftSnapshot(", start)
         harness = r'''
 #include <assert.h>
 #include <string.h>
+typedef int BOOL;
 #define FALSE 0
+#define FT_CUSTOM 0
 #define FT_DRAFTS 1
-#define W(...) ((void)0)
 #define isGroupFolder(folder) ((folder)->group)
 #define ForEachFolderNode(list, node) for((node) = (list); (node); (node) = (node)->next)
 struct Folder { const char *imapMailbox, *imapAccountKey; int imapIconType, group, id; };
 struct FolderNode { struct FolderNode *next; struct Folder *folder; };
+struct UserIdentityNode { int draftFolderID; };
 static struct { struct FolderNode *folders; } globals, *G = &globals;
 static int locked;
 static void LockFolderListShared(struct FolderNode *list) { (void)list; assert(!locked); locked = 1; }
 static void UnlockFolderList(struct FolderNode *list) { (void)list; assert(locked); locked = 0; }
-static int select_drafts(const char *accountKey) {
-  struct FolderNode *node;
-  struct Folder *draftFolder = NULL;
-  unsigned int draftCount = 0;
+static struct Folder *FindFolderByID(struct FolderNode *list, int id) {
+  for(; list; list = list->next) if(list->folder->id == id) return list->folder;
+  return 0;
+}
+static int FO_SaveConfig(struct Folder *folder) { (void)folder; return 1; }
 '''
         main = r'''
-  return draftFolder->id;
+static int select_drafts(const char *accountKey) {
+  struct UserIdentityNode identity = { 0 };
+  struct Folder *folder = FindIMAPDraftsFolder(&identity, accountKey);
+  return folder ? folder->id : 0;
 }
 int main(void) {
   struct Folder a = { "Drafts", "a", FT_DRAFTS, 0, 1 };
@@ -739,10 +744,12 @@ int main(void) {
 
     def test_sent_folder_auto_selection_preserves_manual_choices(self):
         source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
-        start = source.index("static int FindAutomaticIMAPSentFolder(")
+        start = source.index("static int FindAutomaticIMAPFolder(")
         helper = source[start:source.index("/* Overloaded Methods */", start)]
         start = source.index("      if(uin->incomingType == MST_IMAP && uin->uploadSentMail == FALSE")
         auto_select = source[start:source.index("\n      if(uin->incomingType == MST_IMAP)", start)]
+        start = source.index("      if(uin->incomingType == MST_IMAP && uin->uploadDraftMail == FALSE")
+        draft_select = source[start:source.index("      if(uin->incomingType == MST_IMAP && uin->uploadSentMail == FALSE", start)]
         harness = r'''
 #include <assert.h>
 #include <stdio.h>
@@ -753,6 +760,8 @@ typedef int BOOL;
 #define SIZE_PATHFILE 128
 #define SIZE_NAME 128
 #define FT_SENT 1
+#define FT_DRAFTS 2
+#define MSG_CO_IMAP_DRAFTS_SELECT_FOLDER 3
 #define MST_POP3 1
 #define MST_IMAP 2
 #define MUIA_FolderRequestPopup_FolderID 1
@@ -767,8 +776,15 @@ struct Folder { int ID, group, imapIconType; char imapAccountKey[64], imapMailbo
 struct FolderNode { struct FolderNode *next; struct Folder *folder; };
 struct Config { struct MailServerNode *imapServerList; };
 struct Widget { int value; };
-struct Data { struct Widget *CH_IDENTITY_UPLOADSENTMAIL, *PO_IDENTITY_ALTSENTFOLDER; };
-struct UserIdentityNode { int uploadSentMail, incomingType; };
+struct Data { struct Widget *CH_IDENTITY_UPLOADSENTMAIL, *PO_IDENTITY_ALTSENTFOLDER,
+                            *CH_IDENTITY_UPLOADDRAFTMAIL, *PO_IDENTITY_DRAFTFOLDER; };
+struct UserIdentityNode { int uploadSentMail, incomingType, uploadDraftMail, incomingServerID, draftFolderID; };
+static struct MailServerNode *FindIncomingServer(struct MailServerNode **list, int id) {
+  struct MailServerNode *node;
+  for(node = *list; node; node = node->next)
+    if(node->id == id) return node;
+  return NULL;
+}
 static struct Config config, *CE = &config;
 static struct { struct FolderNode *folders; } global, *G = &global;
 #define IterateList(list, type, node) for ((node) = *(list); (node); (node) = (node)->next)
@@ -783,7 +799,7 @@ static struct { struct FolderNode *folders; } global, *G = &global;
 static int warnings;
 static void MUI_Request(void *app, void *win, int flags, void *title, int buttons, int message) {
   (void)app; (void)win; (void)flags; (void)title; (void)buttons;
-  assert(message == MSG_CO_IMAP_SENT_SELECT_FOLDER);
+  assert(message == MSG_CO_IMAP_SENT_SELECT_FOLDER || message == MSG_CO_IMAP_DRAFTS_SELECT_FOLDER);
   warnings++;
 }
 static void BuildIMAPFolderNames(const struct MailServerNode *server, const char *mailbox,
@@ -806,14 +822,19 @@ static void toggle(struct Data *data, struct UserIdentityNode *uin) {
 '''
         main += auto_select + r'''
 }
+static void toggle_drafts(struct Data *data, struct UserIdentityNode *uin) {
+  void *obj = NULL;
+'''
+        main += draft_select + r'''
+}
 int main(void) {
   struct MailServerNode second = { NULL, 0, 2 }, first = { &second, 1, 1 };
   struct Folder sent = { 7, 0, FT_SENT, "account-1", "Sent Items" };
   struct Folder other = { 8, 0, FT_SENT, "account-2", "Sent" };
   struct FolderNode otherNode = { NULL, &other }, sentNode = { &otherNode, &sent };
   struct Widget upload = { 1 }, popup = { 0 };
-  struct Data data = { &upload, &popup };
-  struct UserIdentityNode identity = { 0, MST_IMAP };
+  struct Data data = { &upload, &popup, &upload, &popup };
+  struct UserIdentityNode identity = { 0, MST_IMAP, 0, 1, 0 };
   CE->imapServerList = &first;
   G->folders = &sentNode;
   toggle(&data, &identity);
@@ -845,6 +866,18 @@ int main(void) {
   popup.value = 0; identity.incomingType = MST_POP3;
   toggle(&data, &identity);
   assert(popup.value == 0 && warnings == 3);
+
+  /* Drafts: detected on the identity's own server, never over a manual choice. */
+  other.imapIconType = FT_DRAFTS; identity.incomingType = MST_IMAP;
+  identity.incomingServerID = 2; upload.value = 1;
+  toggle_drafts(&data, &identity);
+  assert(popup.value == 8 && identity.draftFolderID == 8);
+  popup.value = 42;
+  toggle_drafts(&data, &identity);
+  assert(popup.value == 42 && identity.draftFolderID == 42);
+  popup.value = 0; identity.draftFolderID = 0; identity.incomingServerID = 1;
+  toggle_drafts(&data, &identity);
+  assert(popup.value == 0 && identity.draftFolderID == 0 && warnings == 4);
   return 0;
 }
 '''

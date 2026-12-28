@@ -1642,6 +1642,9 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
 
   {
     enum FolderType iconType = IMAPIconType(msg->kind);
+    // keep a Drafts role the user chose for an otherwise unrecognized mailbox
+    if(iconType == FT_CUSTOM && folder->imapIconType == FT_DRAFTS)
+      iconType = FT_DRAFTS;
     if(folder->imapMailbox[0] != '\0' &&
        (strcmp(folder->imapMailbox, msg->mailbox) != 0 ||
         strcmp(folder->imapAccountKey, account->imapAccountKey) != 0))

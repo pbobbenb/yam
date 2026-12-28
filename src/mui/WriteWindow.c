@@ -51,6 +51,7 @@
 
 #include "YAM.h"
 #include "YAM_error.h"
+#include "YAM_folderconfig.h"
 #include "YAM_global.h"
 #include "YAM_glossarydisplay.h"
 #include "YAM_mainFolder.h"
@@ -3893,12 +3894,53 @@ static APTR QueueIMAPDraftDiscard(Object *window, const struct Mail *mail,
                   TAG_DONE);
 }
 
+// the identity's chosen Drafts folder wins over the automatically detected one
+static struct Folder *FindIMAPDraftsFolder(const struct UserIdentityNode *identity,
+                                           const char *accountKey)
+{
+  struct Folder *folder = NULL;
+  struct FolderNode *node;
+  unsigned int matches = 0;
+
+  if(identity->draftFolderID != 0)
+    folder = FindFolderByID(G->folders, identity->draftFolderID);
+  if(folder != NULL && !isGroupFolder(folder) && folder->imapMailbox[0] != '\0' &&
+     strcmp(folder->imapAccountKey, accountKey) == 0)
+  {
+    if(folder->imapIconType == FT_CUSTOM)
+    {
+      folder->imapIconType = FT_DRAFTS;
+      if(FO_SaveConfig(folder) == FALSE)
+      {
+        folder->imapIconType = FT_CUSTOM;
+        return NULL;
+      }
+    }
+    return folder->imapIconType == FT_DRAFTS ? folder : NULL;
+  }
+
+  folder = NULL;
+  LockFolderListShared(G->folders);
+  ForEachFolderNode(G->folders, node)
+  {
+    if(node->folder != NULL && !isGroupFolder(node->folder) &&
+       node->folder->imapIconType == FT_DRAFTS && node->folder->imapMailbox[0] != '\0' &&
+       strcmp(node->folder->imapAccountKey, accountKey) == 0)
+    {
+      folder = node->folder;
+      matches++;
+    }
+  }
+  UnlockFolderList(G->folders);
+
+  return matches == 1 ? folder : NULL;
+}
+
 static BOOL QueueLocalDraftSnapshot(const struct UserIdentityNode *identity,
                                     const struct Folder *sourceFolder, const char *draftFile)
 {
   struct MailServerNode *server;
-  struct FolderNode *node;
-  struct Folder *draftFolder = NULL;
+  struct Folder *draftFolder;
   char accountKey[SIZE_PATHFILE], name[SIZE_NAME];
   char draftKey[18], snapshotKey[18];
   char unpacked[SIZE_PATHFILE];
@@ -3906,7 +3948,6 @@ static BOOL QueueLocalDraftSnapshot(const struct UserIdentityNode *identity,
   FILE *source;
   BOOL unpackedFile;
   BOOL queued;
-  unsigned int draftCount = 0;
 
   if(IMAP_DRAFT_UPLOADS_ENABLED == FALSE || identity == NULL ||
      identity->incomingType != MST_IMAP || identity->uploadDraftMail == FALSE)
@@ -3926,22 +3967,9 @@ static BOOL QueueLocalDraftSnapshot(const struct UserIdentityNode *identity,
   }
   BuildIMAPFolderNames(server, "", accountKey, sizeof(accountKey), name, sizeof(name));
 
-  LockFolderListShared(G->folders);
-  ForEachFolderNode(G->folders, node)
+  if((draftFolder = FindIMAPDraftsFolder(identity, accountKey)) == NULL)
   {
-    struct Folder *folder = node->folder;
-    if(folder != NULL && !isGroupFolder(folder) && folder->imapIconType == FT_DRAFTS &&
-       folder->imapMailbox[0] != '\0' && strcmp(folder->imapAccountKey, accountKey) == 0)
-    {
-      draftFolder = folder;
-      draftCount++;
-    }
-  }
-  UnlockFolderList(G->folders);
-
-  if(draftCount != 1)
-  {
-    W(DBF_NET, "cannot queue IMAP draft: no unique drafts mailbox found for the account");
+    W(DBF_NET, "cannot queue IMAP draft: no usable drafts mailbox chosen or detected for the account");
     return FALSE;
   }
   strlcpy(draftKey, FilePart((char *)draftFile), sizeof(draftKey));
@@ -4001,10 +4029,8 @@ static BOOL CaptureSendDraftReference(const struct UserIdentityNode *identity,
                                       struct SendDraftReference *reference)
 {
   struct MailServerNode *server;
-  struct FolderNode *node;
-  struct Folder *draftFolder = NULL;
+  struct Folder *draftFolder;
   char account[SIZE_PATHFILE], name[SIZE_NAME];
-  unsigned int matches = 0;
   BOOL found;
 
   if(identity == NULL || draftMail == NULL || reference == NULL ||
@@ -4014,19 +4040,10 @@ static BOOL CaptureSendDraftReference(const struct UserIdentityNode *identity,
      isServerActive(server) == FALSE)
     return FALSE;
   BuildIMAPFolderNames(server, "", account, sizeof(account), name, sizeof(name));
+  if((draftFolder = FindIMAPDraftsFolder(identity, account)) == NULL)
+    return FALSE;
   LockFolderListShared(G->folders);
-  ForEachFolderNode(G->folders, node)
-  {
-    struct Folder *folder = node->folder;
-    if(folder != NULL && !isGroupFolder(folder) && folder->imapIconType == FT_DRAFTS &&
-       folder->imapMailbox[0] != '\0' && strcmp(folder->imapAccountKey, account) == 0)
-    {
-      draftFolder = folder;
-      matches++;
-    }
-  }
-  found = matches == 1 &&
-          FindIMAPDraftSnapshotReference(draftFolder, server, draftMail, reference->snapshot);
+  found = FindIMAPDraftSnapshotReference(draftFolder, server, draftMail, reference->snapshot);
   if(found)
   {
     strlcpy(reference->account, account, sizeof(reference->account));
