@@ -188,6 +188,12 @@ BOOL Open%bCatalog(void)
   // converted by GetCatalogStr() (e.g. conversion from UTF-8 -> local charset).
   if(G->Locale != NULL && G->Catalog != NULL)
   {
+    #if !defined(__amigaos4__)
+    // without an explicit destination codeset codesets.library looks up the
+    // default codeset again for every single string
+    struct codeset *localCodeset = CodesetsFindA(NULL, NULL);
+    #endif
+
     for(i=0, fc = (struct fcstr *)%b_Strings;  i < %n;  i++, fc++)
     {
       const char *cs;
@@ -200,7 +206,7 @@ BOOL Open%bCatalog(void)
       fc->msg = cs;
       #else
       // for all other systems we must do this ourself here
-      fc->msg = CodesetsUTF8ToStr(CSA_Source, cs, TAG_DONE);
+      fc->msg = CodesetsUTF8ToStr(CSA_Source, cs, CSA_DestCodeset, localCodeset, TAG_DONE);
       #endif
     }
   }
