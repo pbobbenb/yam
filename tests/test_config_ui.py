@@ -572,24 +572,30 @@ int main(void) {
     def test_incoming_association_persists_independent_of_key_order(self):
         source = (ROOT / "src/Config.c").read_text()
         lines = source.splitlines()
-        reads = [line.strip() for line in lines if 'stricmp(q, "IncomingType")' in line
-                 or 'stricmp(q, "IncomingServerID")' in line]
+        start = source.index('else if(stricmp(q, "IncomingType") == 0)')
+        end = source.index('else if(stricmp(q, "SignatureID") == 0)', start)
+        reads = source[start:end].replace("else if", "if", 1)
         writes = [line.strip() for line in lines if 'fprintf(fh, "ID%02d.IncomingType' in line
                   or 'fprintf(fh, "ID%02d.IncomingServerID' in line]
-        self.assertEqual(len(reads), 2)
         self.assertEqual(len(writes), 2)
-        reads[0] = reads[0].replace("else if", "if", 1)
         harness = r'''
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#define TRUE 1
 #define stricmp strcasecmp
+typedef long LONG;
 struct UserIdentityNode { int incomingType, incomingServerID; };
+static struct { int userIdentityList; } config, *co = &config;
+static LONG IndexOfUserIdentity(const int *list, struct UserIdentityNode *uin) {
+  (void)list; (void)uin; return 0;
+}
 static void readValue(struct UserIdentityNode *uin, const char *q, const char *value) {
+  int incomingFields[100] = {0};
 '''
-        harness += "\n".join(reads) + "\n}\n"
+        harness += reads + "\n  assert(incomingFields[0]);\n}\n"
         harness += r'''
 int main(void) {
   struct UserIdentityNode identity = {0, 0}, *uin = &identity;
@@ -622,6 +628,75 @@ int main(void) {
                  str(path), "-o", str(executable)],
                 check=True,
             )
+            subprocess.run([str(executable)], check=True)
+
+    def test_legacy_pop3_identity_migration(self):
+        source = (ROOT / "src/Config.c").read_text()
+        start = source.index("static void MigrateLegacyIncomingServers(")
+        end = source.index("/// LoadConfig", start)
+        code = source[start:end]
+        self.assertIn("MigrateLegacyIncomingServers(co, version, incomingFields);", source)
+        harness = r'''
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+typedef int BOOL;
+#define FALSE 0
+#define TRUE 1
+#define MST_UNKNOWN 0
+#define MST_POP3 2
+#define MST_IMAP 3
+struct MailServerNode { struct MailServerNode *next; int id; char hostname[32]; };
+struct UserIdentityNode { struct UserIdentityNode *next; int incomingType, incomingServerID; };
+struct MinList { void *first; };
+struct Config { struct MinList pop3ServerList, imapServerList, userIdentityList; };
+#define IterateList(list, type, var) for((var) = (list)->first; (var); (var) = (var)->next)
+static struct MailServerNode *GetMailServer(const struct MinList *list, unsigned int index) {
+  struct MailServerNode *server = list->first;
+  while(server && index--) server = server->next;
+  return server;
+}
+'''
+        main = r'''
+int main(void) {
+  struct MailServerNode pop = {NULL, 0x1234, "mail.example"}, second = {NULL, 0x5678, "other"};
+  struct UserIdentityNode b = {NULL, 0, 0}, a = {&b, 0, 0};
+  struct Config co = {{&pop}, {NULL}, {&a}};
+  BOOL seen[100] = {FALSE};
+  MigrateLegacyIncomingServers(&co, 6, seen);
+  assert(a.incomingType == MST_POP3 && a.incomingServerID == 0x1234);
+  assert(b.incomingType == MST_POP3 && b.incomingServerID == 0x1234);
+  a.incomingType = b.incomingType = 0;
+  a.incomingServerID = b.incomingServerID = 0;
+  MigrateLegacyIncomingServers(&co, 8, seen);
+  assert(!a.incomingType && !b.incomingType);
+  seen[0] = TRUE;
+  MigrateLegacyIncomingServers(&co, 6, seen);
+  assert(!a.incomingType && b.incomingType == MST_POP3);
+  seen[0] = FALSE; b.incomingType = MST_IMAP; b.incomingServerID = 0x5678;
+  pop.next = &second;
+  MigrateLegacyIncomingServers(&co, 6, seen);
+  assert(!a.incomingType && b.incomingType == MST_IMAP && b.incomingServerID == 0x5678);
+  pop.next = NULL; co.imapServerList.first = &second;
+  MigrateLegacyIncomingServers(&co, 6, seen);
+  assert(!a.incomingType);
+  co.imapServerList.first = NULL; pop.hostname[0] = '\0';
+  MigrateLegacyIncomingServers(&co, 6, seen);
+  assert(!a.incomingType);
+  strcpy(pop.hostname, "mail.example"); pop.id = 0;
+  MigrateLegacyIncomingServers(&co, 6, seen);
+  assert(pop.id != 0 && a.incomingServerID == pop.id && a.incomingType == MST_POP3);
+  assert(b.incomingType == MST_IMAP && b.incomingServerID == 0x5678);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "legacy-pop3.c"
+            executable = pathlib.Path(tmp) / "legacy-pop3"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                            "-Wdeclaration-after-statement", str(path), "-o", str(executable)],
+                           check=True)
             subprocess.run([str(executable)], check=True)
 
     def test_removing_incoming_server_clears_only_matching_associations(self):

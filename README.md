@@ -28,7 +28,7 @@ the MUI-based user interface allowed to implement functionality which are common
 * Any number of user-definable folders, which can be compressed and/or encrypted via own passwords set.
 * Hierarchical ordering of folders.
 * Multiuser support. Optionally, address books and other configuration files can be shared.
-* New identities default to IMAP. Select a POP3 or IMAP server and an SMTP server for each identity, or create a server from either selector. Incoming server assignments do not change which accounts receive mail. Existing identities start without an incoming server assigned.
+* New identities default to IMAP. Select a POP3 or IMAP server and an SMTP server for each identity, or create a server from either selector. Incoming server assignments do not change which accounts receive mail. When upgrading a YAM 2.9p1 or older configuration, identities without an incoming server assignment are linked to its POP3 server if there is exactly one; otherwise choose the server manually. Previously upgraded configurations with an unassigned identity also require manual selection.
   Once settings are applied, an identity's incoming type and server are locked against accidental changes. Use **Change incoming account...** to unlock them after reviewing the warning; this does not move or convert mail.
 * Configure IMAP, POP3 and SMTP servers on separate tabs of the **Email servers** page. The selected server's linked identities, port and connection security are shown below its list.
   When creating an incoming server from an identity, a successful connection test offers SMTP setup; a successful SMTP test returns to the identity. Choose **Continue without testing** to proceed offline. **Use** or **Save** still applies the configuration.
