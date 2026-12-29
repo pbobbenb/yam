@@ -305,6 +305,16 @@ int main(void) {
             r"Child, GR_SMTP_SETUP = HGroup,\s*MUIA_ShowMe, FALSE,",
         )
 
+    def test_incoming_server_info_is_outside_settings_scrollgroup(self):
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
+        tabs = (("IMAP", "// IMAP account settings", "// Receive MailServer List (POP3)"),
+                ("POP3", "// Receive MailServer List (POP3)", "// Send MailServer List (SMTP)"))
+        for name, start, end in tabs:
+            tab = source[source.index(start):source.index(end)]
+            self.assertEqual(tab.count("Child, ScrollgroupObject"), 1)
+            self.assertLess(tab.index(f"TX_{name}_SECURITY"), tab.index("Child, ScrollgroupObject"))
+            self.assertLess(tab.index("Child, NBalanceObject"), tab.index("Child, ScrollgroupObject"))
+
     def test_server_tab_object_constructors_have_balanced_ends(self):
         source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         contents = source[source.index("RG_SERVER_TABS = RegisterGroup(serverTabs)"):

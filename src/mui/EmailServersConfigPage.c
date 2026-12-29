@@ -381,11 +381,6 @@ OVERLOAD(OM_NEW)
     MUIA_ConfigPage_AddSpacer, FALSE,
     MUIA_ConfigPage_Contents, RG_SERVER_TABS = RegisterGroup(serverTabs),
         // IMAP account settings
-        Child, ScrollgroupObject,
-          MUIA_Scrollgroup_FreeHoriz, FALSE,
-          MUIA_Scrollgroup_AutoBars, TRUE,
-          MUIA_Scrollgroup_Contents, GR_IMAP_VIRTROOT = VGroupV,
-
             Child, HGroup,
               GroupSpacing(0),
               Child, VGroup,
@@ -435,6 +430,10 @@ OVERLOAD(OM_NEW)
 
               Child, VGroup,
                 MUIA_HorizWeight, 70,
+                Child, ScrollgroupObject,
+                MUIA_Scrollgroup_FreeHoriz, FALSE,
+                MUIA_Scrollgroup_AutoBars, TRUE,
+                MUIA_Scrollgroup_Contents, GR_IMAP_VIRTROOT = VGroupV,
                 Child, ColGroup(2), GroupFrameT(tr(MSG_CO_POP_SERVERSETTINGS)),
                   Child, HSpace(1),
                   Child, MakeCheckGroup(&CH_IMAPENABLED, tr(MSG_CO_POPActive)),
@@ -517,11 +516,6 @@ OVERLOAD(OM_NEW)
         End,
 
         // Receive MailServer List (POP3)
-        Child, ScrollgroupObject,
-          MUIA_Scrollgroup_FreeHoriz, FALSE,
-          MUIA_Scrollgroup_AutoBars, TRUE,
-          MUIA_Scrollgroup_Contents, GR_POP3_VIRTROOT = VGroupV,
-
             Child, HGroup,
               GroupSpacing(0),
               Child, VGroup,
@@ -573,7 +567,10 @@ OVERLOAD(OM_NEW)
 
               Child, VGroup,
                 MUIA_HorizWeight, 70,
-
+                Child, ScrollgroupObject,
+                MUIA_Scrollgroup_FreeHoriz, FALSE,
+                MUIA_Scrollgroup_AutoBars, TRUE,
+                MUIA_Scrollgroup_Contents, GR_POP3_VIRTROOT = VGroupV,
                 Child, ColGroup(2), GroupFrameT(tr(MSG_CO_POP_SERVERSETTINGS)),
 
                   Child, HSpace(1),
