@@ -3119,6 +3119,35 @@ static int DetectPGP(const struct Config *co)
 }
 
 ///
+/// SetDefaultServerDescription
+// generates a description for a server without one. Returns TRUE if a
+// placeholder had to be replaced.
+static BOOL SetDefaultServerDescription(struct MailServerNode *msn)
+{
+  BOOL replaced = FALSE;
+
+  ENTER();
+
+  // YAM 2.9 saved "@" if username and hostname were still empty
+  if(strcmp(msn->description, "@") == 0)
+  {
+    msn->description[0] = '\0';
+    replaced = TRUE;
+  }
+
+  if(msn->description[0] == '\0')
+  {
+    if(msn->username[0] != '\0')
+      snprintf(msn->description, sizeof(msn->description), "%s@%s", msn->username, msn->hostname);
+    else
+      strlcpy(msn->description, msn->hostname, sizeof(msn->description));
+  }
+
+  RETURN(replaced);
+  return replaced;
+}
+
+///
 /// ValidateConfig
 //  Validates a configuration, update GUI etc.
 void ValidateConfig(struct Config *co, BOOL update, BOOL saveChanges, BOOL checkBasicConfig)
@@ -3171,8 +3200,8 @@ void ValidateConfig(struct Config *co, BOOL update, BOOL saveChanges, BOOL check
         strlcpy(msn->username, firstIdentity->address, p ? (unsigned int)(p - firstIdentity->address + 1) : sizeof(msn->username));
       }
 
-      if(msn->description[0] == '\0' && (msn->username[0] != '\0' || msn->hostname[0] != '\0'))
-        snprintf(msn->description, sizeof(msn->description), "%s@%s", msn->username, msn->hostname);
+      if(SetDefaultServerDescription(msn) == TRUE)
+        saveAtEnd = TRUE;
     }
 
     // now we walk through our SMTP server list and check and fix certains
@@ -3185,8 +3214,8 @@ void ValidateConfig(struct Config *co, BOOL update, BOOL saveChanges, BOOL check
       if(msn->port == 0)
         msn->port = 25;
 
-      if(msn->description[0] == '\0' && (msn->username[0] != '\0' || msn->hostname[0] != '\0'))
-        snprintf(msn->description, sizeof(msn->description), "%s@%s", msn->username, msn->hostname);
+      if(SetDefaultServerDescription(msn) == TRUE)
+        saveAtEnd = TRUE;
     }
   }
 

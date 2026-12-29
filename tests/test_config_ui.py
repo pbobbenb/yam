@@ -630,6 +630,44 @@ int main(void) {
             )
             subprocess.run([str(executable)], check=True)
 
+    def test_placeholder_server_description_is_replaced(self):
+        source = (ROOT / "src/Config.c").read_text()
+        start = source.index("static BOOL SetDefaultServerDescription(")
+        end = source.index("/// ValidateConfig", start)
+        harness = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+typedef int BOOL;
+#define FALSE 0
+#define TRUE 1
+#define ENTER()
+#define RETURN(x)
+struct MailServerNode { char description[64], username[16], hostname[32]; };
+static void copy(char *d, const char *s, size_t n) { snprintf(d, n, "%s", s); }
+#define strlcpy copy
+'''
+        main = r'''
+int main(void) {
+  struct MailServerNode full = {"@", "user", "mail.example"};
+  struct MailServerNode smtp = {"@", "", "smtp.example"};
+  struct MailServerNode blank = {"@", "", ""};
+  struct MailServerNode named = {"Work", "user", "mail.example"};
+  assert(SetDefaultServerDescription(&full) && !strcmp(full.description, "user@mail.example"));
+  assert(SetDefaultServerDescription(&smtp) && !strcmp(smtp.description, "smtp.example"));
+  assert(SetDefaultServerDescription(&blank) && !blank.description[0]);
+  assert(!SetDefaultServerDescription(&named) && !strcmp(named.description, "Work"));
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "server-description.c"
+            executable = pathlib.Path(tmp) / "server-description"
+            path.write_text(harness + source[start:end] + main)
+            subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_legacy_pop3_identity_migration(self):
         source = (ROOT / "src/Config.c").read_text()
         start = source.index("static void MigrateLegacyIncomingServers(")
