@@ -171,9 +171,9 @@ Features of YAM
 
 * Themes, allows easy switching between different icon themes.
 
-* Built-in @{" POP3 " link "PROT"} client, which can check up to 16 different POP3
-  accounts in one connection and also allows prior selection of the
-  messages to be downloaded.
+* Built-in @{" POP3 and IMAP " link "PROT"} clients for receiving mail. POP3
+  supports message preselection; IMAP synchronizes server mailboxes.
+  See @{" IMAP accounts " link "IMAP"} for current behavior and limitations.
 
 * Messages can be written or answered offline and then sent to the
   mail server using the built-in @{" SMTP " link "PROT"} client.
@@ -199,7 +199,7 @@ Features of YAM
 * Event-sensitive starting of @{" macros " link "CO13"} and comprehensive @{" ARexx " link "REXX"}
   support.
 
-* TLSv1/SSLv3 secure connections (POP3/SMTP) via AmiSSL.library.
+* Secure connections for IMAP, POP3 and SMTP via AmiSSL.library.
 
 * Spam filter ported from Thunderbird.
 
@@ -331,10 +331,9 @@ system and that you're using Miami as your TCP/IP software.
 
  1. Get the following information from your Internet provider:
 
-    - your e-mail address
-    - the Internet address of the mail server (so called POP- or
-      SMTP server)
-    - your password, required to log in on the mail server
+    - your e-mail address and incoming account username and password
+    - your IMAP or POP3 server name, port and connection security
+    - your SMTP server name, port, security and authentication details
 
     As an example here's the setup for a fictitious user named 'John
     Doe' living in Britain.  His e-mail address is 'jdoe\@example.com'
@@ -346,22 +345,15 @@ system and that you're using Miami as your TCP/IP software.
     list & message list) and a row of buttons.
 
  3. The program must be configured before you can do anything else.
-    Choose 'Configuration' from the 'Settings' menu or simply click
-    the button with the question mark to open the configuration
-    window.  The sheet which then appears is called 'First  Steps',
-    and this is where you must enter the information needed for data
-    transfer.  Following our example this is:
+    Open Configuration from the Settings menu. On the Identities page,
+    enter your name and e-mail address. Select IMAP or POP3 and choose
+    an incoming server, or select "Create new server...". Enter the
+    server settings supplied by your provider and test the connection,
+    or choose "Continue without testing" to proceed offline. Set up
+    and select an SMTP server as well. See @{" Identities " link "CO00"} and
+    @{" Email servers " link "CO01"} for details.
 
-                      Real Name:     John Doe
-                      Email address: jdoe\@example.com
-                      POP3 server:   mail.example.com
-                      Password:      nguz56
-                      Time zone:     GMT
-
-    For security reasons the password textfield only shows stars, one
-    for each character you type.  If daylight saving time applies to
-    you at the time of installation, switch on the adjustment for it
-    (right beneath the time zone).
+    On the Miscellaneous page, check the selected @{" time zone " link "CO14"}.
 
  4. YAM allows you to define a text passage which will be appended to
     all of your e-mail as a complimentary closing phrase.  To define it
@@ -417,15 +409,10 @@ system and that you're using Miami as your TCP/IP software.
     contain data needed for mail transfer (the so-called "headers").
 
 11. Since you've written the mail to yourself you should start looking
-    for new mail now.  Click the read window to the background or close
-    it, then click on the 'Get' button (sixth button from the right
-    hand side).
-
-12. The transfer status window you saw before opens again and you can
-    watch how YAM downloads your mail from the mail server.  Provided
-    that everything runs as it should, a requester will open up with
-    the message that you  have received new mail.  You can read the
-    mail in the 'Incoming' folder.
+    for new mail now. For POP3, use the 'Get' button and look in the
+    Incoming folder. For IMAP, select the account's Inbox or choose
+    'Synchronize IMAP folders' from the Folder menu. See @{" IMAP accounts " link "IMAP"}
+    for details about synchronization.
 
 
    If you've made it this far without major problems, you now know the
@@ -584,12 +571,10 @@ Basics - mail protocols
 
 
    YAM uses the Simple Mail Transfer Protocol (SMTP) in order to send
-your mail to the SMTP server, which also uses SMTP to transmit your
-mail across the whole world.  Incoming mail arrives at your Post Office
-Protocol (POP) server, where it waits until YAM downloads it to your
-computer, using the POP3 (POP version 3) protocols.  The messages which
-YAM sends and receives conform to the conventions set out in RFC 822
-and RFC 1521 (MIME).
+your mail to the SMTP server, which uses SMTP to transmit it. Incoming
+mail waits on an IMAP or POP3 server. YAM synchronizes IMAP mailboxes or
+downloads mail using POP3. The messages YAM sends and receives conform
+to e-mail and MIME conventions.
 
 
 Outgoing mail
@@ -614,9 +599,10 @@ Incoming mail
 -------------
 
    If someone sends you email, the other computer transfers it using
-the SMTP protocol as far as your POP server.  This stores the message
-in a sort of mailbox, where it remains until YAM collects it.  When you
-look for new mail, YAM downloads the message to your Amiga using POP3.
+the SMTP protocol to your mail server. With POP3, YAM downloads new
+messages to your Amiga. With IMAP, messages remain in server mailboxes
+and YAM synchronizes local copies. See @{" IMAP accounts " link "IMAP"}.
+
 
    Why doesn't YAM use SMTP for incoming mail?  SMTP works best if
 both computers are ready to receive messages.  Unless you run YAM and
@@ -996,15 +982,13 @@ Configuration
 
 
    YAM has a huge number of options, which can be set up in the
-configuration window.  The program options are divided into 15 sheets
-which can be selected by clicking on the corresponding word in the left
+configuration window. Select a page by clicking its name in the left
 part of the configuration window.  There are also three menus available.
 
 
- @{" First Steps    " link "CO00"}  - Essential information for YAM to work:
-                      your e-mail address, mail server & timezone
- @{" TCP/IP         " link "CO01"}  - SMTP and POP3 settings for mail transfer
- @{" New Mail       " link "CO02"}  - Controlling the way mail is downloaded
+ @{" Identities     " link "CO00"}  - Your addresses and server assignments
+ @{" Email servers  " link "CO01"}  - IMAP, POP3 and SMTP server settings
+ @{" IMAP accounts  " link "IMAP"}  - Synchronization and its limitations
  @{" Filters        " link "CO03"}  - Automated sorting and filing of messages
  @{" Spam           " link "CO15"}  - Setup of the spam filter
  @{" Read           " link "CO04"}  - Layout options
@@ -1040,248 +1024,110 @@ part of the configuration window.  There are also three menus available.
 
 @endnode
 
-@node "CO00" "Configuration - First steps"
+@node "CO00" "Configuration - Identities"
 @next "CO01"
 @prev "CO_W"
 @toc "CO_W"
 
-Configuration - First steps
-***************************
+Configuration - Identities
+**************************
 
+   An identity contains your name, e-mail address and settings used
+when composing mail. You can create several identities using the + and
+- buttons. Select an identity to edit its settings.
 
-   This sheet contains some essential information needed for YAM to work.
+   In General Settings choose the incoming type (IMAP or POP3), its
+server and an SMTP server. New identities default to IMAP. Choose an
+existing server or "Create new server..." to configure one. Assigning
+an incoming server does not change which accounts receive mail.
 
+   Once the settings have been applied, the incoming type and server
+are locked to prevent accidental changes. Use "Change incoming
+account..." to unlock them after reading the warning. Changing the
+assignment does not move or convert mail.
 
----- Minimal configuration -----------------------------------------------
+   On the Compose Mail page you can configure signatures and sent mail.
+For IMAP you can also enable saving sent copies and drafts on the server
+and select their folders. Server draft uploads are experimental; see
+@{" IMAP accounts " link "IMAP"} for important limitations.
 
-@{b}Full Name@{ub}
-     Your real name and surname.  Please take care that this field is
-     filled in correctly.  DO NOT use quotation marks in your name.
-
-     Example:  John Doe
-
-
-@{b}E-mail address@{ub}
-     This is your e-mail address, consisting of your <username>\@<domain
-     name>.
-
-     Example:  jdoe\@example.com
-
-
-@{b}POP3 server@{ub}
-     The Internet address of your system's mail server.  This server,
-     which normally is a computer of your ISP (Internet Service
-     Provider), must be capable of working with the POP3 protocol.
-     If you don't fill in this entry, YAM will use the address of
-     the SMTP server.
-
-     Example:  mail.example.com
-
-
-@{b}Password@{ub}
-     The password which is asked from you by your mail server.  This
-     password is possibly but not necessarily identical to the password
-     you use to log in on your ISP (e.g. using PPP), and is case
-     sensitive.
-
-     Example:  nguz56
-
-
----- Time zone -----------------------------------------------------------
-
-@{b}Timezone@{ub}
-     The time and date displayed by YAM in the message list is always
-     converted to your local time.  This guarantees correct sorting of
-     messages from all over the world sent out from different time
-     zones.  The time zone is part of the message's date and specifies
-     the difference between local time and Greenwich Mean Time (GMT).
-
-     Examples:  GMT+01:00 (for Germany)
-                GMT 00:00 (for the U.K.)
-                GMT-05:00 (for U.S. EST e.g.  New York City)
-
-     Normally YAM will get the time zone from your Locale settings, and
-     this selector will be ghosted.
-
-
-@{b}Add adjustment for daylight saving time@{ub}
-     This option is to be activated during daylight saving time.
-     By doing so, one hour will be added to the time zone value.
-
-     YAM automatically changes to/from daylight saving time if
-     a @{" AutoDST " link "TIP5"} tool like @{b}SetDST@{ub}, @{b}FACTS@{ub} or
-     @{b}SummertimeGuard@{ub} is installed. This is indicated by ghosting
-     this checkbox.
+   When upgrading a configuration with POP3 servers and no IMAP server,
+identities that have never had an incoming server assigned are linked to
+the first active POP3 server. Check the assignments, especially if you
+have more than one account.
 
 @endnode
 
-@node "CO01" "Configuration - TCP/IP"
+@node "CO01" "Configuration - Email servers"
 @next "CO02"
 @prev "CO00"
 @toc "CO_W"
 
-Configuration - TCP/IP
-**********************
+Configuration - Email servers
+*****************************
 
+   Configure incoming and outgoing accounts on the IMAP, POP3 and SMTP
+tabs. Select an account in the server list to edit its settings; use +
+to add one or - to remove it. The Information box shows the connected
+identities, port and connection security for the selected server.
 
-   Here you can enter the information needed to actually send email,
-as well as define additional POP3 accounts.
+   Enter the server name, port, username, password and connection
+security provided by your mail provider. SMTP may also require
+authentication. Use "Test connection settings" to test a server. When
+creating a server from an identity, "Continue without testing" lets
+you continue offline; Use or Save still applies your configuration.
 
+   POP3 options include checking on startup or at intervals, message
+preselection, and whether downloaded mail is deleted from the server.
 
----- Send mail (SMTP) ----------------------------------------------------
+   IMAP can check the Inbox periodically or use IMAP IDLE. Both are off
+by default. "Use server folders" can fill unselected Trash, Junk and
+Archive choices when uniquely detected, but these choices are not yet
+used by mail operations. See @{" IMAP accounts " link "IMAP"}.
 
-@{b}Server@{ub}
-     The Internet address of the system you're sending your mail to.
-     This server, which usually is a computer of your ISP (Internet
-     Service Provider), must be capable of processing the SMTP
-     protocol.
+@endnode
 
-     Example:  mail.example.com
+@node "IMAP" "IMAP accounts"
+@toc "CO_W"
 
+IMAP accounts
+*************
 
-@{b}Port@{ub}
-     The port number of the SMTP service is 25 in most cases.  If it's
-     different from that, enter the number here.
+   Configure an IMAP server under @{" Email servers " link "CO01"} and assign it to
+an @{" identity " link "CO00"}. When a new, enabled or reconfigured account is
+applied, YAM discovers its folders without downloading messages. Select
+an IMAP mailbox to download new messages in the background. Folder /
+Synchronize IMAP folders discovers and downloads all mailboxes of all
+active IMAP accounts.
 
+   Synchronization updates read, replied and flagged status in both
+directions; local status takes precedence if both sides changed. Mail
+removed from a server mailbox is removed from its local folder during
+synchronization. Periodic and IDLE-triggered checks do not yet run
+new-mail notifications or filtering.
 
-@{b}Domain@{ub}
-     To able to send email, your Amiga has to identify itself to the
-     SMTP server by giving its address (HELO command).  The SMTP server
-     decides whether you are allowed to use it by checking this
-     address.  Normally YAM identifies itself by sending the domain part
-     of your e-mail address, which will work just fine in most cases;
-     however, if you encounter some trouble and get an error message
-     from your SMTP server when trying to send mail, you may need to
-     edit your domain setting, e.g. by inserting a name for your
-     computer.
+   Manual deletion from a regular IMAP mailbox moves a message to the
+account's server Trash only when it can be identified unambiguously and
+the server supports MOVE. Manual moves between mailboxes in the same
+account also require MOVE. Permanent deletion, deletion from Trash,
+automatic cleanup, and moves between accounts or local folders are not
+synchronized to the server.
 
-     Example:  mYAMiga.example.com
+   An identity can opt in to saving sent copies on the server. Select an
+IMAP Sent folder if YAM cannot choose one unambiguously. If an upload
+cannot be confirmed, check the server before retrying to avoid duplicate
+copies.
 
+   Server draft uploads are experimental and must be enabled per
+identity. They require a selected or uniquely detected IMAP Drafts
+folder. YAM keeps local recovery data if an upload or server-side move
+cannot be completed or confirmed. Removing a server draft requires an
+unambiguous Trash folder and server MOVE support. Check the server and
+reported warnings before retrying an uncertain operation.
 
-@{b}SMTP server allows 8bit@{ub}
-     Originally only the US-ASCII character set was allowed for use in
-     e-mail, which meant that users were forced to do without modified
-     vowels (e.g., they had to use 'ae' instead of 'ä').  The reason for
-     that was that many servers only processed the first 7 bits and
-     simply cut off the 8th bit, crippling the e-mail while doing so.
-     This problem was solved by introducing the MIME quoted-printable
-     standard, which converts all 'unauthorized' characters to 7 bit
-     before transfer and reconverts them to the original characters on
-     delivery.  Modern mail servers don't have problems with
-     non-US-ASCII characters any more, so messages do not necessarily
-     have to be converted.  If you are absolutely sure that your server
-     supports 8 bit transfers, you can switch this option on and save a
-     few bits when transferring.  The best way to find out if your mail
-     server supports this is to write a message to yourself containing
-     modified vowels and see what happens.
-
-
-@{b}Use SMTP AUTH@{ub}
-     Enable this if you want to use SMTP Authentication, whereby YAM
-     will request your mail server to use an extra authentication layer
-     as documented in RFC 2554.  You will need to fill in another couple
-     of UserID/Password fields in this case.
-
-     If your ESMTP server does not support SMTP AUTH, you will receive
-     an error message when trying to send email.  Ask your ISP if in
-     doubt.
-
-
-@{b}Use SMTP TLSv1/SSLv3@{ub}
-     Enable this if your SMTP server supports TLSv1/SSLv3 secure
-     connections.  If enabled, YAM will connect via the AmiSSL library
-     with the SMTP server and encrypts every transfer.
-
-
----- Receive mail (POP3) -------------------------------------------------
-
-   Apart from the primary POP3 server already defined in @{" First steps " link "CO00"},
-you can set upto 15 extra POP3 accounts here; the names appear in the
-list on the left and clicking on a name brings up the relevant details
-on the right.  Note that these accounts can be for the same user on a
-different server, or a different user on the same server.  Either way,
-you can check for new mail with a single mouse click.  Click on [New] to
-insert the data required for a new e-mail account.  With [Delete] you
-can (obviously) delete accounts.
-
-
-@{b}POP3 server@{ub}
-     The Internet address of the system you wish to fetch mail from.
-     This server, which will be a computer of your ISP (Internet
-     Service Provider) in most cases, must be capable of processing the
-     POP3 protocol.
-
-     Example:  pop.example.com
-
-
-@{b}Port@{ub}
-     The port number of a POP3 server is usually 110.  If your server
-     uses a different port, enter that number here.
-
-     Example:  109
-
-
-@{b}User ID@{ub}
-     Insert the User ID for the POP3 server here.  In most cases this will
-     be identical to the username in your e-mail address.  However, there
-     are exceptions, so check the instructions from your ISP (YAM then
-     constructs the full account name in the form <User ID>\@<server>).
-
-     Example:  jdoe
-
-
-@{b}Password@{ub}
-     The password which has to be sent to the mail server at login time.
-     You can leave this field empty for security reasons -- if you do,
-     the password will be asked to you whenever YAM checks for new mail.
-     Also, remember the password is case sensitive.
-
-     Example:  nguz56
-
-
-@{b}Active@{ub}
-     Switch this option on to have the selected POP3 account checked for
-     new mail whenever you use the @{b}Get new mail@{ub} button in the toolbar,
-     or the equivalent item in the "Folder" menu.  If you don't want
-     this email account to be checked automatically, switch this option
-     off and use the menu item @{b}Folder/Check single account@{ub} from the
-     main window instead.
-
-
-@{b}Use POP3 TLSv1/SSLv3@{ub}
-     Activate this option to use SSL based encryption under the TLS
-     protocol as described in RFC 2595.  This adds extra security to
-     prevent the typical eavesdropping and hijacking attacks which POP
-     is commonly subject to, and will use port 995 instead of the usual
-     110.
-
-     The @{b}with STLS@{ub} option will force the use of the POP3 @{i}STARTTLS @{ui}
-     extension, adding another layer of security to the communication,
-     using again port 110.
-
-     If your POP3 server doesn't support any of this, you will receive
-     an error message when checking for new mail.  Also, AmiSSL is
-     required.
-
-
-@{b}Login using APOP@{ub}
-     Normally the User ID and the password are transmitted as plain text
-     when connecting to a POP3 server.  Under certain circumstances,
-     this could be a security risk, and for this reason modern POP3
-     servers support the APOP authentication, which transmits the data
-     encrypted with a key which is delivered by the server.  If your
-     POP3 server does not support APOP you'll receive an error message
-     when checking for new mail; in that case, switch this option off.
-
-
-@{b}Delete mail on server@{ub}
-     If this option is activated, new mail will be deleted after
-     downloading it from the mail server.  The messages will be deleted
-     only after they have been successfully saved to your computer.
-     If the POP3 account is used by several people, or if you'd like
-     to access your account again later from another computer, this
-     option can be deactivated.
-
+   When a new IMAP server matches disconnected folders from a previously
+removed account, Use or Save offers to reconnect them. Declining keeps
+the existing folders and creates separate folders for the new account.
 
 @endnode
 
@@ -1293,6 +1139,9 @@ can (obviously) delete accounts.
 Configuration - New mail
 ************************
 
+   POP3 download and notification settings are now configured per
+account on the @{" Email servers " link "CO01"} page. The descriptions below
+refer to these POP3 options.
 
 ---- Download ------------------------------------------------------------
 
@@ -2499,6 +2348,14 @@ once the mail has been downloaded.
 Configuration - Miscellaneous
 *****************************
 
+---- System settings -----------------------------------------------------
+
+@{b}Time zone@{ub}
+     Select your continent and location. YAM initially guesses a location
+     from the GMT offset in the AmigaOS locale settings; for example,
+     GMT+1 selects Europe/Berlin. It does not determine your actual city.
+     Choose your location, such as Europe/Stockholm, and save the
+     configuration. YAM uses the saved location and its time-zone rules.
 
 ---- Paths ---------------------------------------------------------------
 
@@ -3029,7 +2886,7 @@ or disabled.
 @{b}Date@{ub}
      The date the message was written, calculated according to the
      local time (for you).  For this to work, both you and the sender
-     must have set your correct @{" timezone " link "CO00"}, and the system date and
+     must have set your correct @{" timezone " link "CO14"}, and the system date and
      time must be correct on both ends.
 
 @{b}Filename@{ub}
@@ -3045,7 +2902,7 @@ or disabled.
 @{b}Date sent/received@{ub}
      The date the message was sent or received, depending on the type
      of mailbox.  Again, for this to work properly, both you and the
-     sender must have set your correct @{" timezone " link "CO00"}, and the system
+     sender must have set your correct @{" timezone " link "CO14"}, and the system
      date and time must be correct on both ends.
 
 
@@ -3345,6 +3202,11 @@ Main window - Folder menu
      First fetches new mail from your mail server and then sends the
      messages in the Outgoing mailbox.  This simply combines the
      actions of 'Get new mail' and 'Send queued mail'.
+
+
+@{b}Folder/Synchronize IMAP folders@{ub}
+     Discovers and synchronizes all mailboxes of active IMAP accounts.
+     See @{" IMAP accounts " link "IMAP"} for behavior and limitations.
 
 
 @{b}Folder/Get new mail@{ub}
@@ -11342,7 +11204,7 @@ local bulletin boards or on public domain disks.
    @{" Configuration - Security " link "CO09"}
    @{" Configuration - Signature " link "CO07"}
    @{" Configuration - Start/Quit " link "CO10"}
-   @{" Configuration - TCP/IP " link "CO01"}
+   @{" Configuration - Email servers " link "CO01"}
    @{" Configuration - Write " link "CO05"}
    @{" Context menus " link "CO08"}
    @{" Confirm deletion of X messages, Configuration " link "CO14"}
@@ -11350,7 +11212,7 @@ local bulletin boards or on public domain disks.
 
    D...
 
-   @{" Daylight saving time, First Steps configuration " link "CO00"}
+   @{" Daylight saving time, Miscellaneous configuration " link "CO14"}
    @{" DEBUG, Tooltype " link "RF00"}
    @{" Default signature " link "CO07"}
    @{" Delete messages immediately " link "CO14"}
@@ -11577,7 +11439,7 @@ local bulletin boards or on public domain disks.
    @{" Temporary files, Directory for " link "CO14"}
    @{" Text styles, Read window " link "CO04"}
    @{" Glossary " link "DI_W"}
-   @{" Time zone, First Steps configuration " link "CO00"}
+   @{" Time zone, Miscellaneous configuration " link "CO14"}
    @{" Tips & tricks " link "TIPS"}
    @{" TLSv1/SSLv3 POP3 settings " link "CO01"}
    @{" Tooltypes " link "RF00"}
