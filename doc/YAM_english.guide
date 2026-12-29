@@ -1077,8 +1077,48 @@ authentication. Use "Test connection settings" to test a server. When
 creating a server from an identity, "Continue without testing" lets
 you continue offline; Use or Save still applies your configuration.
 
-   POP3 options include checking on startup or at intervals, message
-preselection, and whether downloaded mail is deleted from the server.
+---- Send mail (SMTP) ----------------------------------------------------
+
+@{b}SMTP server allows 8bit@{ub}
+     Originally only the US-ASCII character set was allowed for use in
+     e-mail, which meant that users were forced to do without modified
+     vowels (e.g., they had to use 'ae' instead of 'ä').  The reason for
+     that was that many servers only processed the first 7 bits and
+     simply cut off the 8th bit, crippling the e-mail while doing so.
+     This problem was solved by introducing the MIME quoted-printable
+     standard, which converts all 'unauthorized' characters to 7 bit
+     before transfer and reconverts them to the original characters on
+     delivery.  Modern mail servers don't have problems with
+     non-US-ASCII characters any more, so messages do not necessarily
+     have to be converted.  If you are absolutely sure that your server
+     supports 8 bit transfers, you can switch this option on and save a
+     few bits when transferring.  The best way to find out if your mail
+     server supports this is to write a message to yourself containing
+     modified vowels and see what happens.
+
+
+---- Receive mail (POP3) -------------------------------------------------
+
+   Apart from a POP3 server already configured for your identity, you
+can add further POP3 accounts here. The names appear in the list on
+the left; clicking on a name brings up its details on the right. These
+accounts can be for the same user on different servers, or different
+users on the same server. Use + to add an account and - to remove one.
+You can check active accounts for new mail with a single mouse click.
+
+   POP3 options include checking on startup or at intervals and message
+preselection.
+
+@{b}Delete mail on server@{ub}
+     If this option is activated, new mail will be deleted after
+     downloading it from the mail server.  The messages will be deleted
+     only after they have been successfully saved to your computer.
+     If the POP3 account is used by several people, or if you'd like
+     to access your account again later from another computer, this
+     option can be deactivated.
+
+
+---- Receive mail (IMAP) -------------------------------------------------
 
    IMAP can check the Inbox periodically or use IMAP IDLE. Both are off
 by default. "Use server folders" can fill unselected Trash, Junk and
