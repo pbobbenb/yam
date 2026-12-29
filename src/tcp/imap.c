@@ -3840,6 +3840,64 @@ BOOL FindIMAPDraftSnapshotReference(const struct Folder *folder,
   return found;
 }
 
+// Return the unchanged local draft whose confirmed upload is this server draft.
+struct Mail *FindIMAPServerDraftLocalMail(const struct Folder *folder,
+                                          const struct MailServerNode *server,
+                                          const struct Mail *serverMail)
+{
+  struct IMAPSyncState state;
+  struct IMAPUIDMapping *mapping;
+  struct IMAPUploadQueue queue;
+  const struct IMAPUploadRecord *record, *candidate, *latest;
+  struct Folder *localFolder;
+  struct MailNode *node;
+  struct Mail *result = NULL;
+
+  if(IsMainThread() == FALSE || folder == NULL || server == NULL || serverMail == NULL ||
+     folder->imapIconType != FT_DRAFTS || IsIMAPFolderSyncing(folder) ||
+     (localFolder = FO_GetFolderByType(FT_DRAFTS, NULL)) == NULL ||
+     localFolder == folder || MA_GetIndex(localFolder) == FALSE)
+    return NULL;
+
+  memset(&state, 0, sizeof(state));
+  // LoadIMAPSyncState() clears the state, so it must run before loading the UID map
+  if(LoadIMAPSyncState(server, folder->imapMailbox, folder, &state) == TRUE &&
+     LoadIMAPUIDMap(folder, &state) == TRUE &&
+     (mapping = FindIMAPFilenameMapping(&state, serverMail->MailFile)) != NULL &&
+     LoadIMAPDraftUploadQueue(folder, server, folder->imapMailbox, &queue) == TRUE)
+  {
+    for(record = queue.records; record != NULL && result == NULL; record = record->next)
+    {
+      unsigned int matches = 0;
+      struct Mail *mail = NULL;
+
+      if(record->phase != IMAP_UPLOAD_CONFIRMED || record->uid != mapping->uid ||
+         record->uidValidity != state.uidValidity ||
+         InspectIMAPDraftDiscard(&queue, record->draftKey, &candidate, &latest) !=
+           IMAP_DRAFT_DISCARD_CANDIDATE ||
+         latest != record ||
+         IMAPLocalDraftMatchesSnapshot(folder, server, &queue, record) == FALSE)
+        continue;
+
+      LockMailListShared(localFolder->messages);
+      ForEachMailNode(localFolder->messages, node)
+      {
+        if(strncmp(node->mail->MailFile, record->draftKey, 17) == 0)
+        {
+          mail = node->mail;
+          matches++;
+        }
+      }
+      UnlockMailList(localFolder->messages);
+      if(matches == 1)
+        result = mail;
+    }
+    FreeIMAPUploadQueue(&queue);
+  }
+  FreeIMAPUIDMappings(&state);
+  return result;
+}
+
 static BOOL IMAPLocalDraftAbsentOnDisk(const struct Folder *folder, const char *draftKey,
                                        BOOL *absent)
 {

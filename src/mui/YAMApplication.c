@@ -2118,6 +2118,50 @@ DECLARE(DeleteMail) // struct Mail *mail, ULONG flags
 }
 
 ///
+/// DECLARE(RemoveSentServerDraft)
+// Move a sent server draft to the account's Trash folder.
+DECLARE(RemoveSentServerDraft) // const char *account, const char *mailbox, const char *draftFile
+{
+  struct Folder *folder = NULL;
+  struct FolderNode *fnode;
+  struct MailNode *mnode;
+  struct Mail *mail = NULL;
+  unsigned int matches = 0;
+
+  LockFolderListShared(G->folders);
+  ForEachFolderNode(G->folders, fnode)
+  {
+    struct Folder *candidate = fnode->folder;
+
+    if(candidate != NULL && !isGroupFolder(candidate) && candidate->imapIconType == FT_DRAFTS &&
+       strcmp(candidate->imapAccountKey, msg->account) == 0 &&
+       strcmp(candidate->imapMailbox, msg->mailbox) == 0)
+      folder = candidate;
+  }
+  UnlockFolderList(G->folders);
+
+  if(folder == NULL || MA_GetIndex(folder) == FALSE)
+    return FALSE;
+
+  LockMailListShared(folder->messages);
+  ForEachMailNode(folder->messages, mnode)
+  {
+    if(strncmp(mnode->mail->MailFile, msg->draftFile, 17) == 0)
+    {
+      mail = mnode->mail;
+      matches++;
+    }
+  }
+  UnlockMailList(folder->messages);
+
+  // nothing left to do if the draft already disappeared
+  if(matches == 0)
+    return TRUE;
+
+  return matches == 1 && MA_QueueIMAPDeleteSingle(mail);
+}
+
+///
 /// DECLARE(FilterMail)
 DECLARE(FilterMail) // const struct MinList *filterList, struct Mail *mail
 {

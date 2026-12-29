@@ -127,7 +127,7 @@ int main(void) {
     def test_reference_requires_current_unique_confirmed_snapshot(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         start = source.index("BOOL FindIMAPDraftSnapshotReference(")
-        code = source[start:source.index("static BOOL IMAPLocalDraftAbsentOnDisk(", start)]
+        code = source[start:source.index("// Return the unchanged local draft", start)]
         harness = r'''
 #include <assert.h>
 #include <stddef.h>
@@ -217,10 +217,11 @@ typedef int BOOL;
 struct Folder { char imapMailbox[32], imapAccountKey[32]; };
 struct Mail { char MailFile[32]; struct Folder *Folder; };
 struct Compose {
-  struct Mail *DraftMail; const char *DraftSnapshot, *DraftAccount, *DraftMailbox;
+  struct Mail *DraftMail, *ServerDraftMail;
+  const char *DraftSnapshot, *DraftAccount, *DraftMailbox;
   int codeset;
 };
-static int file_count, account_count, mailbox_count, snapshot_count;
+static int file_count, account_count, mailbox_count, snapshot_count, server_count;
 static const char *snapshot_value;
 #define strlcpy test_strlcpy
 static size_t strlcpy(char *out, const char *in, size_t size) {
@@ -233,6 +234,7 @@ static void EmitHeader(int fh, const char *name, const char *value, int codeset)
   else if (!strcmp(name, "X-YAM-Draft-Account")) account_count++;
   else if (!strcmp(name, "X-YAM-Draft-Mailbox")) mailbox_count++;
   else if (!strcmp(name, "X-YAM-Draft-Snapshot")) { snapshot_count++; snapshot_value = value; }
+  else if (!strncmp(name, "X-YAM-Server-Draft-", 19)) server_count++;
   else assert(0);
 }
 static void write_headers(struct Compose *comp) {
@@ -243,14 +245,22 @@ static void write_headers(struct Compose *comp) {
 int main(void) {
   struct Folder local = { "", "" };
   struct Mail draft = { "mnopqrstuvwx.002,N", &local };
-  struct Compose comp = { &draft, "abcdefghijkl.001,", "account", "Drafts", 0 };
+  struct Compose comp = { &draft, NULL, "abcdefghijkl.001,", "account", "Drafts", 0 };
   write_headers(&comp);
   assert(file_count == 1 && account_count == 1 && mailbox_count == 1 && snapshot_count == 1);
   assert(!strcmp(snapshot_value, "abcdefghijkl.001,"));
   snapshot_count = account_count = mailbox_count = 0;
   comp.DraftMailbox = NULL;
   write_headers(&comp);
-  assert(!snapshot_count && !account_count && !mailbox_count);
+  assert(!snapshot_count && !account_count && !mailbox_count && !server_count);
+  {
+    struct Folder remote = { "Drafts", "account" };
+    struct Mail server_draft = { "abcdefghijkl.003,N", &remote };
+    comp.DraftMail = NULL;
+    comp.ServerDraftMail = &server_draft;
+    write_headers(&comp);
+    assert(server_count == 3);
+  }
   return 0;
 }
 '''
@@ -276,9 +286,11 @@ typedef int BOOL;
 #define strlcpy test_strlcpy
 struct ExtendedMail {
   char DraftAccount[32], DraftMailbox[32], DraftFile[32], DraftSnapshot[18];
+  char ServerDraftAccount[32], ServerDraftMailbox[32], ServerDraftFile[32];
 };
 struct MailTransferNode {
   char draftAccountKey[32], draftMailbox[32], draftFile[32], draftSnapshot[18];
+  char serverDraftAccountKey[32], serverDraftMailbox[32], serverDraftFile[32];
 };
 struct Mail { char MailFile[32]; };
 struct Folder { int unused; };
@@ -297,7 +309,7 @@ static void parse(struct ExtendedMail *email, const char *field, const char *val
 ''' + parser + r'''
 }
 int main(void) {
-  struct MailTransferNode transfer = {{0}, {0}, {0}, {0}};
+  struct MailTransferNode transfer = {{0}, {0}, {0}, {0}, {0}, {0}, {0}};
   struct Mail mail = { "outgoing" };
   struct Folder folder = {0};
   parse(&saved, "x-yam-draft-snapshot", "abcdefghijkl.001,");

@@ -78,6 +78,9 @@ struct ExtendedMail
   char                     DraftMailbox[SIZE_PATHFILE];
   char                     DraftFile[SIZE_MFILE];
   char                     DraftSnapshot[18];
+  char                     ServerDraftAccount[SIZE_PATHFILE];
+  char                     ServerDraftMailbox[SIZE_PATHFILE];
+  char                     ServerDraftFile[SIZE_MFILE];
   char *                   SenderInfo;
   char *                   messageID;      // the composed "Message-ID:" (only one MsgID)
   char *                   inReplyToMsgID; // the composed "In-Reply-To:" (a set of multiple IDs)

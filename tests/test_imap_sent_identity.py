@@ -10,6 +10,69 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPSentIdentityTest(unittest.TestCase):
+    def test_sent_destination_respects_disabled_imap_upload(self):
+        source = (ROOT / "src/tcp/smtp.c").read_text()
+        start = source.index("static struct Folder *FindSentFolderForTransfer(")
+        code = source[start:source.index("///\n/// SendMails", start)]
+        self.assertIn("tc->sentFolder = FindSentFolderForTransfer(tc->uin, tc->msn);",
+                      source[source.index("BOOL SendMails("):])
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+#define FALSE 0
+#define TRUE 1
+#define MST_IMAP 1
+#define MST_POP3 2
+#define FT_SENT 3
+struct Folder { char imapMailbox[16]; };
+struct UserIdentityNode { int sentFolderID, incomingType, uploadSentMail; };
+struct MailServerNode { int mailStoreFolderID; };
+struct Global { void *folders; };
+static struct Global global;
+static struct Global *G = &global;
+static struct Folder local = { "" }, custom = { "" }, remote = { "Sent" };
+static struct Folder *defaultFolder = &local;
+static struct Folder *FindFolderByID(void *folders, int id) {
+  (void)folders;
+  return id == 1 ? &remote : id == 2 ? &custom : NULL;
+}
+static struct Folder *FO_GetFolderByType(int type, int *pos) {
+  assert(type == FT_SENT && pos == NULL);
+  return defaultFolder;
+}
+'''
+        main = r'''
+int main(void) {
+  struct UserIdentityNode identity = { 1, MST_IMAP, FALSE };
+  struct MailServerNode server = { 0 };
+  assert(FindSentFolderForTransfer(&identity, &server) == &local);
+  identity.uploadSentMail = TRUE;
+  assert(FindSentFolderForTransfer(&identity, &server) == &remote);
+  identity.uploadSentMail = FALSE;
+  identity.sentFolderID = 2;
+  assert(FindSentFolderForTransfer(&identity, &server) == &custom);
+  identity.sentFolderID = 0;
+  server.mailStoreFolderID = 1;
+  assert(FindSentFolderForTransfer(&identity, &server) == &local);
+  identity.incomingType = MST_POP3;
+  assert(FindSentFolderForTransfer(&identity, &server) == &remote);
+  identity.incomingType = MST_IMAP;
+  defaultFolder = &remote;
+  assert(FindSentFolderForTransfer(&identity, &server) == NULL);
+  defaultFolder = NULL;
+  assert(FindSentFolderForTransfer(&identity, &server) == NULL);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "sent-folder.c"
+            executable = pathlib.Path(tmp) / "sent-folder"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                            "-Wdeclaration-after-statement",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_confirmed_send_cleans_up_only_after_smtp_disconnect(self):
         write = (ROOT / "src/mui/WriteWindow.c").read_text()
         compose = (ROOT / "src/YAM_WR.c").read_text()
@@ -93,7 +156,7 @@ int main(void) {
                             str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
 
-    def test_server_draft_double_click_opens_a_confirmed_copy(self):
+    def test_server_draft_double_click_opens_it_for_editing(self):
         source = (ROOT / "src/mui/MainMailList.c").read_text()
         start = source.index("  if(msg->entryNum >= 0)", source.index("DECLARE(DoubleClicked)"))
         code = source[start:source.index("  RETURN(0);", start)]
@@ -116,28 +179,22 @@ typedef int BOOL;
 #define FT_INCOMING 2
 #define MUIM_NList_GetEntry 1
 #define MUIM_CallHook 2
-#define MUIF_NONE 0
-#define MSG_MA_ConfirmReq 3
-#define MSG_YesNoReq2 4
-#define MSG_CO_IMAP_DRAFT_EDIT_COPY 5
 #define MSG_CO_IMAP_DRAFT_EDIT_UNAVAILABLE 6
 #define obj NULL
 #define _app(x) NULL
-#define _win(x) NULL
 #define tr(x) (x)
 enum NewMailMode { NMM_REDIRECT, NMM_EDIT, NMM_EDITASNEW };
 struct Folder { int Type, imapIconType; char imapMailbox[32], imapAccountKey[32]; };
 struct Mail { struct Folder *Folder; };
-struct WriteMailData { struct Mail *draftMail, *refMail; };
+struct WriteMailData { struct Mail *draftMail, *serverDraftMail, *refMail; };
 struct ExtendedMail { BOOL Redirect; };
 struct Message { int entryNum; };
 #define isDraftsFolder(folder) ((folder) != NULL && (folder)->Type == FT_DRAFTS)
 #define isCustomFolder(folder) ((folder) != NULL && (folder)->Type == FT_CUSTOM)
 static int MA_NewMessageHook, MA_ReadMessageHook;
-static struct Folder *current, *switch_to;
+static struct Folder *current;
 static struct Mail *entry;
-static int available, accepted, prompts, edits, reads, warnings, references, last_entry;
-static BOOL remove_during_request;
+static int edits, reads, warnings, last_entry;
 static struct Folder *GetCurrentFolder(void) { return current; }
 static void DoMethod(void *target, int method, ...) {
   va_list ap; const int *hook;
@@ -160,28 +217,13 @@ static void DoMethod(void *target, int method, ...) {
   }
   va_end(ap);
 }
-static void ReferenceMail(struct Mail *mail) { assert(mail == entry); references++; }
-static void DereferenceMail(struct Mail *mail) { assert(mail == entry && references == 1); references--; }
-static BOOL MailExists(struct Mail *mail, struct Folder *folder) {
-  assert(mail == entry && folder == current);
-  return available;
-}
 static void NewEditMailWindow(struct Mail *mail, int flags) {
-  assert(mail == entry && flags == 0 && references == 1 && available);
+  assert(mail == entry && flags == 0);
   edits++;
 }
 static void ER_NewError(int message) {
   assert(message == MSG_CO_IMAP_DRAFT_EDIT_UNAVAILABLE);
   warnings++;
-}
-static int MUI_Request(void *app, void *win, int flags, int title, int buttons, int text) {
-  (void)app; (void)win;
-  assert(flags == MUIF_NONE && title == MSG_MA_ConfirmReq &&
-         buttons == MSG_YesNoReq2 && text == MSG_CO_IMAP_DRAFT_EDIT_COPY && references == 1);
-  prompts++;
-  if (switch_to != NULL) current = switch_to;
-  if (remove_during_request) available = FALSE;
-  return accepted;
 }
 static int mode_for(struct Folder *folder, struct ExtendedMail *email) {
   enum NewMailMode newMailMode;
@@ -189,7 +231,8 @@ static int mode_for(struct Folder *folder, struct ExtendedMail *email) {
         main = r'''
   return newMailMode;
 }
-static void assign_draft_ref(struct WriteMailData *wmData, struct Mail *mail) {
+static void assign_draft_ref(struct WriteMailData *wmData, struct Mail *mail,
+                             struct Mail *serverDraft) {
 '''
         main += assignment + r'''
 }
@@ -204,13 +247,13 @@ int main(void) {
   struct Folder normal = { FT_INCOMING, FT_INCOMING, "", "" };
   struct Folder custom = { FT_CUSTOM, FT_DRAFTS, "", "" };
   struct Mail mail = { &remote };
-  struct WriteMailData wm = { NULL, NULL };
+  struct WriteMailData wm = { NULL, NULL, NULL };
   struct ExtendedMail email = { FALSE };
-  assign_draft_ref(&wm, &mail);
-  assert(wm.draftMail == NULL && wm.refMail == &mail);
+  assign_draft_ref(&wm, &mail, &mail);
+  assert(wm.draftMail == NULL && wm.refMail == &mail && wm.serverDraftMail == &mail);
   wm.refMail = NULL; mail.Folder = &local;
-  assign_draft_ref(&wm, &mail);
-  assert(wm.draftMail == &mail && wm.refMail == NULL);
+  assign_draft_ref(&wm, &mail, NULL);
+  assert(wm.draftMail == &mail && wm.refMail == NULL && wm.serverDraftMail == NULL);
   mail.Folder = &remote;
   assert(mode_for(&remote, &email) == NMM_EDITASNEW);
   assert(mode_for(&local, &email) == NMM_EDIT);
@@ -218,25 +261,17 @@ int main(void) {
   assert(mode_for(&local, &email) == NMM_REDIRECT);
 
   current = &local; double_clicked(0);
-  assert(edits == 1 && prompts == 0);
+  assert(edits == 1);
   current = &normal; double_clicked(0);
   current = &custom; double_clicked(0);
   current = NULL; double_clicked(0);
-  assert(reads == 3 && prompts == 0);
-  current = &remote; entry = &mail; available = TRUE; accepted = FALSE;
-  double_clicked(12);
-  assert(prompts == 1 && edits == 1 && references == 0 && last_entry == 12);
-  accepted = TRUE; double_clicked(12);
-  assert(prompts == 2 && edits == 2 && references == 0);
-  switch_to = &normal; double_clicked(12);
-  assert(warnings == 1 && edits == 2 && references == 0);
-  switch_to = NULL; current = &remote; remove_during_request = TRUE;
-  double_clicked(12);
-  assert(warnings == 2 && edits == 2 && references == 0);
+  assert(reads == 3);
+  current = &remote; entry = &mail; double_clicked(12);
+  assert(edits == 2 && warnings == 0 && last_entry == 12);
   entry = NULL; double_clicked(12);
-  assert(warnings == 3 && edits == 2);
+  assert(warnings == 1 && edits == 2);
   double_clicked(-1);
-  assert(warnings == 3 && edits == 2);
+  assert(warnings == 1 && edits == 2);
   return 0;
 }
 '''
@@ -1017,9 +1052,23 @@ struct MailTransferNode {
   struct MailTransferNode *next;
   unsigned int tflags;
   char draftAccountKey[16], draftMailbox[16], draftFile[18], draftSnapshot[18];
+  char serverDraftAccountKey[16], serverDraftMailbox[16], serverDraftFile[18];
 };
 struct MailTransferList { struct MailTransferNode *head; };
 static struct MailServerNode server;
+#define MUIM_YAMApplication_RemoveSentServerDraft 1
+#define MSG_WR_DRAFT_CLEANUP_PAUSED 2
+#define tr(x) (x)
+static struct { void *App; } global, *G = &global;
+static int remove_result = TRUE, removals, warnings;
+static int PushMethodOnStackWait(void *app, int count, int method, const char *account,
+                                 const char *mailbox, const char *file) {
+  (void)app; (void)count; (void)method;
+  assert(!strcmp(account, "account") && !strcmp(mailbox, "Drafts") && !strcmp(file, "server"));
+  removals++;
+  return remove_result;
+}
+static void ER_NewError(int message) { assert(message == MSG_WR_DRAFT_CLEANUP_PAUSED); warnings++; }
 static int cleanup_result = TRUE, cleanup_calls;
 static struct MailServerNode *FindIMAPServerForAccountKey(const char *key) {
   return !strcmp(key, "account") ? &server : 0;
@@ -1036,7 +1085,7 @@ static BOOL CleanupSentIMAPDraft(struct MailServerNode *matched, const char *mai
         main = r'''
 int main(void) {
   struct MailTransferNode node = {0, TRF_IMAP_DRAFT_CLEANUP,
-    "account", "Drafts", "abcdefghijkl.001,", "mnopqrstuvwx.002,"};
+    "account", "Drafts", "abcdefghijkl.001,", "mnopqrstuvwx.002,", "", "", ""};
   struct MailTransferList list = {&node};
   CleanupQueuedIMAPDraftsAfterSend(&list);
   assert(cleanup_calls == 1 && node.tflags == 0);
@@ -1047,6 +1096,16 @@ int main(void) {
   node.draftSnapshot[0] = '\0';
   CleanupQueuedIMAPDraftsAfterSend(&list);
   assert(cleanup_calls == 2 && node.tflags == TRF_IMAP_DRAFT_CLEANUP);
+  assert(removals == 0 && warnings == 0);
+  node.tflags = 0;
+  strcpy(node.serverDraftAccountKey, "account");
+  strcpy(node.serverDraftMailbox, "Drafts");
+  strcpy(node.serverDraftFile, "server");
+  CleanupQueuedIMAPDraftsAfterSend(&list);
+  assert(removals == 1 && warnings == 0);
+  remove_result = FALSE;
+  CleanupQueuedIMAPDraftsAfterSend(&list);
+  assert(removals == 2 && warnings == 1);
   return 0;
 }
 '''

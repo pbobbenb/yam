@@ -3852,7 +3852,8 @@ BOOL ClearFolderMails(struct Folder *folder, BOOL resetstats)
   // being edited) draft mails available
   SafeIterateList(&G->writeMailDataList, struct WriteMailData *, wmData, wmNext)
   {
-    if(wmData->draftMail != NULL && wmData->draftMail->Folder == folder)
+    if((wmData->draftMail != NULL && wmData->draftMail->Folder == folder) ||
+       (wmData->serverDraftMail != NULL && wmData->serverDraftMail->Folder == folder))
     {
       D(DBF_FOLDER, "skip folder '%s' due to active draft mails", folder->Name);
       doClear = FALSE;

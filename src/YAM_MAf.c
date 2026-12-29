@@ -2866,6 +2866,18 @@ struct ExtendedMail *MA_ExamineMail(const struct Folder *folder, const char *fil
       {
         strlcpy(mail->MailAccount, value, sizeof(mail->MailAccount));
       }
+      else if(stricmp(field, "x-yam-server-draft-account") == 0)
+      {
+        strlcpy(email->ServerDraftAccount, value, sizeof(email->ServerDraftAccount));
+      }
+      else if(stricmp(field, "x-yam-server-draft-mailbox") == 0)
+      {
+        strlcpy(email->ServerDraftMailbox, value, sizeof(email->ServerDraftMailbox));
+      }
+      else if(stricmp(field, "x-yam-server-draft-file") == 0)
+      {
+        strlcpy(email->ServerDraftFile, value, sizeof(email->ServerDraftFile));
+      }
       else if(stricmp(field, "x-yam-draft-account") == 0)
       {
         strlcpy(email->DraftAccount, value, sizeof(email->DraftAccount));

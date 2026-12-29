@@ -53,6 +53,9 @@ struct MailTransferNode
   char draftMailbox[SIZE_PATHFILE];
   char draftFile[SIZE_MFILE];
   char draftSnapshot[18];
+  char serverDraftAccountKey[SIZE_PATHFILE];
+  char serverDraftMailbox[SIZE_PATHFILE];
+  char serverDraftFile[SIZE_MFILE];
   ULONG tflags;             // transfer flags
   int position;             // current position of the mail in the GUI NList
   int index;                // the index value of the mail as told by a POP3 server

@@ -1069,20 +1069,7 @@ DECLARE(DoubleClicked) // LONG entryNum
 
       DoMethod(obj, MUIM_NList_GetEntry, msg->entryNum, &mail);
       if(mail != NULL && mail->Folder == folder)
-      {
-        ReferenceMail(mail);
-        if(MUI_Request(_app(obj), _win(obj), MUIF_NONE, tr(MSG_MA_ConfirmReq),
-                       tr(MSG_YesNoReq2), tr(MSG_CO_IMAP_DRAFT_EDIT_COPY)) != 0)
-        {
-          struct Folder *current = GetCurrentFolder();
-
-          if(current == folder && mail->Folder == current && MailExists(mail, current))
-            NewEditMailWindow(mail, 0);
-          else
-            ER_NewError(tr(MSG_CO_IMAP_DRAFT_EDIT_UNAVAILABLE));
-        }
-        DereferenceMail(mail);
-      }
+        NewEditMailWindow(mail, 0);
       else
         ER_NewError(tr(MSG_CO_IMAP_DRAFT_EDIT_UNAVAILABLE));
     }

@@ -69,6 +69,7 @@
 #include "Requesters.h"
 #include "Signature.h"
 #include "UserIdentity.h"
+#include "tcp/imap.h"
 
 #include "Debug.h"
 
@@ -1354,6 +1355,17 @@ BOOL WriteOutMessage(struct Compose *comp)
     }
   }
 
+  if(comp->ServerDraftMail != NULL && comp->ServerDraftMail->Folder != NULL &&
+     comp->ServerDraftMail->Folder->imapMailbox[0] != '\0' &&
+     comp->ServerDraftMail->Folder->imapAccountKey[0] != '\0')
+  {
+    char draftFile[18];
+    strlcpy(draftFile, comp->ServerDraftMail->MailFile, sizeof(draftFile));
+    EmitHeader(fh, "X-YAM-Server-Draft-File", draftFile, comp->codeset);
+    EmitHeader(fh, "X-YAM-Server-Draft-Account", comp->ServerDraftMail->Folder->imapAccountKey, comp->codeset);
+    EmitHeader(fh, "X-YAM-Server-Draft-Mailbox", comp->ServerDraftMail->Folder->imapMailbox, comp->codeset);
+  }
+
   // put the From: header entry into the mail
   if(comp->FromOverride != NULL && strcmp(comp->FromOverride, comp->Identity->address) != 0)
     EmitRcptHeader(fh, "From", BuildAddress(address, sizeof(address), comp->FromOverride, comp->Identity->realname), comp->codeset);
@@ -2020,6 +2032,36 @@ struct WriteMailData *NewEditMailWindow(struct Mail *mail, const int flags)
     struct ReadMailData *rmData = NULL;
     char *cmsg = NULL;
     FILE *out = NULL;
+    struct Mail *serverDraft = NULL;
+
+    // edit the local draft behind an unchanged YAM upload, so that sending it
+    // removes both copies
+    if(isCustomFolder(folder) && folder->imapIconType == FT_DRAFTS &&
+       folder->imapMailbox[0] != '\0')
+    {
+      struct MailServerNode *server;
+      struct Mail *localDraft = NULL;
+
+      IterateList(&C->imapServerList, struct MailServerNode *, server)
+      {
+        char key[SIZE_PATHFILE], name[SIZE_NAME];
+
+        BuildIMAPFolderNames(server, "", key, sizeof(key), name, sizeof(name));
+        if(isServerActive(server) && strcmp(key, folder->imapAccountKey) == 0)
+        {
+          localDraft = FindIMAPServerDraftLocalMail(folder, server, mail);
+          break;
+        }
+      }
+
+      if(localDraft != NULL)
+      {
+        mail = localDraft;
+        folder = mail->Folder;
+      }
+      else
+        serverDraft = mail;
+    }
 
     do
     {
@@ -2028,14 +2070,16 @@ struct WriteMailData *NewEditMailWindow(struct Mail *mail, const int flags)
 
       // check if the mail in question resists in the drafts
       // folder
-      if(isDraftsFolder(folder))
+      if(isDraftsFolder(folder) || serverDraft != NULL)
       {
         // search through our WriteMailDataList
         struct WriteMailData *lwmData;
 
         IterateList(&G->writeMailDataList, struct WriteMailData *, lwmData)
         {
-          if(lwmData->window != NULL && lwmData->refMail == mail)
+          if(lwmData->window != NULL &&
+             (lwmData->refMail == mail ||
+              (serverDraft != NULL && lwmData->serverDraftMail == serverDraft)))
           {
             DoMethod(lwmData->window, MUIM_Window_ToFront);
             wmData = lwmData;
@@ -2086,6 +2130,8 @@ struct WriteMailData *NewEditMailWindow(struct Mail *mail, const int flags)
         wmData->draftMail = mail;
       else
         wmData->refMail = mail;
+
+      wmData->serverDraftMail = serverDraft;
 
       msglen = dstrlen(cmsg);
 
@@ -3456,6 +3502,7 @@ BOOL CleanupWriteMailData(struct WriteMailData *wmData)
   }
 
   wmData->refMail = NULL;
+  wmData->serverDraftMail = NULL;
 
   // cleanup the In-Reply-To / References stuff
   if(wmData->inReplyToMsgID != NULL)
@@ -3504,6 +3551,12 @@ BOOL SetWriteMailDataMailRef(const struct Mail *search, const struct Mail *newRe
 
   IterateList(&G->writeMailDataList, struct WriteMailData *, wmData)
   {
+    if(wmData->serverDraftMail == search)
+    {
+      wmData->serverDraftMail = (struct Mail *)newRef;
+      result = TRUE;
+    }
+
     if(wmData->refMail == search)
     {
       wmData->refMail = (struct Mail *)newRef;

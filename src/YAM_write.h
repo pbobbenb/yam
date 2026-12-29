@@ -68,6 +68,7 @@ struct WriteMailData
   Object *        window;               // ptr to the associated window or NULL
 
   struct Mail *     draftMail;          // ptr to a saved mail in the drafts folder
+  struct Mail *     serverDraftMail;    // ptr to the IMAP server draft to remove after sending
   struct Mail *     refMail;            // ptr to the original mail this write operation was created from
   struct MailList * refMailList;        // ptr to a list of orginal mails.
   enum NewMailMode  mode;               // the compose mode this write mail operation
@@ -154,6 +155,7 @@ struct Compose
   struct WritePart *        FirstPart;      // ptr to first MIME part of mail
   struct Mail *             refMail;        // ptr to the original mail we composing a new one from.
   struct Mail *             DraftMail;      // ptr to the local or server draft we are sending.
+  struct Mail *             ServerDraftMail; // ptr to the IMAP server draft this mail was edited from.
   const char *              DraftSnapshot;
   const char *              DraftAccount;
   const char *              DraftMailbox;

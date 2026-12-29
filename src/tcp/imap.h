@@ -329,6 +329,9 @@ enum LocalDraftDiscardResult PrepareLocalDraftDiscard(
 BOOL FindIMAPDraftSnapshotReference(const struct Folder *folder,
                                     const struct MailServerNode *server,
                                     const struct Mail *draftMail, char snapshotKey[18]);
+struct Mail *FindIMAPServerDraftLocalMail(const struct Folder *folder,
+                                          const struct MailServerNode *server,
+                                          const struct Mail *serverMail);
 BOOL IsIMAPDraftSnapshotName(const char *filename);
 // Worker-side discard: verifies the local snapshot and candidate server copy,
 // then moves only the server copy to Trash and reports success.

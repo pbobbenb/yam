@@ -4349,6 +4349,8 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
   comp.Mode = wmData->mode;
   comp.Identity = wmData->identity;
   comp.DraftMail = wmData->draftMail;
+  if(mode == WRITE_SEND || mode == WRITE_QUEUE)
+    comp.ServerDraftMail = wmData->serverDraftMail;
   if((mode == WRITE_SEND || mode == WRITE_QUEUE) && IMAP_DRAFT_UPLOADS_ENABLED == TRUE &&
      wmData->draftMail != NULL && wmData->identity != NULL &&
      wmData->identity->incomingType == MST_IMAP && wmData->identity->uploadDraftMail == TRUE)
@@ -4771,6 +4773,7 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
     // cleanup certain references if the window is to be closed
     wmData->refMail = NULL;
     wmData->draftMail = NULL;
+    wmData->serverDraftMail = NULL;
 
     if(wmData->refMailList != NULL)
     {

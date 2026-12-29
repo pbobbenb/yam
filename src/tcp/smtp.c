@@ -219,6 +219,7 @@ static void UploadQueuedSentMailsToIMAP(struct TransferContext *tc, struct MailT
 static void CleanupQueuedIMAPDraftsAfterSend(struct MailTransferList *transferList)
 {
   struct MailTransferNode *tn;
+  BOOL serverDraftRetained = FALSE;
 
   ForEachMailTransferNode(transferList, tn)
     if(isFlagSet(tn->tflags, TRF_IMAP_DRAFT_CLEANUP) &&
@@ -232,6 +233,21 @@ static void CleanupQueuedIMAPDraftsAfterSend(struct MailTransferList *transferLi
       else
         W(DBF_NET, "could not safely clean up the sent IMAP draft");
     }
+
+  // drafts opened straight from the server have no local snapshot to clean up
+  ForEachMailTransferNode(transferList, tn)
+    if(tn->serverDraftAccountKey[0] != '\0' && tn->serverDraftMailbox[0] != '\0' &&
+       tn->serverDraftFile[0] != '\0' &&
+       PushMethodOnStackWait(G->App, 4, MUIM_YAMApplication_RemoveSentServerDraft,
+                             tn->serverDraftAccountKey, tn->serverDraftMailbox,
+                             tn->serverDraftFile) == FALSE)
+    {
+      W(DBF_NET, "could not remove the sent IMAP server draft");
+      serverDraftRetained = TRUE;
+    }
+
+  if(serverDraftRetained == TRUE)
+    ER_NewError(tr(MSG_WR_DRAFT_CLEANUP_PAUSED));
 }
 
 static void CaptureIMAPDraftCleanupInfo(struct MailTransferNode *tn, struct Mail *mail,
@@ -247,6 +263,9 @@ static void CaptureIMAPDraftCleanupInfo(struct MailTransferNode *tn, struct Mail
     strlcpy(tn->draftMailbox, email->DraftMailbox, sizeof(tn->draftMailbox));
     strlcpy(tn->draftFile, email->DraftFile, sizeof(tn->draftFile));
     strlcpy(tn->draftSnapshot, email->DraftSnapshot, sizeof(tn->draftSnapshot));
+    strlcpy(tn->serverDraftAccountKey, email->ServerDraftAccount, sizeof(tn->serverDraftAccountKey));
+    strlcpy(tn->serverDraftMailbox, email->ServerDraftMailbox, sizeof(tn->serverDraftMailbox));
+    strlcpy(tn->serverDraftFile, email->ServerDraftFile, sizeof(tn->serverDraftFile));
     MA_FreeEMailStruct(email);
   }
 }
@@ -1509,6 +1528,28 @@ static int SendMessage(struct TransferContext *tc, struct Mail *mail)
   return result;
 }
 
+static struct Folder *FindSentFolderForTransfer(const struct UserIdentityNode *uin,
+                                                const struct MailServerNode *msn)
+{
+  struct Folder *folder = NULL;
+
+  if(uin->sentFolderID == 0 || (folder = FindFolderByID(G->folders, uin->sentFolderID)) == NULL)
+  {
+    if(msn->mailStoreFolderID == 0 || (folder = FindFolderByID(G->folders, msn->mailStoreFolderID)) == NULL)
+      folder = FO_GetFolderByType(FT_SENT, NULL);
+  }
+
+  if(uin->incomingType == MST_IMAP && uin->uploadSentMail == FALSE &&
+     folder != NULL && folder->imapMailbox[0] != '\0')
+  {
+    folder = FO_GetFolderByType(FT_SENT, NULL);
+    if(folder != NULL && folder->imapMailbox[0] != '\0')
+      folder = NULL;
+  }
+
+  return folder;
+}
+
 ///
 /// SendMails
 BOOL SendMails(struct UserIdentityNode *uin, struct MailList *mailsToSend, enum SendMailMode mode, const ULONG flags)
@@ -1540,11 +1581,9 @@ BOOL SendMails(struct UserIdentityNode *uin, struct MailList *mailsToSend, enum 
     // 1. configured 'Sent' folder in user identity
     // 2. if not set, configured 'Sent' folder in SMTP settings
     // 3. if not set, default 'Sent' folder (first SENT folder found)
-    if(tc->uin->sentFolderID == 0 || (tc->sentFolder = FindFolderByID(G->folders, tc->uin->sentFolderID)) == NULL)
-    {
-      if(tc->msn->mailStoreFolderID == 0 || (tc->sentFolder = FindFolderByID(G->folders, tc->msn->mailStoreFolderID)) == NULL)
-        tc->sentFolder = FO_GetFolderByType(FT_SENT, NULL);
-    }
+    // When server upload is disabled, an IMAP destination must not receive
+    // an untracked local-only message in its mailbox cache.
+    tc->sentFolder = FindSentFolderForTransfer(tc->uin, tc->msn);
 
     if(tc->sentFolder != NULL)
     {
