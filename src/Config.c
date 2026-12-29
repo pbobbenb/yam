@@ -1083,23 +1083,32 @@ static void String2MUIStyle(const char *string, char *muistr)
 }
 
 ///
-static void MigrateLegacyIncomingServers(struct Config *co, int version,
-                                         const BOOL incomingFields[100])
+static void MigrateLegacyIncomingServers(struct Config *co)
 {
-  struct MailServerNode *server;
+  struct MailServerNode *server = NULL;
+  struct MailServerNode *msn;
   struct UserIdentityNode *uin;
-  unsigned int index = 0;
 
-  // YAM 2.9p1 used format 6 and had no identity-to-incoming-server link.
-  if(version > 6 || GetMailServer(&co->imapServerList, 0) != NULL ||
-     (server = GetMailServer(&co->pop3ServerList, 0)) == NULL ||
-     GetMailServer(&co->pop3ServerList, 1) != NULL || server->hostname[0] == '\0')
+  if(GetMailServer(&co->imapServerList, 0) != NULL)
     return;
 
+  // use the first active POP3 server, or the first one if none is active
+  IterateList(&co->pop3ServerList, struct MailServerNode *, msn)
+  {
+    if(msn->hostname[0] != '\0' &&
+       (server == NULL || (isServerActive(server) == FALSE && isServerActive(msn))))
+      server = msn;
+  }
+
+  if(server == NULL)
+    return;
+
+  // YAM 2.9p1 had no identity-to-incoming-server link. Don't check the config
+  // version, because a previous 3.0 build may have saved the link as unknown.
+  // Choosing "Not assigned" in the GUI keeps the type, so it is not affected.
   IterateList(&co->userIdentityList, struct UserIdentityNode *, uin)
   {
-    if(index < 100 && incomingFields[index] == FALSE &&
-       uin->incomingType == MST_UNKNOWN && uin->incomingServerID == 0)
+    if(uin->incomingType == MST_UNKNOWN && uin->incomingServerID == 0)
     {
       if(server->id == 0)
       {
@@ -1110,7 +1119,6 @@ static void MigrateLegacyIncomingServers(struct Config *co, int version,
       uin->incomingType = MST_POP3;
       uin->incomingServerID = server->id;
     }
-    index++;
   }
 }
 
@@ -1156,7 +1164,6 @@ int LoadConfig(struct Config *co, const char *fname)
       int globalPOP3NotifyType = -1;
       char globalPOP3NotifySound[SIZE_PATHFILE] = "";
       char globalPOP3NotifyCommand[SIZE_COMMAND] = "";
-      BOOL incomingFields[100] = { FALSE };
 
       // before we continue we actually make a version check
       // here so that in case the user tries to load
@@ -1501,20 +1508,8 @@ int LoadConfig(struct Config *co, const char *fname)
                   int serverID = strtoul(value, NULL, 16);
                   uin->smtpServer = serverID != 0 ? FindMailServer(&co->smtpServerList, serverID) : NULL;
                 }
-                else if(stricmp(q, "IncomingType") == 0)
-                {
-                  LONG index = IndexOfUserIdentity(&co->userIdentityList, uin);
-                  if(index >= 0 && index < 100)
-                    incomingFields[index] = TRUE;
-                  uin->incomingType = atoi(value);
-                }
-                else if(stricmp(q, "IncomingServerID") == 0)
-                {
-                  LONG index = IndexOfUserIdentity(&co->userIdentityList, uin);
-                  if(index >= 0 && index < 100)
-                    incomingFields[index] = TRUE;
-                  uin->incomingServerID = strtoul(value, NULL, 16);
-                }
+                else if(stricmp(q, "IncomingType") == 0)         uin->incomingType = atoi(value);
+                else if(stricmp(q, "IncomingServerID") == 0)     uin->incomingServerID = strtoul(value, NULL, 16);
                 else if(stricmp(q, "SignatureID") == 0)          uin->signature = FindSignatureByID(&co->signatureList, strtoul(value, NULL, 16));
                 else if(stricmp(q, "MailCC") == 0)               strlcpy(uin->mailCC, value, sizeof(uin->mailCC));
                 else if(stricmp(q, "MailBCC") == 0)              strlcpy(uin->mailBCC, value, sizeof(uin->mailBCC));
@@ -2318,7 +2313,7 @@ int LoadConfig(struct Config *co, const char *fname)
 
         D(DBF_CONFIG, "configuration successfully loaded");
 
-        MigrateLegacyIncomingServers(co, version, incomingFields);
+        MigrateLegacyIncomingServers(co);
 
         if(foundGlobalPOP3Options == TRUE)
         {

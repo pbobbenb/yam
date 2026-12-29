@@ -586,16 +586,10 @@ int main(void) {
 #include <strings.h>
 #define TRUE 1
 #define stricmp strcasecmp
-typedef long LONG;
 struct UserIdentityNode { int incomingType, incomingServerID; };
-static struct { int userIdentityList; } config, *co = &config;
-static LONG IndexOfUserIdentity(const int *list, struct UserIdentityNode *uin) {
-  (void)list; (void)uin; return 0;
-}
 static void readValue(struct UserIdentityNode *uin, const char *q, const char *value) {
-  int incomingFields[100] = {0};
 '''
-        harness += reads + "\n  assert(incomingFields[0]);\n}\n"
+        harness += reads + "\n}\n"
         harness += r'''
 int main(void) {
   struct UserIdentityNode identity = {0, 0}, *uin = &identity;
@@ -673,7 +667,7 @@ int main(void) {
         start = source.index("static void MigrateLegacyIncomingServers(")
         end = source.index("/// LoadConfig", start)
         code = source[start:end]
-        self.assertIn("MigrateLegacyIncomingServers(co, version, incomingFields);", source)
+        self.assertIn("MigrateLegacyIncomingServers(co);", source)
         harness = r'''
 #include <assert.h>
 #include <stdlib.h>
@@ -684,7 +678,8 @@ typedef int BOOL;
 #define MST_UNKNOWN 0
 #define MST_POP3 2
 #define MST_IMAP 3
-struct MailServerNode { struct MailServerNode *next; int id; char hostname[32]; };
+struct MailServerNode { struct MailServerNode *next; int id; char hostname[32]; int active; };
+#define isServerActive(v) ((v)->active)
 struct UserIdentityNode { struct UserIdentityNode *next; int incomingType, incomingServerID; };
 struct MinList { void *first; };
 struct Config { struct MinList pop3ServerList, imapServerList, userIdentityList; };
@@ -697,34 +692,28 @@ static struct MailServerNode *GetMailServer(const struct MinList *list, unsigned
 '''
         main = r'''
 int main(void) {
-  struct MailServerNode pop = {NULL, 0x1234, "mail.example"}, second = {NULL, 0x5678, "other"};
-  struct UserIdentityNode b = {NULL, 0, 0}, a = {&b, 0, 0};
-  struct Config co = {{&pop}, {NULL}, {&a}};
-  BOOL seen[100] = {FALSE};
-  MigrateLegacyIncomingServers(&co, 6, seen);
+  struct MailServerNode pop = {NULL, 0x1234, "mail.example", TRUE};
+  struct MailServerNode off = {&pop, 0x5678, "other", FALSE};
+  struct UserIdentityNode b = {NULL, MST_POP3, 0}, a = {&b, 0, 0};
+  struct Config co = {{&off}, {NULL}, {&a}};
+  /* several POP3 servers: the first active one is used, "Not assigned" is kept */
+  MigrateLegacyIncomingServers(&co);
   assert(a.incomingType == MST_POP3 && a.incomingServerID == 0x1234);
-  assert(b.incomingType == MST_POP3 && b.incomingServerID == 0x1234);
-  a.incomingType = b.incomingType = 0;
-  a.incomingServerID = b.incomingServerID = 0;
-  MigrateLegacyIncomingServers(&co, 8, seen);
-  assert(!a.incomingType && !b.incomingType);
-  seen[0] = TRUE;
-  MigrateLegacyIncomingServers(&co, 6, seen);
-  assert(!a.incomingType && b.incomingType == MST_POP3);
-  seen[0] = FALSE; b.incomingType = MST_IMAP; b.incomingServerID = 0x5678;
-  pop.next = &second;
-  MigrateLegacyIncomingServers(&co, 6, seen);
-  assert(!a.incomingType && b.incomingType == MST_IMAP && b.incomingServerID == 0x5678);
-  pop.next = NULL; co.imapServerList.first = &second;
-  MigrateLegacyIncomingServers(&co, 6, seen);
+  assert(b.incomingType == MST_POP3 && !b.incomingServerID);
+  a.incomingType = a.incomingServerID = 0;
+  pop.active = FALSE;
+  MigrateLegacyIncomingServers(&co);
+  assert(a.incomingServerID == 0x5678);
+  a.incomingType = a.incomingServerID = 0;
+  co.imapServerList.first = &off;
+  MigrateLegacyIncomingServers(&co);
   assert(!a.incomingType);
-  co.imapServerList.first = NULL; pop.hostname[0] = '\0';
-  MigrateLegacyIncomingServers(&co, 6, seen);
+  co.imapServerList.first = NULL; co.pop3ServerList.first = &pop; pop.hostname[0] = '\0';
+  MigrateLegacyIncomingServers(&co);
   assert(!a.incomingType);
   strcpy(pop.hostname, "mail.example"); pop.id = 0;
-  MigrateLegacyIncomingServers(&co, 6, seen);
+  MigrateLegacyIncomingServers(&co);
   assert(pop.id != 0 && a.incomingServerID == pop.id && a.incomingType == MST_POP3);
-  assert(b.incomingType == MST_IMAP && b.incomingServerID == 0x5678);
   return 0;
 }
 '''
