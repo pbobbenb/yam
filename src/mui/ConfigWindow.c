@@ -784,14 +784,23 @@ DECLARE(Close) // ULONG how
       // to the real one or if we should just free/drop it
       if(msg->how != MUIV_ConfigWindow_Close_Cancel)
       {
-        // before we copy over the configuration, we
-        // check if it was changed at all
         if(configsEqual == FALSE)
         {
           D(DBF_CONFIG, "configuration found to be different");
 
           OfferIMAPFolderReconnection(obj);
+        }
 
+        if(DoMethod(data->PG_PAGES[cp_Servers], MUIM_EmailServersConfigPage_CommitIMAPPreviews) == FALSE)
+        {
+          if(gotSemaphore == TRUE)
+            ReleaseSemaphore(G->configSemaphore);
+          return 0;
+        }
+        configsEqual = CompareConfigs(C, CE);
+
+        if(configsEqual == FALSE)
+        {
           if(PrepareLocalFoldersForConfigChange(data->visitedPages) == FALSE)
           {
             ER_NewError(tr(MSG_FO_LAYOUT_FAILED));
@@ -854,6 +863,8 @@ DECLARE(Close) // ULONG how
 
       if(close == TRUE)
       {
+        DoMethod(data->PG_PAGES[cp_Servers], MUIM_EmailServersConfigPage_DiscardIMAPPreviews);
+
         // then we free our temporary config structure
         FreeConfig(CE);
         CE = NULL;

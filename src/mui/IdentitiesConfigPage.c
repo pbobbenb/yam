@@ -1333,6 +1333,18 @@ DECLARE(DeleteIdentityEntry)
   if(uin != NULL &&
      xget(data->LV_IDENTITY, MUIA_NList_Entries) > 1)
   {
+    if(uin->incomingType == MST_IMAP)
+    {
+      struct MailServerNode *server = FindIncomingServer(&CE->imapServerList, uin->incomingServerID);
+
+      if(server != NULL && server->useCount > 0)
+      {
+        ER_NewError(tr(MSG_CO_IMAP_SETTINGS_IN_USE));
+        RETURN(0);
+        return 0;
+      }
+    }
+
     DoMethod(data->LV_IDENTITY, MUIM_NList_Remove, MUIV_NList_Remove_Active);
 
     // remove it from the internal user identity list as well.

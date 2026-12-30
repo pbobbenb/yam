@@ -24,6 +24,51 @@ def run_c(source):
 
 
 class IMAPDiscoveryTest(unittest.TestCase):
+    def test_preview_thread_passes_edited_server_and_result_to_listing(self):
+        source = (ROOT / "src/Threads.c").read_text()
+        code = section(source, "    case TA_ListIMAPMailboxes:",
+                       "    case TA_SyncIMAPMailboxes:")
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+typedef long IPTR;
+#define TA_ListIMAPMailboxes 1
+#define TT_ListIMAPMailboxes_MailServer 2
+#define TT_ListIMAPMailboxes_Result 3
+struct MailServerNode { int id; };
+struct IMAPMailbox { int kind; };
+struct Tags { struct MailServerNode *server; struct IMAPMailbox **result; };
+struct Message { struct Tags *actionTags; };
+static IPTR GetTagData(int tag, IPTR fallback, struct Tags *tags) {
+  (void)fallback;
+  return tag == TT_ListIMAPMailboxes_MailServer ? (IPTR)tags->server : (IPTR)tags->result;
+}
+static struct MailServerNode *expected;
+static struct IMAPMailbox mailbox;
+static int ListIMAPMailboxes(struct MailServerNode *server, struct IMAPMailbox **result) {
+  assert(server == expected);
+  *result = &mailbox;
+  return 1;
+}
+'''
+        main = r'''
+int main(void) {
+  struct MailServerNode server = {42};
+  struct IMAPMailbox *preview = NULL;
+  struct Tags tags = {&server, &preview};
+  struct Message message = {&tags}, *msg = &message;
+  int result = 0;
+  expected = &server;
+  switch(TA_ListIMAPMailboxes) {
+'''
+        main += code + r'''
+  }
+  assert(result && preview == &mailbox);
+  return 0;
+}
+'''
+        run_c(harness + main)
+
     def test_preview_lists_without_creating_folders_and_discards_failed_results(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         code = section(source, "void FreeIMAPMailboxes(", "// discover or synchronize all selectable")
@@ -34,6 +79,7 @@ class IMAPDiscoveryTest(unittest.TestCase):
 typedef int BOOL;
 #define TRUE 1
 #define FALSE 0
+enum IMAPMailboxKind { IMAP_MAILBOX_DRAFTS, IMAP_MAILBOX_SENT, IMAP_MAILBOX_TRASH };
 struct IMAPMailbox { struct IMAPMailbox *next; char *name; char delimiter; int sortOrder; };
 struct MailServerNode { int unused; };
 struct Connection { int unused; };
@@ -62,6 +108,14 @@ static void DeleteConnection(struct Connection *conn) { assert(conn == &connecti
 int main(void) {
   struct MailServerNode server = {0};
   struct IMAPMailbox *list = NULL;
+  struct IMAPMailbox second = {NULL, "Draft", '/', IMAP_MAILBOX_DRAFTS};
+  struct IMAPMailbox first = {&second, "Drafts", '/', IMAP_MAILBOX_DRAFTS};
+  assert(!FindUniqueIMAPMailbox(NULL, IMAP_MAILBOX_DRAFTS));
+  assert(!FindUniqueIMAPMailbox(&first, IMAP_MAILBOX_DRAFTS));
+  assert(!FindUniqueIMAPMailbox(&first, IMAP_MAILBOX_SENT));
+  second.sortOrder = IMAP_MAILBOX_SENT;
+  assert(FindUniqueIMAPMailbox(&first, IMAP_MAILBOX_DRAFTS) == &first);
+  assert(FindUniqueIMAPMailbox(&first, IMAP_MAILBOX_SENT) == &second);
   assert(ListIMAPMailboxes(&server, &list));
   assert(list && strcmp(list->name, "Drafts") == 0);
   FreeIMAPMailboxes(list);

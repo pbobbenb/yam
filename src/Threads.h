@@ -51,6 +51,7 @@ enum ThreadAction
   TA_ExportMails,
   TA_DownloadURL,
   TA_ListenIMAPInbox,
+  TA_ListIMAPMailboxes,
 };
 
 #define TT_Priority                                0xf001 // priority of the thread
@@ -69,6 +70,9 @@ enum ThreadAction
 #define TT_ReceiveMails_Result                     (TAG_USER + 3)
 
 #define TT_TestIMAPConnection_MailServer            (TAG_USER + 1)
+// The caller must keep both the server and result pointer alive until completion.
+#define TT_ListIMAPMailboxes_MailServer              (TAG_USER + 1)
+#define TT_ListIMAPMailboxes_Result                  (TAG_USER + 2)
 #define TT_SyncIMAPMailboxes_MailServer              (TAG_USER + 1)
 #define TT_SyncIMAPMailboxes_ServerID                (TAG_USER + 2)
 #define TT_DiscoverIMAPMailboxes_ServerID            (TAG_USER + 1)

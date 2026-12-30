@@ -1185,6 +1185,21 @@ int main(void) {
         self.assertLess(add.index("METHOD(IdentityToGUI)"),
                         add.index("METHOD(FocusDescription)"))
 
+    def test_identity_cannot_be_deleted_while_its_imap_server_is_in_use(self):
+        page = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        delete = page[page.index("\nDECLARE(DeleteIdentityEntry)\n") + 1:
+                      page.index("\n///\n", page.index("\nDECLARE(DeleteIdentityEntry)\n"))]
+        guard = delete.index("server != NULL && server->useCount > 0")
+        self.assertIn("FindIncomingServer(&CE->imapServerList, uin->incomingServerID)", delete)
+        self.assertLess(guard, delete.index("DoMethod(data->LV_IDENTITY, MUIM_NList_Remove"))
+        self.assertLess(guard, delete.index("FreeSysObject(ASOT_NODE, uin)"))
+
+    def test_config_refresh_keeps_active_imap_mailbox_result_alive(self):
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
+        clear = source[source.index("static void ClearIMAPSetupPreviews("):
+                       source.index("static BOOL IMAPSetupPreviewMatches(")]
+        self.assertIn("data->activeIMAPPreview->server->useCount == 0", clear)
+
     def test_save_with_missing_identity_keeps_edits_when_setup_is_requested(self):
         config = (ROOT / "src/Config.c").read_text()
         window = (ROOT / "src/mui/ConfigWindow.c").read_text()
@@ -1201,7 +1216,10 @@ enum { FALSE, TRUE };
 enum { MUIV_ConfigWindow_Close_Cancel, MUIV_ConfigWindow_Close_Use, MUIV_ConfigWindow_Close_Save };
 enum { MUIM_ConfigPage_GUIToConfig, MUIM_YAMApplication_OpenConfigWindow,
        MUIM_ConfigWindow_FocusIdentityDescription, MUIM_Application_PushMethod,
-       MUIM_YAMApplication_CloseConfigWindow, MUIA_Window_Open };
+       MUIM_YAMApplication_CloseConfigWindow, MUIA_Window_Open,
+       MUIM_EmailServersConfigPage_CommitIMAPPreviews,
+       MUIM_EmailServersConfigPage_DiscardIMAPPreviews };
+enum { cp_Servers = 0 };
 enum { MSG_YesNoReq, MSG_CO_ADD_IDENTITY, MSG_OkayReq, MSG_CO_InvalidConf,
        MSG_FO_LAYOUT_FAILED, MSG_CO_CONFIGWARNING_TITLE, MSG_CO_CONFIGWARNING_BT,
        MSG_CO_CONFIGWARNING, MSG_CO_CONFIG_IS_LOCKED };
@@ -1236,6 +1254,7 @@ static int DoMethod(void *o, int method, ...) {
   (void)o;
   if(method == MUIM_ConfigWindow_FocusIdentityDescription) focus++;
   if(method == MUIM_Application_PushMethod) closed++;
+  if(method == MUIM_EmailServersConfigPage_CommitIMAPPreviews) return TRUE;
   return 0;
 }
 static int IMAPSettingsInUse(void) { return FALSE; }
@@ -1364,7 +1383,7 @@ int main(void) {
     def test_server_info_shows_linked_identities_port_and_security(self):
         source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         start = source.index("static BOOL IsServerIdentity(")
-        end = source.index("/* Overloaded Methods */", start)
+        end = source.index("static void FreeIMAPSetupPreview", start)
         implementation = source[start:end]
         harness = r'''
 #include <assert.h>
@@ -1911,21 +1930,43 @@ int main(void) {
 #include <assert.h>
 #include <stdarg.h>
 #include <stddef.h>
+#include <stdlib.h>
 typedef unsigned long IPTR;
+typedef int BOOL;
 enum { FALSE, TRUE };
 enum { MST_SMTP = 1, MST_POP3, MST_IMAP };
-enum { TA_ReceiveMails, TA_TestIMAPConnection, TA_SyncIMAPMailboxes, TA_SendMails };
+enum { TA_ReceiveMails, TA_TestIMAPConnection, TA_ListIMAPMailboxes,
+       TA_SyncIMAPMailboxes, TA_SendMails };
 enum { TT_ReceiveMails_MailServer, TT_TestIMAPConnection_MailServer,
+       TT_ListIMAPMailboxes_MailServer, TT_ListIMAPMailboxes_Result,
        TT_SyncIMAPMailboxes_MailServer, TT_SendMails_UserIdentity };
 enum { MUIM_NList_GetEntry, POP3ToGUI, IMAPToGUI, SMTPToGUI, ApplyIncomingSetup, ApplySMTPSetup };
 enum { MUIA_Disabled, MUIA_ConfigWindow_VisiblePage, MUIA_Group_ActivePage };
 enum { cp_Servers = 1, MUIV_NList_GetEntry_Active = -1 };
-struct MailServerNode { int type, id, useCount; const char *hostname; };
-struct UserIdentityNode { int incomingType, incomingServerID; struct MailServerNode *smtpServer; };
+enum { MSG_CO_IMAP_SYNC_FAILURE, MSG_CO_IDENTITY_UPLOADDRAFTMAIL,
+       MSG_CO_IDENTITY_UPLOADSENTMAIL, MSG_CO_IMAP_USE_SERVER_FOLDERS,
+       MSG_YesNoReq2, MSG_CO_POP3_CONNECTION_TITLE, MSG_OkayReq,
+       MSG_CO_POP3_CONNECTION_SUCCESS, MSG_CO_POP3_CONNECTION_FAILURE,
+       MSG_CO_IMAP_CONNECTION_TITLE, MSG_CO_IMAP_CONNECTION_SUCCESS,
+       MSG_CO_IMAP_CONNECTION_FAILURE, MSG_CO_IMAP_SYNC_TITLE,
+       MSG_CO_IMAP_SYNC_SUCCESS, MSG_CO_SMTP_CONNECTION_TITLE,
+       MSG_CO_SMTP_CONNECTION_SUCCESS, MSG_CO_SMTP_CONNECTION_FAILURE };
+enum { MUIF_NONE };
+struct IMAPMailbox { struct IMAPMailbox *next; char *name; char delimiter; int sortOrder; };
+struct MailServerNode { int type, id, useCount; const char *hostname; int imapUseServerFolders; };
+struct UserIdentityNode { int id, incomingType, incomingServerID, uploadDraftMail, uploadSentMail; struct MailServerNode *smtpServer; };
+struct IMAPSetupPreview {
+  struct IMAPSetupPreview *next;
+  struct MailServerNode *server;
+  int identityID;
+  struct IMAPMailbox *mailboxes;
+};
+struct Config { int userIdentityList; } config, *CE = &config;
 typedef struct Object { struct MailServerNode *selected; int value; } Object;
 struct Data {
   struct UserIdentityNode *setupIdentity, *guidedPOPTest, *guidedIMAPTest, *guidedSMTPTest;
   struct MailServerNode *guidedPOPServer, *guidedIMAPServer, *guidedSMTPServer;
+  struct IMAPSetupPreview *activeIMAPPreview, *imapPreviews;
   int setupSMTP;
   Object *BT_POPTEST, *BT_SMTPTEST, *LV_POP3, *LV_IMAP, *LV_SMTP, *RG_SERVER_TABS;
 };
@@ -1933,24 +1974,43 @@ struct MUIP_ThreadFinished { int action, result; void *actionTags; };
 static struct Data *current;
 static Object window;
 static int incomingCalls, smtpCalls, lastType;
+static struct UserIdentityNode *FindUserIdentityByID(const void *list, int id) {
+  (void)list;
+  return current->setupIdentity != NULL && current->setupIdentity->id == id ? current->setupIdentity : NULL;
+}
 #define GETDATA struct Data *data = current
 #define OVERLOAD(name) static int ThreadFinished(struct MUIP_ThreadFinished *msg)
 #define METHOD(name) name
 #define obj NULL
+#define _app(o) ((void)(o), (void *)NULL)
 #define _win(o) (&window)
 #define ENTER() ((void)0)
 #define D(...) ((void)0)
 #define RETURN(x) ((void)(x))
-#define MUI_Request(...) ((void)0)
+#define tr(x) (x)
 #define set(o, attr, val) ((void)(attr), (o)->value = (val))
 #define xget(o, attr) ((void)(attr), (o)->value)
 #define LockMailServer(s) ((void)(s))
 #define UnlockMailServer(s) ((void)(s))
 #define DeleteUserIdentity(i) ((void)(i))
+#define ER_NewError(...) ((void)0)
 #define GetTagData(tag, fallback, tags) ((void)(tag), (void)(fallback), (IPTR)(tags))
 static int IsServerIdentity(struct MailServerNode *s, struct UserIdentityNode *i) {
   return i && i->incomingType == s->type && i->incomingServerID == s->id;
 }
+static int MUI_Request(void *app, void *win, int flags, ...) {
+  (void)app; (void)win; (void)flags; return 1;
+}
+static int StartIMAPSetupMailboxList(Object *object, struct MailServerNode *server) {
+  (void)object;
+  assert(current->guidedIMAPServer == server);
+  current->activeIMAPPreview = calloc(1, sizeof(*current->activeIMAPPreview));
+  assert(current->activeIMAPPreview);
+  current->activeIMAPPreview->server = server;
+  current->activeIMAPPreview->identityID = current->setupIdentity->id;
+  return TRUE;
+}
+static void FreeIMAPSetupPreview(struct IMAPSetupPreview *preview) { free(preview); }
 static int DoMethod(Object *target, int method, ...) {
   va_list args;
   va_start(args, method);
@@ -1971,9 +2031,10 @@ static int DoMethod(Object *target, int method, ...) {
 '''
         main = r'''
 int main(void) {
-  struct MailServerNode imap = {MST_IMAP, 11, 10, "imap"}, pop = {MST_POP3, 12, 1, "pop"},
-                        smtp = {MST_SMTP, 13, 1, "smtp"}, other = {MST_IMAP, 14, 0, "other"};
-  struct UserIdentityNode identity = {MST_IMAP, 11, NULL}, testIdentity = {0, 0, &smtp};
+  struct MailServerNode imap = {MST_IMAP, 11, 10, "imap", 0}, pop = {MST_POP3, 12, 1, "pop", 0},
+                        smtp = {MST_SMTP, 13, 1, "smtp", 0}, other = {MST_IMAP, 14, 0, "other", 0};
+  struct UserIdentityNode identity = {1, MST_IMAP, 11, 0, 0, NULL},
+                          testIdentity = {2, 0, 0, 0, 0, &smtp};
   Object popList = {&pop, 0}, imapList = {&imap, 0}, smtpList = {&smtp, 0},
          tabs = {NULL, 0}, button = {NULL, 0};
   struct Data data = {0};
@@ -1983,17 +2044,32 @@ int main(void) {
   data.RG_SERVER_TABS = &tabs; data.BT_POPTEST = data.BT_SMTPTEST = &button;
   data.setupIdentity = data.guidedIMAPTest = &identity; data.guidedIMAPServer = &imap;
   ThreadFinished(&msg);
-  assert(incomingCalls == 1 && lastType == MST_IMAP && !data.guidedIMAPTest);
+  assert(incomingCalls == 0 && data.guidedIMAPTest == &identity && data.activeIMAPPreview);
+  {
+    struct IMAPMailbox mailbox = {NULL, "Drafts", '/', 0};
+    data.activeIMAPPreview->mailboxes = &mailbox;
+    msg.action = TA_ListIMAPMailboxes;
+    msg.result = TRUE;
+    ThreadFinished(&msg);
+    assert(incomingCalls == 1 && lastType == MST_IMAP && !data.guidedIMAPTest);
+    assert(identity.uploadDraftMail && identity.uploadSentMail && imap.imapUseServerFolders);
+    assert(data.imapPreviews && data.imapPreviews->mailboxes == &mailbox);
+  }
+  msg.action = TA_TestIMAPConnection;
+  data.imapPreviews = NULL;
+  data.activeIMAPPreview = NULL;
+  incomingCalls = 0;
   data.guidedIMAPTest = &identity; data.guidedIMAPServer = &imap;
-  msg.result = FALSE; ThreadFinished(&msg); assert(incomingCalls == 1);
+  msg.result = FALSE; ThreadFinished(&msg); assert(incomingCalls == 0);
+  incomingCalls = 0;
   msg.result = TRUE; data.guidedIMAPTest = &identity; data.guidedIMAPServer = &imap;
-  imapList.selected = &other; ThreadFinished(&msg); assert(incomingCalls == 1);
+  imapList.selected = &other; ThreadFinished(&msg); assert(incomingCalls == 0);
   imapList.selected = &imap; data.guidedIMAPTest = &identity; data.guidedIMAPServer = &imap;
-  window.value = 0; ThreadFinished(&msg); assert(incomingCalls == 1);
+  window.value = 0; ThreadFinished(&msg); assert(incomingCalls == 0);
   window.value = cp_Servers; identity.incomingType = MST_POP3; identity.incomingServerID = 12;
   data.guidedPOPTest = &identity; data.guidedPOPServer = &pop; tabs.value = 1;
   msg.action = TA_ReceiveMails; msg.actionTags = &pop; ThreadFinished(&msg);
-  assert(incomingCalls == 2 && lastType == MST_POP3 && pop.useCount == 0);
+  assert(incomingCalls == 1 && lastType == MST_POP3 && pop.useCount == 0);
   msg.action = TA_SendMails; msg.actionTags = &testIdentity; tabs.value = 2;
   data.setupSMTP = TRUE;
   data.guidedSMTPTest = &identity; data.guidedSMTPServer = &smtp;

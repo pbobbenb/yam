@@ -306,6 +306,7 @@ void BuildIMAPNewMailboxPath(const char *accountDir, const char *mailbox, char d
 BOOL TestIMAPConnection(struct MailServerNode *msn);
 BOOL ListIMAPMailboxes(struct MailServerNode *msn, struct IMAPMailbox **mailboxes);
 void FreeIMAPMailboxes(struct IMAPMailbox *mailboxes);
+const struct IMAPMailbox *FindUniqueIMAPMailbox(const struct IMAPMailbox *mailboxes, enum IMAPMailboxKind kind);
 BOOL PrepareIMAPSentMessage(FILE *source, FILE *destination);
 struct IMAPAppendResult AppendIMAPMessageLiteral(struct Connection *conn, int *commandNumber,
                                                  const char *mailbox, FILE *message);

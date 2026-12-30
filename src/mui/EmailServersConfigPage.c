@@ -63,6 +63,19 @@
 
 #include "Debug.h"
 
+struct IMAPSetupPreview
+{
+  struct IMAPSetupPreview *next;
+  struct MailServerNode *server;
+  int identityID;
+  struct IMAPMailbox *mailboxes;
+  char hostname[SIZE_HOST];
+  char username[SIZE_USERID];
+  char password[SIZE_PASSWORD];
+  unsigned int port;
+  unsigned int securityFlags;
+};
+
 /* CLASSDATA
 struct Data
 {
@@ -81,6 +94,8 @@ struct Data
   struct MailServerNode *guidedPOPServer;
   struct MailServerNode *guidedIMAPServer;
   struct MailServerNode *guidedSMTPServer;
+  struct IMAPSetupPreview *activeIMAPPreview;
+  struct IMAPSetupPreview *imapPreviews;
   struct MailServerNode *pendingSMTPFocus;
   ULONG smtpFocusRetries;
   struct MUI_EventHandlerNode resizeHandler;
@@ -238,6 +253,46 @@ static void RefreshServerInfo(Object *list, Object *identitiesText, Object *port
   set(identitiesText, MUIA_Text_Contents, identityBuffer);
   set(portText, MUIA_Text_Contents, portBuffer);
   set(securityText, MUIA_Text_Contents, security);
+}
+
+static void FreeIMAPSetupPreview(struct IMAPSetupPreview *preview)
+{
+  if(preview != NULL)
+  {
+    FreeIMAPMailboxes(preview->mailboxes);
+    free(preview);
+  }
+}
+
+static void ClearIMAPSetupPreviews(struct Data *data)
+{
+  struct IMAPSetupPreview *preview = data->imapPreviews;
+
+  if(data->activeIMAPPreview != NULL &&
+     (data->activeIMAPPreview->server == NULL || data->activeIMAPPreview->server->useCount == 0))
+  {
+    FreeIMAPSetupPreview(data->activeIMAPPreview);
+    data->activeIMAPPreview = NULL;
+  }
+  while(preview != NULL)
+  {
+    struct IMAPSetupPreview *next = preview->next;
+    FreeIMAPSetupPreview(preview);
+    preview = next;
+  }
+  data->imapPreviews = NULL;
+}
+
+static BOOL IMAPSetupPreviewMatches(const struct IMAPSetupPreview *preview)
+{
+  const struct MailServerNode *server = preview->server;
+
+  return server != NULL && server->hostname[0] != '\0' &&
+         strcmp(server->hostname, preview->hostname) == 0 &&
+         strcmp(server->username, preview->username) == 0 &&
+         strcmp(server->password, preview->password) == 0 &&
+         server->port == preview->port &&
+         (server->flags & (MSF_SEC_TLS | MSF_SEC_SSL)) == preview->securityFlags;
 }
 
 /* Overloaded Methods */
@@ -880,6 +935,8 @@ OVERLOAD(OM_NEW)
     data->guidedPOPServer =         NULL;
     data->guidedIMAPServer =        NULL;
     data->guidedSMTPServer =        NULL;
+    data->activeIMAPPreview =       NULL;
+    data->imapPreviews =            NULL;
     data->pendingSMTPFocus =        NULL;
     data->smtpFocusRetries =        0;
     set(BT_POP3_APPLY, MUIA_HorizWeight, 0);
@@ -1168,6 +1225,7 @@ OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
   data->guidedPOPServer = NULL;
   data->guidedIMAPServer = NULL;
   data->guidedSMTPServer = NULL;
+  ClearIMAPSetupPreviews(data);
   set(data->GR_SMTP_SETUP, MUIA_ShowMe, FALSE);
 
   // clear the lists first
@@ -1555,6 +1613,50 @@ OVERLOAD(MUIM_ConfigPage_GUIToConfig)
   return 0;
 }
 
+static BOOL StartIMAPSetupMailboxList(Object *obj, struct MailServerNode *server)
+{
+  GETDATA;
+  struct IMAPSetupPreview *preview;
+
+  if(data->activeIMAPPreview != NULL || data->guidedIMAPTest == NULL ||
+     data->guidedIMAPServer != server || !IsServerIdentity(server, data->setupIdentity))
+    return FALSE;
+
+  if((preview = calloc(1, sizeof(*preview))) == NULL)
+  {
+    E(DBF_GUI, "could not allocate IMAP setup preview");
+    return FALSE;
+  }
+
+  preview->server = server;
+  preview->identityID = data->setupIdentity->id;
+  strlcpy(preview->hostname, server->hostname, sizeof(preview->hostname));
+  strlcpy(preview->username, server->username, sizeof(preview->username));
+  strlcpy(preview->password, server->password, sizeof(preview->password));
+  preview->port = server->port;
+  preview->securityFlags = server->flags & (MSF_SEC_TLS | MSF_SEC_SSL);
+  data->activeIMAPPreview = preview;
+
+  LockMailServer(server);
+  server->useCount++;
+  UnlockMailServer(server);
+
+  if(DoAction(obj, TA_ListIMAPMailboxes,
+      TT_ListIMAPMailboxes_MailServer, server,
+      TT_ListIMAPMailboxes_Result, &preview->mailboxes,
+      TAG_DONE) == FALSE)
+  {
+    LockMailServer(server);
+    server->useCount--;
+    UnlockMailServer(server);
+    data->activeIMAPPreview = NULL;
+    FreeIMAPSetupPreview(preview);
+    return FALSE;
+  }
+  DoMethod(obj, METHOD(IMAPToGUI));
+  return TRUE;
+}
+
 ///
 /// OVERLOAD(MUIM_ThreadFinished)
 OVERLOAD(MUIM_ThreadFinished)
@@ -1603,10 +1705,15 @@ OVERLOAD(MUIM_ThreadFinished)
     case TA_TestIMAPConnection:
     {
       struct MailServerNode *msn = (struct MailServerNode *)GetTagData(TT_TestIMAPConnection_MailServer, (IPTR)NULL, tf->actionTags);
+      BOOL guided;
 
       MUI_Request(_app(obj), _win(obj), MUIF_NONE, tr(MSG_CO_IMAP_CONNECTION_TITLE), tr(MSG_OkayReq),
                   (tf->result == TRUE) ? tr(MSG_CO_IMAP_CONNECTION_SUCCESS) : tr(MSG_CO_IMAP_CONNECTION_FAILURE), msn->hostname);
 
+      guided = tf->result == TRUE && data->guidedIMAPServer == msn && data->guidedIMAPTest != NULL &&
+               data->guidedIMAPTest == data->setupIdentity && !data->setupSMTP &&
+               xget(_win(obj), MUIA_ConfigWindow_VisiblePage) == cp_Servers &&
+               xget(data->RG_SERVER_TABS, MUIA_Group_ActivePage) == 0;
       LockMailServer(msn);
       msn->useCount--;
       UnlockMailServer(msn);
@@ -1616,16 +1723,89 @@ OVERLOAD(MUIM_ThreadFinished)
         (long)(data->guidedIMAPTest != NULL && data->guidedIMAPTest == data->setupIdentity),
         (long)data->setupSMTP, (long)xget(_win(obj), MUIA_ConfigWindow_VisiblePage),
         (long)xget(data->RG_SERVER_TABS, MUIA_Group_ActivePage));
-      if(tf->result == TRUE && data->guidedIMAPServer == msn && data->guidedIMAPTest != NULL &&
-         data->guidedIMAPTest == data->setupIdentity && !data->setupSMTP &&
-         xget(_win(obj), MUIA_ConfigWindow_VisiblePage) == cp_Servers &&
-         xget(data->RG_SERVER_TABS, MUIA_Group_ActivePage) == 0)
+      if(guided == TRUE)
       {
         struct MailServerNode *selected = NULL;
         DoMethod(data->LV_IMAP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &selected);
+        if(selected == msn && IsServerIdentity(msn, data->setupIdentity) &&
+           StartIMAPSetupMailboxList(obj, msn) == TRUE)
+          break;
+
         if(selected == msn && IsServerIdentity(msn, data->setupIdentity))
+        {
+          ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), msn->hostname);
+          DoMethod(obj, METHOD(ApplyIncomingSetup), MST_IMAP, TRUE);
+        }
+      }
+      if(data->guidedIMAPServer == msn)
+      {
+        data->guidedIMAPTest = NULL;
+        data->guidedIMAPServer = NULL;
+      }
+    }
+    break;
+
+    case TA_ListIMAPMailboxes:
+    {
+      struct MailServerNode *msn = (struct MailServerNode *)GetTagData(TT_ListIMAPMailboxes_MailServer, (IPTR)NULL, tf->actionTags);
+      struct IMAPSetupPreview *preview = data->activeIMAPPreview;
+      struct UserIdentityNode *identity = preview != NULL ?
+        FindUserIdentityByID(&CE->userIdentityList, preview->identityID) : NULL;
+      BOOL guided = preview != NULL && preview->server == msn &&
+                    identity != NULL && identity == data->setupIdentity &&
+                    data->guidedIMAPServer == msn && data->guidedIMAPTest == identity &&
+                    !data->setupSMTP &&
+                    xget(_win(obj), MUIA_ConfigWindow_VisiblePage) == cp_Servers &&
+                    xget(data->RG_SERVER_TABS, MUIA_Group_ActivePage) == 0;
+
+      LockMailServer(msn);
+      msn->useCount--;
+      UnlockMailServer(msn);
+      DoMethod(obj, METHOD(IMAPToGUI));
+
+      if(guided == TRUE && tf->result == TRUE)
+      {
+        BOOL uploadDrafts;
+        BOOL uploadSent;
+        BOOL useServerFolders;
+
+        uploadDrafts = MUI_Request(_app(obj), _win(obj), MUIF_NONE, NULL, tr(MSG_YesNoReq2),
+                                  tr(MSG_CO_IDENTITY_UPLOADDRAFTMAIL)) != 0;
+        uploadSent = MUI_Request(_app(obj), _win(obj), MUIF_NONE, NULL, tr(MSG_YesNoReq2),
+                                 tr(MSG_CO_IDENTITY_UPLOADSENTMAIL)) != 0;
+        useServerFolders = MUI_Request(_app(obj), _win(obj), MUIF_NONE, NULL, tr(MSG_YesNoReq2),
+                                      tr(MSG_CO_IMAP_USE_SERVER_FOLDERS)) != 0;
+        identity->uploadDraftMail = uploadDrafts;
+        identity->uploadSentMail = uploadSent;
+        preview->server->imapUseServerFolders = useServerFolders;
+        if(uploadDrafts || uploadSent || useServerFolders)
+        {
+          preview->next = data->imapPreviews;
+          data->imapPreviews = preview;
+          data->activeIMAPPreview = NULL;
+        }
+        else
+        {
+          data->activeIMAPPreview = NULL;
+          FreeIMAPSetupPreview(preview);
+        }
+
+        DoMethod(obj, METHOD(IMAPToGUI));
+        DoMethod(obj, METHOD(ApplyIncomingSetup), MST_IMAP, TRUE);
+      }
+      else
+      {
+        if(guided == TRUE)
+          ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), msn->hostname);
+        if(preview != NULL && preview->server == msn)
+        {
+          data->activeIMAPPreview = NULL;
+          FreeIMAPSetupPreview(preview);
+        }
+        if(guided == TRUE)
           DoMethod(obj, METHOD(ApplyIncomingSetup), MST_IMAP, TRUE);
       }
+
       if(data->guidedIMAPServer == msn)
       {
         data->guidedIMAPTest = NULL;
@@ -2455,6 +2635,108 @@ static void EnsureIMAPServerID(struct MailServerNode *msn)
   }
 
   LEAVE();
+}
+
+static int FindIMAPSetupFolderID(const struct MailServerNode *server, const char *mailbox)
+{
+  struct Folder *folder;
+  char path[SIZE_PATHFILE], name[SIZE_NAME];
+
+  BuildIMAPFolderNames(server, mailbox, path, sizeof(path), name, sizeof(name));
+  folder = FO_GetFolderByPath(path, NULL);
+  return folder != NULL ? folder->ID : 0;
+}
+
+///
+/// DECLARE(CommitIMAPPreviews)
+DECLARE(CommitIMAPPreviews)
+{
+  GETDATA;
+  struct IMAPSetupPreview *preview;
+
+  for(preview = data->imapPreviews; preview != NULL; preview = preview->next)
+  {
+    struct MailServerNode *server = NULL;
+    struct MailServerNode *candidate;
+    struct IMAPMailbox *mailbox;
+    struct UserIdentityNode *identity = FindUserIdentityByID(&CE->userIdentityList, preview->identityID);
+
+    IterateList(&CE->imapServerList, struct MailServerNode *, candidate)
+    {
+      if(candidate == preview->server)
+      {
+        server = candidate;
+        break;
+      }
+    }
+
+    if(server == NULL)
+      continue;
+    if(!IMAPSetupPreviewMatches(preview))
+    {
+      ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), server->hostname);
+      continue;
+    }
+
+    EnsureIMAPServerID(server);
+    for(mailbox = preview->mailboxes; mailbox != NULL; mailbox = mailbox->next)
+    {
+      if(DoMethod(G->App, MUIM_YAMApplication_EnsureIMAPFolder, server, mailbox->name,
+                  (IPTR)mailbox->delimiter, (IPTR)mailbox->sortOrder) == 0)
+      {
+        ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), server->hostname);
+        return FALSE;
+      }
+    }
+
+    if(server->imapUseServerFolders == TRUE)
+    {
+      const struct IMAPMailbox *special;
+
+      special = FindUniqueIMAPMailbox(preview->mailboxes, IMAP_MAILBOX_TRASH);
+      server->imapTrashFolderID = special != NULL ? FindIMAPSetupFolderID(server, special->name) : 0;
+      special = FindUniqueIMAPMailbox(preview->mailboxes, IMAP_MAILBOX_JUNK);
+      server->imapJunkFolderID = special != NULL ? FindIMAPSetupFolderID(server, special->name) : 0;
+      special = FindUniqueIMAPMailbox(preview->mailboxes, IMAP_MAILBOX_ARCHIVE);
+      server->imapArchiveFolderID = special != NULL ? FindIMAPSetupFolderID(server, special->name) : 0;
+    }
+
+    if(identity != NULL && identity->incomingType == MST_IMAP &&
+       identity->incomingServerID == server->id)
+    {
+      const struct IMAPMailbox *special;
+
+      if(identity->uploadDraftMail == TRUE)
+      {
+        special = FindUniqueIMAPMailbox(preview->mailboxes, IMAP_MAILBOX_DRAFTS);
+        identity->draftFolderID = special != NULL ? FindIMAPSetupFolderID(server, special->name) : 0;
+      }
+      if(identity->uploadSentMail == TRUE)
+      {
+        struct Folder *folder;
+
+        special = FindUniqueIMAPMailbox(preview->mailboxes, IMAP_MAILBOX_SENT);
+        identity->sentFolderID = special != NULL ? FindIMAPSetupFolderID(server, special->name) : 0;
+        if((folder = FindFolderByID(G->folders, identity->sentFolderID)) != NULL)
+          strlcpy(identity->sentFolderName, folder->Name, sizeof(identity->sentFolderName));
+        else
+          identity->sentFolderName[0] = '\0';
+      }
+    }
+  }
+
+  ClearIMAPSetupPreviews(data);
+  return TRUE;
+}
+
+///
+/// DECLARE(DiscardIMAPPreviews)
+DECLARE(DiscardIMAPPreviews)
+{
+  GETDATA;
+
+  ClearIMAPSetupPreviews(data);
+  return 0;
 }
 
 ///

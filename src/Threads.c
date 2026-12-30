@@ -357,6 +357,14 @@ static LONG DoThreadMessage(struct ThreadMessage *msg)
     }
     break;
 
+    case TA_ListIMAPMailboxes:
+    {
+      result = ListIMAPMailboxes(
+        (struct MailServerNode *)GetTagData(TT_ListIMAPMailboxes_MailServer, (IPTR)NULL, msg->actionTags),
+        (struct IMAPMailbox **)GetTagData(TT_ListIMAPMailboxes_Result, (IPTR)NULL, msg->actionTags));
+    }
+    break;
+
     case TA_SyncIMAPMailboxes:
     {
       struct MailServerNode *msn = (struct MailServerNode *)GetTagData(TT_SyncIMAPMailboxes_MailServer, (IPTR)NULL, msg->actionTags);

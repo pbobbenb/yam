@@ -6832,6 +6832,24 @@ void FreeIMAPMailboxes(struct IMAPMailbox *mailboxes)
 }
 
 ///
+const struct IMAPMailbox *FindUniqueIMAPMailbox(const struct IMAPMailbox *mailboxes, enum IMAPMailboxKind kind)
+{
+  const struct IMAPMailbox *found = NULL;
+
+  while(mailboxes != NULL)
+  {
+    if(mailboxes->sortOrder == (int)kind)
+    {
+      if(found != NULL)
+        return NULL;
+      found = mailboxes;
+    }
+    mailboxes = mailboxes->next;
+  }
+  return found;
+}
+
+///
 // List mailboxes without creating local folders or downloading messages.
 BOOL ListIMAPMailboxes(struct MailServerNode *msn, struct IMAPMailbox **mailboxes)
 {
