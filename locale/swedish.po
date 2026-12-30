@@ -11980,3 +11980,7 @@ msgid ""
 msgstr ""
 "Vilka av dessa alternativ vill du\n"
 "aktivera för det här IMAP-kontot?"
+
+msgctxt "MSG_CO_IMAP_SETUP_TEST_HINT (2655//)"
+msgid "Start here >"
+msgstr "Börja här >"

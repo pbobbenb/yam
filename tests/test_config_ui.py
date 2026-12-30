@@ -11,6 +11,74 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class ConfigUITest(unittest.TestCase):
+    def test_imap_test_hint_tracks_guided_account(self):
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
+        start = source.index("\nDECLARE(RefreshIncomingSetup)\n") + 1
+        end = source.index("\n///", start)
+        code = source[start:end]
+        imap = source[source.index("// IMAP account settings"):
+                      source.index("// Receive MailServer List (POP3)")]
+        self.assertRegex(imap, r"(?s)GR_IMAP_TEST_HINT = HGroup,.*?MSG_CO_IMAP_SETUP_TEST_HINT.*?"
+                               r"BT_IMAPTEST = MakeButton")
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+typedef struct MailServerNode { int id, useCount; } Server;
+typedef struct Identity { int serverID; } Identity;
+typedef struct Object { int visible, disabled; Server *server; } Object;
+struct Data {
+  Object *LV_POP3, *LV_IMAP, *GR_POP3_SETUP, *GR_IMAP_SETUP, *GR_IMAP_TEST_HINT;
+  Object *BT_POP3_APPLY, *BT_IMAP_APPLY;
+  Identity *setupIdentity;
+  int setupSMTP;
+};
+static struct Data *current;
+#define GETDATA struct Data *data = current
+#define DECLARE(name) static int name(void)
+#define MUIM_NList_GetEntry 1
+#define MUIV_NList_GetEntry_Active 0
+#define MUIA_ShowMe 2
+#define MUIA_Disabled 3
+static void DoMethod(Object *list, int method, int index, Server **server) {
+  (void)method; (void)index; *server = list->server;
+}
+static void set(Object *obj, int attr, int value) {
+  if(attr == MUIA_ShowMe) obj->visible = value;
+  else obj->disabled = value;
+}
+static int IsServerIdentity(Server *s, Identity *i) { return s->id == i->serverID; }
+'''
+        main = r'''
+int main(void) {
+  Server imap = {1, 0}, other = {2, 0};
+  Identity identity = {1};
+  Object popList = {0}, imapList = {0}, popSetup = {0}, imapSetup = {0};
+  Object hint = {0}, popApply = {0}, imapApply = {0};
+  struct Data data = {&popList, &imapList, &popSetup, &imapSetup, &hint,
+                      &popApply, &imapApply, NULL, 0};
+  current = &data; imapList.server = &imap;
+  RefreshIncomingSetup(); assert(!hint.visible);
+  data.setupIdentity = &identity;
+  RefreshIncomingSetup(); assert(hint.visible && !imapApply.disabled);
+  imapList.server = &other;
+  RefreshIncomingSetup(); assert(!hint.visible && imapApply.disabled);
+  imapList.server = NULL;
+  RefreshIncomingSetup(); assert(!hint.visible);
+  imapList.server = &imap; data.setupSMTP = 1;
+  RefreshIncomingSetup(); assert(!hint.visible);
+  data.setupSMTP = 0; data.setupIdentity = NULL;
+  RefreshIncomingSetup(); assert(!hint.visible);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "setup-hint.c"
+            executable = pathlib.Path(tmp) / "setup-hint"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_imap_server_folder_autofill_preserves_choices_and_handles_ambiguity(self):
         source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         start = source.index("static int FindAutomaticIMAPSpecialFolder(")

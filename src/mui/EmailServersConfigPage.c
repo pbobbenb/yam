@@ -86,6 +86,7 @@ struct Data
   Object *BT_SMTP_APPLY;
   Object *GR_POP3_SETUP;
   Object *GR_IMAP_SETUP;
+  Object *GR_IMAP_TEST_HINT;
   Object *GR_SMTP_SETUP;
   struct UserIdentityNode *setupIdentity;
   BOOL setupSMTP;
@@ -311,6 +312,7 @@ OVERLOAD(OM_NEW)
   Object *BT_IMAP_APPLY;
   Object *GR_POP3_SETUP;
   Object *GR_IMAP_SETUP;
+  Object *GR_IMAP_TEST_HINT;
   Object *GR_SMTP_SETUP;
   Object *BT_SMTP_APPLY;
   Object *GR_POP3_VIRTROOT;
@@ -522,6 +524,10 @@ OVERLOAD(OM_NEW)
                   Child, VGroup,
                     Child, HGroup,
                       Child, HSpace(0),
+                      Child, GR_IMAP_TEST_HINT = HGroup,
+                        MUIA_ShowMe, FALSE,
+                        Child, LLabel(tr(MSG_CO_IMAP_SETUP_TEST_HINT)),
+                      End,
                       Child, BT_IMAPTEST = MakeButton(tr(MSG_CO_POP3_TEST_CONNECTION_SETTINGS)),
                       Child, GR_IMAP_SETUP = HGroup,
                         MUIA_ShowMe, FALSE,
@@ -927,6 +933,7 @@ OVERLOAD(OM_NEW)
     data->BT_SMTP_APPLY =             BT_SMTP_APPLY;
     data->GR_POP3_SETUP =             GR_POP3_SETUP;
     data->GR_IMAP_SETUP =             GR_IMAP_SETUP;
+    data->GR_IMAP_TEST_HINT =         GR_IMAP_TEST_HINT;
     data->GR_SMTP_SETUP =             GR_SMTP_SETUP;
     data->setupIdentity =           NULL;
     data->setupSMTP =               FALSE;
@@ -1348,6 +1355,8 @@ DECLARE(RefreshIncomingSetup)
   DoMethod(data->LV_IMAP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &imap);
   set(data->GR_POP3_SETUP, MUIA_ShowMe, data->setupIdentity != NULL && !data->setupSMTP);
   set(data->GR_IMAP_SETUP, MUIA_ShowMe, data->setupIdentity != NULL && !data->setupSMTP);
+  set(data->GR_IMAP_TEST_HINT, MUIA_ShowMe, data->setupIdentity != NULL && !data->setupSMTP &&
+                                             imap != NULL && IsServerIdentity(imap, data->setupIdentity));
   set(data->BT_POP3_APPLY, MUIA_Disabled, data->setupIdentity == NULL || data->setupSMTP ||
                                         pop == NULL || pop->useCount > 0 || !IsServerIdentity(pop, data->setupIdentity));
   set(data->BT_IMAP_APPLY, MUIA_Disabled, data->setupIdentity == NULL || data->setupSMTP ||
