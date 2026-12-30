@@ -1604,6 +1604,22 @@ DECLARE(ChangeSenderInfoMode) // enum SInfoMode simode
 }
 
 ///
+/// DECLARE(UpdateTextSettingsMenu)
+DECLARE(UpdateTextSettingsMenu)
+{
+  GETDATA;
+
+  ENTER();
+
+  set(data->MI_TCOLOR, MUIA_Menuitem_Checked, C->UseTextColorsRead);
+  set(data->MI_TSTYLE, MUIA_Menuitem_Checked, C->UseTextStylesRead);
+  set(data->MI_FFONT, MUIA_Menuitem_Checked, C->FixedFontEdit);
+
+  RETURN(0);
+  return 0;
+}
+
+///
 /// DECLARE(StyleOptionsChanged)
 DECLARE(StyleOptionsChanged)
 {

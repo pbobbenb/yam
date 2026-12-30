@@ -1968,6 +1968,33 @@ DECLARE(ChangeSenderInfoMode) // enum SInfoMode simode
   return 0;
 }
 ///
+/// DECLARE(UpdateTextSettings)
+// apply changed text/color settings without having to restart YAM
+DECLARE(UpdateTextSettings)
+{
+  GETDATA;
+  struct ReadMailData *rmData = data->readMailData;
+
+  ENTER();
+
+  rmData->useTextcolors = C->UseTextColorsRead;
+  rmData->useTextstyles = C->UseTextStylesRead;
+  rmData->useFixedFont = C->FixedFontEdit;
+
+  // keep the read window's menu in sync
+  if(rmData->readWindow != NULL)
+    DoMethod(rmData->readWindow, MUIM_ReadWindow_UpdateTextSettingsMenu);
+
+  DoMethod(data->mailTextObject, MUIM_MailTextEdit_UpdateColors);
+
+  // render the text again with the new settings
+  if(rmData->mail != NULL)
+    DoMethod(obj, METHOD(ReadMail), rmData->mail, MUIF_ReadMailGroup_ReadMail_UpdateOnly|MUIF_ReadMailGroup_ReadMail_UpdateTextOnly);
+
+  RETURN(0);
+  return 0;
+}
+///
 /// DECLARE(DoEditAction)
 DECLARE(DoEditAction) // enum EditAction editAction, ULONG flags
 {

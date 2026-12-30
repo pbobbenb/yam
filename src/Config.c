@@ -3152,6 +3152,7 @@ void ValidateConfig(struct Config *co, BOOL update, BOOL saveChanges, BOOL check
   BOOL updateWriteWindows = FALSE;
   BOOL updateHeaderMode = FALSE;
   BOOL updateSenderInfo = FALSE;
+  BOOL updateTextSettings = FALSE;
   BOOL updateMenuShortcuts = FALSE;
   Object *refWindow;
   struct UserIdentityNode *firstIdentity;
@@ -3714,6 +3715,7 @@ void ValidateConfig(struct Config *co, BOOL update, BOOL saveChanges, BOOL check
       // open read windows need to be updated, too
       updateHeaderMode = TRUE;
       updateSenderInfo = TRUE;
+      updateTextSettings = TRUE;
     }
 
     if(visited[cp_Write] == TRUE || updateAll == TRUE)
@@ -3814,12 +3816,16 @@ void ValidateConfig(struct Config *co, BOOL update, BOOL saveChanges, BOOL check
     SaveConfig(co, G->CO_PrefsFile, TRUE);
 
   // update possibly open read windows
-  if(updateReadWindows == TRUE || updateHeaderMode == TRUE || updateSenderInfo == TRUE || updateMenuShortcuts == TRUE)
+  if(updateReadWindows == TRUE || updateHeaderMode == TRUE || updateSenderInfo == TRUE || updateTextSettings == TRUE || updateMenuShortcuts == TRUE)
   {
     struct ReadMailData *rmData;
 
     IterateList(&G->readMailDataList, struct ReadMailData *, rmData)
     {
+      // an empty read pane has to pick up the new colors, too
+      if(updateTextSettings == TRUE && rmData->readMailGroup != NULL)
+        DoMethod(_app(rmData->readMailGroup), MUIM_Application_PushMethod, rmData->readMailGroup, 1, MUIM_ReadMailGroup_UpdateTextSettings);
+
       if(rmData->mail != NULL)
       {
         // we use PushMethod for the case the read window modifies we list we are currently walking through

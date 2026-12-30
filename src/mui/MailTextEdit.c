@@ -70,6 +70,59 @@ struct Data
 */
 
 /* Private Function */
+/// ObtainPens()
+static void ObtainPens(Object *obj, struct Data *data)
+{
+  ENTER();
+
+  // allocate all pens
+  data->pens[0] = MUI_ObtainPen(muiRenderInfo(obj), &C->ColoredText, 0);
+  data->pens[1] = MUI_ObtainPen(muiRenderInfo(obj), &C->Color1stLevel, 0);
+  data->pens[2] = MUI_ObtainPen(muiRenderInfo(obj), &C->Color2ndLevel, 0);
+  data->pens[3] = MUI_ObtainPen(muiRenderInfo(obj), &C->Color3rdLevel, 0);
+  data->pens[4] = MUI_ObtainPen(muiRenderInfo(obj), &C->Color4thLevel, 0);
+  data->pens[5] = MUI_ObtainPen(muiRenderInfo(obj), &C->ColorURL, 0);
+  data->pens[6] = MUI_ObtainPen(muiRenderInfo(obj), &C->ColorSignature, 0);
+
+  // fill the colormap, all pens allocated by MUI_ObtainPen() must be converted
+  // to true pens by the MUIPEN() macro as all versions of TextEditor.mcc up to
+  // 15.39 did not do this. Applying MUIPEN() twice causes no harm.
+  data->colorMap[ 6] = MUIPEN(data->pens[0]);
+  data->colorMap[ 7] = MUIPEN(data->pens[1]);
+  data->colorMap[ 8] = MUIPEN(data->pens[2]);
+  data->colorMap[ 9] = MUIPEN(data->pens[3]);
+  data->colorMap[10] = MUIPEN(data->pens[4]);
+  data->colorMap[11] = MUIPEN(data->pens[5]);
+  data->colorMap[12] = MUIPEN(data->pens[6]);
+
+  // set the colormap
+  set(obj, MUIA_TextEditor_ColorMap, data->colorMap);
+
+  LEAVE();
+}
+
+///
+/// ReleasePens()
+static void ReleasePens(Object *obj, struct Data *data)
+{
+  size_t i;
+
+  ENTER();
+
+  // unset the colormap
+  set(obj, MUIA_TextEditor_ColorMap, NULL);
+
+  // release all pens of our own colorMap
+  for(i = 0; i < ARRAY_SIZE(data->pens); i++)
+  {
+    MUI_ReleasePen(muiRenderInfo(obj), data->pens[i]);
+    data->pens[i] = -1;
+  }
+
+  LEAVE();
+}
+
+///
 /// InsertAddressTreeNode() rec
 static void InsertAddressTreeNode(Object *obj, Object *addrObj, struct MUI_NListtree_TreeNode *tn, int i)
 {
@@ -300,28 +353,7 @@ OVERLOAD(MUIM_Setup)
     DoMethod(_win(obj), MUIM_Window_AddEventHandler, &data->ehnode);
     data->eventHandlerAdded = TRUE;
 
-    // allocate all pens
-    data->pens[0] = MUI_ObtainPen(muiRenderInfo(obj), &C->ColoredText, 0);
-    data->pens[1] = MUI_ObtainPen(muiRenderInfo(obj), &C->Color1stLevel, 0);
-    data->pens[2] = MUI_ObtainPen(muiRenderInfo(obj), &C->Color2ndLevel, 0);
-    data->pens[3] = MUI_ObtainPen(muiRenderInfo(obj), &C->Color3rdLevel, 0);
-    data->pens[4] = MUI_ObtainPen(muiRenderInfo(obj), &C->Color4thLevel, 0);
-    data->pens[5] = MUI_ObtainPen(muiRenderInfo(obj), &C->ColorURL, 0);
-    data->pens[6] = MUI_ObtainPen(muiRenderInfo(obj), &C->ColorSignature, 0);
-
-    // fill the colormap, all pens allocated by MUI_ObtainPen() must be converted
-    // to true pens by the MUIPEN() macro as all versions of TextEditor.mcc up to
-    // 15.39 did not do this. Applying MUIPEN() twice causes no harm.
-    data->colorMap[ 6] = MUIPEN(data->pens[0]);
-    data->colorMap[ 7] = MUIPEN(data->pens[1]);
-    data->colorMap[ 8] = MUIPEN(data->pens[2]);
-    data->colorMap[ 9] = MUIPEN(data->pens[3]);
-    data->colorMap[10] = MUIPEN(data->pens[4]);
-    data->colorMap[11] = MUIPEN(data->pens[5]);
-    data->colorMap[12] = MUIPEN(data->pens[6]);
-
-    // set the colormap
-    set(obj, MUIA_TextEditor_ColorMap, data->colorMap);
+    ObtainPens(obj, data);
   }
 
   RETURN(result);
@@ -335,7 +367,6 @@ OVERLOAD(MUIM_Cleanup)
 {
   GETDATA;
   IPTR result;
-  size_t i;
 
   ENTER();
 
@@ -345,15 +376,7 @@ OVERLOAD(MUIM_Cleanup)
     data->eventHandlerAdded = FALSE;
   }
 
-  // unset the colormap
-  set(obj, MUIA_TextEditor_ColorMap, NULL);
-
-  // release all pens of our own colorMap
-  for(i = 0; i < ARRAY_SIZE(data->pens); i++)
-  {
-    MUI_ReleasePen(muiRenderInfo(obj), data->pens[i]);
-    data->pens[i] = -1;
-  }
+  ReleasePens(obj, data);
 
   result = DoSuperMethodA(cl, obj, msg);
 
@@ -443,6 +466,27 @@ OVERLOAD(MUIM_TextEditor_HandleError)
 /* Private Functions */
 
 /* Public Methods */
+/// DECLARE(UpdateColors)
+// re-obtain the pens after the color configuration has been changed, the
+// caller has to set the contents again to get them redrawn
+DECLARE(UpdateColors)
+{
+  GETDATA;
+
+  ENTER();
+
+  // without a setup object MUIM_Setup will pick up the new colors later
+  if(data->eventHandlerAdded == TRUE)
+  {
+    ReleasePens(obj, data);
+    ObtainPens(obj, data);
+  }
+
+  RETURN(0);
+  return 0;
+}
+
+///
 /// DECLARE(LoadFromFile)
 //  Loads a text from a file
 DECLARE(LoadFromFile) // const char *file, struct codeset *srcCodeset, ULONG flags
