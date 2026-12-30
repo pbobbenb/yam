@@ -24,6 +24,83 @@ def run_c(source):
 
 
 class IMAPDiscoveryTest(unittest.TestCase):
+    def test_setup_preview_starts_with_passed_class_data(self):
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
+        preview = section(source, "struct IMAPSetupPreview\n", "/* CLASSDATA")
+        matches = section(source, "static BOOL IMAPSetupPreviewMatches(",
+                          "/* Overloaded Methods */")
+        start = section(source, "static BOOL StartIMAPSetupMailboxList(",
+                        "/// OVERLOAD(MUIM_ThreadFinished)")
+        harness = r'''
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+typedef int BOOL;
+typedef void Object;
+#define TRUE 1
+#define FALSE 0
+#define SIZE_HOST 32
+#define SIZE_USERID 32
+#define SIZE_PASSWORD 32
+#define MSF_SEC_TLS 1u
+#define MSF_SEC_SSL 2u
+#define TA_ListIMAPMailboxes 1
+#define TT_ListIMAPMailboxes_MailServer 2
+#define TT_ListIMAPMailboxes_Result 3
+#define TAG_DONE 0
+#define METHOD(x) 1
+#define GETDATA struct Data *data = INST_DATA(cl, obj)
+#define E(...) ((void)0)
+#define LockMailServer(s) ((void)(s))
+#define UnlockMailServer(s) ((void)(s))
+struct MailServerNode {
+  int id, port, useCount;
+  unsigned int flags;
+  char hostname[SIZE_HOST], username[SIZE_USERID], password[SIZE_PASSWORD];
+};
+struct UserIdentityNode { int id; };
+struct IMAPMailbox;
+'''
+        stubs = r'''
+struct Data {
+  struct IMAPSetupPreview *activeIMAPPreview;
+  struct UserIdentityNode *guidedIMAPTest, *setupIdentity;
+  struct MailServerNode *guidedIMAPServer;
+};
+static int action_ok = 1;
+static size_t strlcpy(char *dest, const char *src, size_t size) {
+  size_t len = strlen(src);
+  if(size) { size_t n = len < size - 1 ? len : size - 1; memcpy(dest, src, n); dest[n] = 0; }
+  return len;
+}
+static BOOL IsServerIdentity(struct MailServerNode *server, struct UserIdentityNode *identity) {
+  return server != NULL && identity != NULL;
+}
+static void FreeIMAPSetupPreview(struct IMAPSetupPreview *preview) { free(preview); }
+static int DoAction(Object *obj, int action, ...) { (void)obj; (void)action; return action_ok; }
+static int DoMethod(Object *obj, int method) { (void)obj; (void)method; return 0; }
+'''
+        main = r'''
+int main(void) {
+  struct MailServerNode server = { 7, 993, 0, MSF_SEC_SSL, "host", "user", "pass" };
+  struct UserIdentityNode identity = { 8 };
+  struct Data data = { NULL, &identity, &identity, &server };
+  assert(StartIMAPSetupMailboxList(NULL, &data, &server));
+  assert(data.activeIMAPPreview && server.useCount == 1);
+  assert(IMAPSetupPreviewMatches(data.activeIMAPPreview));
+  server.port = 143;
+  assert(!IMAPSetupPreviewMatches(data.activeIMAPPreview));
+  free(data.activeIMAPPreview);
+  data.activeIMAPPreview = NULL;
+  server.useCount = 0;
+  action_ok = 0;
+  assert(!StartIMAPSetupMailboxList(NULL, &data, &server));
+  assert(data.activeIMAPPreview == NULL && server.useCount == 0);
+  return 0;
+}
+'''
+        run_c(harness + preview + stubs + matches + start + main)
+
     def test_preview_thread_passes_edited_server_and_result_to_listing(self):
         source = (ROOT / "src/Threads.c").read_text()
         code = section(source, "    case TA_ListIMAPMailboxes:",

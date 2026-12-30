@@ -2001,8 +2001,9 @@ static int IsServerIdentity(struct MailServerNode *s, struct UserIdentityNode *i
 static int MUI_Request(void *app, void *win, int flags, ...) {
   (void)app; (void)win; (void)flags; return 1;
 }
-static int StartIMAPSetupMailboxList(Object *object, struct MailServerNode *server) {
+static int StartIMAPSetupMailboxList(Object *object, struct Data *data, struct MailServerNode *server) {
   (void)object;
+  assert(data == current);
   assert(current->guidedIMAPServer == server);
   current->activeIMAPPreview = calloc(1, sizeof(*current->activeIMAPPreview));
   assert(current->activeIMAPPreview);

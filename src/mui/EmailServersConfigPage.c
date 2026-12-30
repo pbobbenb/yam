@@ -49,6 +49,7 @@
 #include "mui/ConfigPageList.h"
 #include "mui/ConfigWindow.h"
 #include "mui/FolderRequestPopup.h"
+#include "mui/YAMApplication.h"
 
 #include "Config.h"
 #include "FolderList.h"
@@ -72,7 +73,7 @@ struct IMAPSetupPreview
   char hostname[SIZE_HOST];
   char username[SIZE_USERID];
   char password[SIZE_PASSWORD];
-  unsigned int port;
+  int port;
   unsigned int securityFlags;
 };
 
@@ -1613,9 +1614,8 @@ OVERLOAD(MUIM_ConfigPage_GUIToConfig)
   return 0;
 }
 
-static BOOL StartIMAPSetupMailboxList(Object *obj, struct MailServerNode *server)
+static BOOL StartIMAPSetupMailboxList(Object *obj, struct Data *data, struct MailServerNode *server)
 {
-  GETDATA;
   struct IMAPSetupPreview *preview;
 
   if(data->activeIMAPPreview != NULL || data->guidedIMAPTest == NULL ||
@@ -1728,7 +1728,7 @@ OVERLOAD(MUIM_ThreadFinished)
         struct MailServerNode *selected = NULL;
         DoMethod(data->LV_IMAP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &selected);
         if(selected == msn && IsServerIdentity(msn, data->setupIdentity) &&
-           StartIMAPSetupMailboxList(obj, msn) == TRUE)
+           StartIMAPSetupMailboxList(obj, data, msn) == TRUE)
           break;
 
         if(selected == msn && IsServerIdentity(msn, data->setupIdentity))
