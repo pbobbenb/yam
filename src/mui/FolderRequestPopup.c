@@ -268,6 +268,18 @@ OVERLOAD(OM_SET)
         tag->ti_Tag = TAG_IGNORE;
       }
       break;
+      case ATTR(PreviewName):
+      {
+        const char *name = (const char *)tag->ti_Data;
+
+        if(name != NULL)
+        {
+          strlcpy(data->folderPath, name, sizeof(data->folderPath));
+          set(data->TX_FOLDER, MUIA_Text_Contents, data->folderPath);
+        }
+        tag->ti_Tag = TAG_IGNORE;
+      }
+      break;
     }
   }
 

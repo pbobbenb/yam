@@ -797,6 +797,18 @@ DECLARE(IdentityToGUI)
     int incomingType = GetDisplayedIncomingType(uin);
     struct MinList *incomingList = incomingType == MST_IMAP ? &CE->imapServerList : &CE->pop3ServerList;
     struct MailServerNode *incoming = FindIncomingServer(incomingList, uin->incomingServerID);
+    const char *draftPreview = NULL, *sentPreview = NULL;
+
+    if(incomingType == MST_IMAP && incoming != NULL)
+    {
+      draftPreview = (const char *)DoMethod(_win(obj), MUIM_ConfigWindow_GetIMAPPreviewMailbox, uin, IMAP_MAILBOX_DRAFTS);
+      sentPreview = (const char *)DoMethod(_win(obj), MUIM_ConfigWindow_GetIMAPPreviewMailbox, uin, IMAP_MAILBOX_SENT);
+      // Recover choices left empty by an earlier setup once folders exist.
+      if(uin->uploadDraftMail && uin->draftFolderID == 0 && draftPreview == NULL)
+        uin->draftFolderID = FindAutomaticIMAPFolder(incoming, FT_DRAFTS);
+      if(uin->uploadSentMail && uin->sentFolderID == 0 && sentPreview == NULL)
+        uin->sentFolderID = FindAutomaticIMAPFolder(incoming, FT_SENT);
+    }
 
     // all notifies here are nnset() notifies so that we don't trigger any additional
     // notify or otherwise we would run into problems.
@@ -820,6 +832,10 @@ DECLARE(IdentityToGUI)
     nnset(data->CH_IDENTITY_UPLOADDRAFTMAIL,MUIA_Selected,                   uin->uploadDraftMail);
     nnset(data->PO_IDENTITY_DRAFTFOLDER,   MUIA_FolderRequestPopup_FolderID, uin->draftFolderID);
     nnset(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID, uin->sentFolderID);
+    if(draftPreview != NULL)
+      set(data->PO_IDENTITY_DRAFTFOLDER, MUIA_FolderRequestPopup_PreviewName, draftPreview);
+    if(sentPreview != NULL)
+      set(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_PreviewName, sentPreview);
     if(incomingType != MST_IMAP)
     {
       int popSentFolderID = uin->sentFolderID;

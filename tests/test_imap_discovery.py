@@ -24,6 +24,186 @@ def run_c(source):
 
 
 class IMAPDiscoveryTest(unittest.TestCase):
+    def test_guided_setup_assigns_an_id_to_new_identity(self):
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
+        code = section(source, "\nDECLARE(BeginIdentitySetup)", "/// DECLARE(FinishIdentitySetup)")
+        harness = r'''
+#include <assert.h>
+#include <stdlib.h>
+typedef struct Object { int unused; } Object;
+struct UserIdentityNode { int id; };
+struct Data { struct UserIdentityNode *setupIdentity; } state, *current = &state;
+struct Config { int userIdentityList; } config, *CE = &config;
+struct Message { struct UserIdentityNode *identity; };
+#define GETDATA struct Data *data = current
+#define DECLARE(name) static int name(Object *obj, struct Message *msg)
+#define METHOD(name) 1
+static struct UserIdentityNode *FindUserIdentityByID(int *list, int id) {
+  (void)list; (void)id; return NULL;
+}
+static void DoMethod(Object *obj, int method) { (void)obj; (void)method; }
+'''
+        main = r'''
+int main(void) {
+  Object object = {0}; struct UserIdentityNode identity = {0};
+  struct Message msg = {&identity}; int id;
+  BeginIdentitySetup(&object, &msg);
+  assert(identity.id != 0 && state.setupIdentity == &identity);
+  id = identity.id; BeginIdentitySetup(&object, &msg); assert(identity.id == id);
+  return 0;
+}
+'''
+        run_c(harness + code + main)
+
+    def test_preview_commit_uses_created_folders_and_preserves_choices(self):
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
+        code = section(source, "static BOOL IsIMAPSetupFolder(",
+                       "/// DECLARE(DiscardIMAPPreviews)")
+        harness = r'''
+#include <assert.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+typedef long IPTR;
+typedef unsigned long ULONG;
+typedef int BOOL;
+enum { FALSE, TRUE, MST_IMAP };
+enum { IMAP_MAILBOX_DRAFTS, IMAP_MAILBOX_SENT, IMAP_MAILBOX_TRASH,
+       IMAP_MAILBOX_JUNK, IMAP_MAILBOX_ARCHIVE };
+enum { MUIM_YAMApplication_EnsureIMAPFolder, MSG_CO_IMAP_SYNC_FAILURE };
+#define SIZE_PATHFILE 128
+#define SIZE_NAME 64
+#define GETDATA struct Data *data = current
+#define DECLARE(name) static IPTR name(struct Message *msg __attribute__((unused)))
+#define IterateList(list, type, var) for((var) = *(list); (var); (var) = (var)->next)
+#define isGroupFolder(f) ((f)->group)
+#define tr(x) (x)
+struct Folder { int ID, group; char Name[64], imapMailbox[64], imapAccountKey[64]; };
+struct IMAPMailbox { struct IMAPMailbox *next; const char *name; int delimiter, sortOrder; };
+struct MailServerNode {
+  struct MailServerNode *next; int id, type, imapUseServerFolders;
+  int imapTrashFolderID, imapJunkFolderID, imapArchiveFolderID; const char *hostname;
+};
+struct UserIdentityNode {
+  int id, incomingType, incomingServerID, uploadDraftMail, uploadSentMail;
+  int draftFolderID, sentFolderID; char sentFolderName[64];
+};
+struct IMAPSetupPreview {
+  struct IMAPSetupPreview *next; struct MailServerNode *server; int identityID;
+  struct IMAPMailbox *mailboxes;
+};
+struct Data { struct IMAPSetupPreview *imapPreviews; } state, *current = &state;
+struct Config { struct MailServerNode *imapServerList; int userIdentityList; } config, *CE = &config;
+struct Globals { int folders; void *App; } globals, *G = &globals;
+struct Message { struct UserIdentityNode *identity; ULONG kind; };
+static struct UserIdentityNode identity;
+static struct Folder folders[] = {
+  {10, 0, "Drafts", "Drafts", "account"},
+  {11, 0, "Sent", "Sent", "account"},
+  {12, 0, "Trash", "Trash", "account"},
+  {13, 0, "Junk", "Junk", "account"},
+  {14, 0, "Archive", "Archive", "account"},
+  {20, 0, "Custom", "Custom", "account"},
+  {21, 0, "Local sent", "", ""}
+};
+static int failKind = -1, cleared;
+static struct Folder *FindFolderByID(int list, int id) {
+  unsigned int i; (void)list;
+  for(i = 0; i < sizeof(folders)/sizeof(folders[0]); i++)
+    if(folders[i].ID == id) return &folders[i];
+  return NULL;
+}
+static void BuildIMAPFolderNames(const struct MailServerNode *s, const char *m,
+                                 char *key, size_t ks, char *name, size_t ns) {
+  (void)s; (void)m; snprintf(key, ks, "account"); snprintf(name, ns, "legacy-path");
+}
+static struct MailServerNode *FindMailServer(struct MailServerNode **list, int id) {
+  return *list && (*list)->id == id ? *list : NULL;
+}
+static struct UserIdentityNode *FindUserIdentityByID(int *list, int id) {
+  (void)list; return identity.id == id ? &identity : NULL;
+}
+static int IsServerIdentity(const struct MailServerNode *s, const struct UserIdentityNode *i) {
+  return s->id == i->incomingServerID && i->incomingType == MST_IMAP;
+}
+static int IMAPSetupPreviewMatches(struct IMAPSetupPreview *p) { (void)p; return TRUE; }
+static const struct IMAPMailbox *FindUniqueIMAPMailbox(const struct IMAPMailbox *m, int kind) {
+  const struct IMAPMailbox *found = NULL;
+  for(; m; m = m->next) if(m->sortOrder == kind) { if(found) return NULL; found = m; }
+  return found;
+}
+static void EnsureIMAPServerID(struct MailServerNode *s) { (void)s; }
+static size_t strlcpy(char *dst, const char *src, size_t size) {
+  size_t len = strlen(src); if(size) snprintf(dst, size, "%s", src); return len;
+}
+static IPTR DoMethod(void *app, int method, ...) {
+  va_list ap; const char *name; unsigned int i; (void)app; (void)method;
+  va_start(ap, method); (void)va_arg(ap, void *); name = va_arg(ap, const char *);
+  (void)va_arg(ap, IPTR);
+  if((int)va_arg(ap, IPTR) == failKind) { va_end(ap); return 0; }
+  va_end(ap);
+  for(i = 0; i < sizeof(folders)/sizeof(folders[0]); i++)
+    if(strcmp(folders[i].imapMailbox, name) == 0) return (IPTR)&folders[i];
+  return 0;
+}
+static void ER_NewError(int msg, const char *host) { (void)msg; (void)host; }
+static void ClearIMAPSetupPreviews(struct Data *d) { d->imapPreviews = NULL; cleared++; }
+'''
+        main = r'''
+int main(void) {
+  struct MailServerNode server = {NULL, 7, MST_IMAP, TRUE, 0, 0, 0, "host"};
+  struct IMAPMailbox a = {NULL, "Archive", '/', IMAP_MAILBOX_ARCHIVE};
+  struct IMAPMailbox j = {&a, "Junk", '/', IMAP_MAILBOX_JUNK};
+  struct IMAPMailbox t = {&j, "Trash", '/', IMAP_MAILBOX_TRASH};
+  struct IMAPMailbox s = {&t, "Sent", '/', IMAP_MAILBOX_SENT};
+  struct IMAPMailbox d = {&s, "Drafts", '/', IMAP_MAILBOX_DRAFTS};
+  struct IMAPSetupPreview p = {NULL, &server, 1, &d};
+  struct Message m = {&identity, IMAP_MAILBOX_DRAFTS};
+  CE->imapServerList = &server; state.imapPreviews = &p;
+  identity.id = 1; identity.incomingType = MST_IMAP; identity.incomingServerID = 7;
+  identity.uploadDraftMail = identity.uploadSentMail = TRUE;
+  identity.sentFolderID = 21;
+  assert(strcmp((char *)GetIMAPPreviewMailbox(&m), "Drafts") == 0);
+  m.kind = IMAP_MAILBOX_SENT;
+  assert(strcmp((char *)GetIMAPPreviewMailbox(&m), "Sent") == 0);
+  failKind = IMAP_MAILBOX_JUNK;
+  assert(!CommitIMAPPreviews(&m) && !cleared && !identity.draftFolderID);
+  failKind = -1;
+  assert(CommitIMAPPreviews(&m));
+  assert(identity.draftFolderID == 10 && identity.sentFolderID == 11);
+  assert(strcmp(identity.sentFolderName, "Sent") == 0);
+  assert(server.imapTrashFolderID == 12 && server.imapJunkFolderID == 13 && server.imapArchiveFolderID == 14);
+  identity.draftFolderID = identity.sentFolderID = 20;
+  server.imapTrashFolderID = 20; state.imapPreviews = &p;
+  assert(GetIMAPPreviewMailbox(&m) == 0);
+  assert(CommitIMAPPreviews(&m));
+  assert(identity.draftFolderID == 20 && identity.sentFolderID == 20 && server.imapTrashFolderID == 20);
+  identity.draftFolderID = identity.sentFolderID = 0;
+  identity.uploadDraftMail = identity.uploadSentMail = FALSE;
+  state.imapPreviews = &p;
+  assert(GetIMAPPreviewMailbox(&m) == 0);
+  assert(CommitIMAPPreviews(&m));
+  assert(identity.draftFolderID == 0 && identity.sentFolderID == 0);
+  identity.uploadDraftMail = TRUE;
+  {
+    struct IMAPMailbox duplicate = {&d, "OtherDrafts", '/', IMAP_MAILBOX_DRAFTS};
+    p.mailboxes = &duplicate; state.imapPreviews = &p; m.kind = IMAP_MAILBOX_DRAFTS;
+    assert(GetIMAPPreviewMailbox(&m) == 0);
+  }
+  return 0;
+}
+'''
+        run_c(harness + code + main)
+
+    def test_identity_page_displays_preview_and_recovers_missing_selections(self):
+        ui = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        code = section(ui, "DECLARE(IdentityToGUI)", "/// DECLARE(")
+        self.assertIn("MUIM_ConfigWindow_GetIMAPPreviewMailbox", code)
+        self.assertIn("MUIA_FolderRequestPopup_PreviewName, draftPreview", code)
+        self.assertIn("MUIA_FolderRequestPopup_PreviewName, sentPreview", code)
+        self.assertIn("uin->draftFolderID = FindAutomaticIMAPFolder(incoming, FT_DRAFTS)", code)
+        self.assertIn("uin->sentFolderID = FindAutomaticIMAPFolder(incoming, FT_SENT)", code)
+
     def test_setup_preview_starts_with_passed_class_data(self):
         source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         preview = section(source, "struct IMAPSetupPreview\n", "/* CLASSDATA")

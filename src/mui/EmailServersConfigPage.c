@@ -1361,6 +1361,15 @@ DECLARE(BeginIdentitySetup) // struct UserIdentityNode *identity
 {
   GETDATA;
 
+  if(msg->identity != NULL && msg->identity->id == 0)
+  {
+    int id;
+
+    do
+      id = rand();
+    while(id == 0 || FindUserIdentityByID(&CE->userIdentityList, id) != NULL);
+    msg->identity->id = id;
+  }
   data->setupIdentity = msg->identity;
   DoMethod(obj, METHOD(RefreshIncomingSetup));
   return 0;
@@ -2643,14 +2652,45 @@ static void EnsureIMAPServerID(struct MailServerNode *msn)
   LEAVE();
 }
 
-static int FindIMAPSetupFolderID(const struct MailServerNode *server, const char *mailbox)
+static BOOL IsIMAPSetupFolder(const struct MailServerNode *server, int folderID)
 {
-  struct Folder *folder;
-  char path[SIZE_PATHFILE], name[SIZE_NAME];
+  struct Folder *folder = folderID != 0 ? FindFolderByID(G->folders, folderID) : NULL;
+  char key[SIZE_PATHFILE], name[SIZE_NAME];
 
-  BuildIMAPFolderNames(server, mailbox, path, sizeof(path), name, sizeof(name));
-  folder = FO_GetFolderByPath(path, NULL);
-  return folder != NULL ? folder->ID : 0;
+  BuildIMAPFolderNames(server, "", key, sizeof(key), name, sizeof(name));
+  return folder != NULL && !isGroupFolder(folder) && folder->imapMailbox[0] != '\0' &&
+         strcmp(folder->imapAccountKey, key) == 0;
+}
+
+///
+/// DECLARE(GetIMAPPreviewMailbox)
+DECLARE(GetIMAPPreviewMailbox) // struct UserIdentityNode *identity, ULONG kind
+{
+  GETDATA;
+  struct IMAPSetupPreview *preview;
+
+  for(preview = data->imapPreviews; preview != NULL; preview = preview->next)
+  {
+    struct MailServerNode *server;
+    const struct IMAPMailbox *special;
+
+    if(msg->identity == NULL || preview->identityID != msg->identity->id)
+      continue;
+    // The server may have been removed while the settings window was open.
+    server = FindMailServer(&CE->imapServerList, msg->identity->incomingServerID);
+    if(server == NULL || server != preview->server || !IsServerIdentity(server, msg->identity) ||
+       !IMAPSetupPreviewMatches(preview))
+      continue;
+    if(msg->kind == IMAP_MAILBOX_DRAFTS &&
+       (!msg->identity->uploadDraftMail || IsIMAPSetupFolder(server, msg->identity->draftFolderID)))
+      return 0;
+    if(msg->kind == IMAP_MAILBOX_SENT &&
+       (!msg->identity->uploadSentMail || IsIMAPSetupFolder(server, msg->identity->sentFolderID)))
+      return 0;
+    special = FindUniqueIMAPMailbox(preview->mailboxes, msg->kind);
+    return (IPTR)(special != NULL ? special->name : NULL);
+  }
+  return 0;
 }
 
 ///
@@ -2665,6 +2705,13 @@ DECLARE(CommitIMAPPreviews)
     struct MailServerNode *server = NULL;
     struct MailServerNode *candidate;
     struct IMAPMailbox *mailbox;
+    const struct IMAPMailbox *drafts = FindUniqueIMAPMailbox(preview->mailboxes, IMAP_MAILBOX_DRAFTS);
+    const struct IMAPMailbox *sent = FindUniqueIMAPMailbox(preview->mailboxes, IMAP_MAILBOX_SENT);
+    const struct IMAPMailbox *trash = FindUniqueIMAPMailbox(preview->mailboxes, IMAP_MAILBOX_TRASH);
+    const struct IMAPMailbox *junk = FindUniqueIMAPMailbox(preview->mailboxes, IMAP_MAILBOX_JUNK);
+    const struct IMAPMailbox *archive = FindUniqueIMAPMailbox(preview->mailboxes, IMAP_MAILBOX_ARCHIVE);
+    struct Folder *draftFolder = NULL, *sentFolder = NULL;
+    struct Folder *trashFolder = NULL, *junkFolder = NULL, *archiveFolder = NULL;
     struct UserIdentityNode *identity = FindUserIdentityByID(&CE->userIdentityList, preview->identityID);
 
     IterateList(&CE->imapServerList, struct MailServerNode *, candidate)
@@ -2687,46 +2734,38 @@ DECLARE(CommitIMAPPreviews)
     EnsureIMAPServerID(server);
     for(mailbox = preview->mailboxes; mailbox != NULL; mailbox = mailbox->next)
     {
-      if(DoMethod(G->App, MUIM_YAMApplication_EnsureIMAPFolder, server, mailbox->name,
-                  (IPTR)mailbox->delimiter, (IPTR)mailbox->sortOrder) == 0)
+      struct Folder *folder = (struct Folder *)DoMethod(G->App, MUIM_YAMApplication_EnsureIMAPFolder,
+                                      server, mailbox->name, (IPTR)mailbox->delimiter, (IPTR)mailbox->sortOrder);
+      if(folder == NULL)
       {
         ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), server->hostname);
         return FALSE;
       }
+      if(mailbox == drafts) draftFolder = folder;
+      if(mailbox == sent) sentFolder = folder;
+      if(mailbox == trash) trashFolder = folder;
+      if(mailbox == junk) junkFolder = folder;
+      if(mailbox == archive) archiveFolder = folder;
     }
 
     if(server->imapUseServerFolders == TRUE)
     {
-      const struct IMAPMailbox *special;
-
-      special = FindUniqueIMAPMailbox(preview->mailboxes, IMAP_MAILBOX_TRASH);
-      server->imapTrashFolderID = special != NULL ? FindIMAPSetupFolderID(server, special->name) : 0;
-      special = FindUniqueIMAPMailbox(preview->mailboxes, IMAP_MAILBOX_JUNK);
-      server->imapJunkFolderID = special != NULL ? FindIMAPSetupFolderID(server, special->name) : 0;
-      special = FindUniqueIMAPMailbox(preview->mailboxes, IMAP_MAILBOX_ARCHIVE);
-      server->imapArchiveFolderID = special != NULL ? FindIMAPSetupFolderID(server, special->name) : 0;
+      if(server->imapTrashFolderID == 0 && trashFolder != NULL) server->imapTrashFolderID = trashFolder->ID;
+      if(server->imapJunkFolderID == 0 && junkFolder != NULL) server->imapJunkFolderID = junkFolder->ID;
+      if(server->imapArchiveFolderID == 0 && archiveFolder != NULL) server->imapArchiveFolderID = archiveFolder->ID;
     }
 
     if(identity != NULL && identity->incomingType == MST_IMAP &&
        identity->incomingServerID == server->id)
     {
-      const struct IMAPMailbox *special;
-
-      if(identity->uploadDraftMail == TRUE)
+      if(identity->uploadDraftMail == TRUE && draftFolder != NULL &&
+         !IsIMAPSetupFolder(server, identity->draftFolderID))
+        identity->draftFolderID = draftFolder->ID;
+      if(identity->uploadSentMail == TRUE && sentFolder != NULL &&
+         !IsIMAPSetupFolder(server, identity->sentFolderID))
       {
-        special = FindUniqueIMAPMailbox(preview->mailboxes, IMAP_MAILBOX_DRAFTS);
-        identity->draftFolderID = special != NULL ? FindIMAPSetupFolderID(server, special->name) : 0;
-      }
-      if(identity->uploadSentMail == TRUE)
-      {
-        struct Folder *folder;
-
-        special = FindUniqueIMAPMailbox(preview->mailboxes, IMAP_MAILBOX_SENT);
-        identity->sentFolderID = special != NULL ? FindIMAPSetupFolderID(server, special->name) : 0;
-        if((folder = FindFolderByID(G->folders, identity->sentFolderID)) != NULL)
-          strlcpy(identity->sentFolderName, folder->Name, sizeof(identity->sentFolderName));
-        else
-          identity->sentFolderName[0] = '\0';
+        identity->sentFolderID = sentFolder->ID;
+        strlcpy(identity->sentFolderName, sentFolder->Name, sizeof(identity->sentFolderName));
       }
     }
   }

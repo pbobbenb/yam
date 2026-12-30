@@ -574,6 +574,16 @@ DECLARE(ReturnToIdentity) // struct UserIdentityNode *identity
 }
 
 ///
+/// DECLARE(GetIMAPPreviewMailbox)
+DECLARE(GetIMAPPreviewMailbox) // struct UserIdentityNode *identity, ULONG kind
+{
+  GETDATA;
+
+  return DoMethod(data->PG_PAGES[cp_Servers], MUIM_EmailServersConfigPage_GetIMAPPreviewMailbox,
+                  msg->identity, msg->kind);
+}
+
+///
 /// DECLARE(CreateSignature)
 // opens the signature page and adds a signature
 DECLARE(CreateSignature)
