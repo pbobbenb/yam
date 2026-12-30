@@ -20,6 +20,7 @@ class ConfigUITest(unittest.TestCase):
                       source.index("// Receive MailServer List (POP3)")]
         self.assertRegex(imap, r"(?s)GR_IMAP_TEST_HINT = HGroup,.*?MSG_CO_IMAP_SETUP_TEST_HINT.*?"
                                r"BT_IMAPTEST = MakeButton")
+        self.assertIn('MUIA_Text_PreParse, "\\033b\\033l"', imap)
         harness = r'''
 #include <assert.h>
 #include <stddef.h>
