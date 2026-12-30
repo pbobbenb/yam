@@ -617,6 +617,7 @@ DECLARE(OpenConfig)
   {
     char cname[SIZE_PATHFILE];
 
+    DoMethod(data->PG_PAGES[cp_Servers], MUIM_EmailServersConfigPage_DiscardIMAPPreviews);
     AddPath(cname, frc->drawer, frc->file, sizeof(cname));
     if(LoadConfig(CE, cname) == 1)
       NewPrefsFile(cl, obj, cname);
@@ -684,6 +685,9 @@ DECLARE(ResetToDefault) // ULONG all
   if(IMAPSettingsInUse() == TRUE || OtherServerSettingsInUse() == TRUE)
     return 0;
 
+  if(msg->all == TRUE || data->visiblePage == cp_Identities || data->visiblePage == cp_Servers)
+    DoMethod(data->PG_PAGES[cp_Servers], MUIM_EmailServersConfigPage_DiscardIMAPPreviews);
+
   if(msg->all == TRUE)
   {
     SetDefaultConfig(CE, cp_AllPages);
@@ -712,6 +716,7 @@ DECLARE(LastSaved)
   if(IMAPSettingsInUse() == TRUE || OtherServerSettingsInUse() == TRUE)
     return 0;
 
+  DoMethod(data->PG_PAGES[cp_Servers], MUIM_EmailServersConfigPage_DiscardIMAPPreviews);
   LoadConfig(CE, G->CO_PrefsFile);
 
   DoMethod(data->PG_PAGES[data->visiblePage], MUIM_ConfigPage_ConfigToGUI, CE);
@@ -735,6 +740,7 @@ DECLARE(Restore)
   if(IMAPSettingsInUse() == TRUE || OtherServerSettingsInUse() == TRUE)
     return 0;
 
+  DoMethod(data->PG_PAGES[cp_Servers], MUIM_EmailServersConfigPage_DiscardIMAPPreviews);
   ClearConfig(CE);
   CopyConfig(CE, C);
 

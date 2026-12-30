@@ -1237,7 +1237,6 @@ OVERLOAD(MUIM_ConfigPage_ConfigToGUI)
   data->guidedPOPServer = NULL;
   data->guidedIMAPServer = NULL;
   data->guidedSMTPServer = NULL;
-  ClearIMAPSetupPreviews(data);
   set(data->GR_SMTP_SETUP, MUIA_ShowMe, FALSE);
 
   // clear the lists first

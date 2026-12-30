@@ -1269,6 +1269,22 @@ int main(void) {
                        source.index("static BOOL IMAPSetupPreviewMatches(")]
         self.assertIn("data->activeIMAPPreview->server->useCount == 0", clear)
 
+    def test_guided_imap_previews_survive_page_refresh_until_config_is_replaced(self):
+        servers = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
+        window = (ROOT / "src/mui/ConfigWindow.c").read_text()
+        refresh = servers[servers.index("OVERLOAD(MUIM_ConfigPage_ConfigToGUI)"):]
+        refresh = refresh[:refresh.index("\n///", 1)]
+        self.assertNotIn("ClearIMAPSetupPreviews", refresh)
+
+        discard = "MUIM_EmailServersConfigPage_DiscardIMAPPreviews"
+        for method, replacement in (("OpenConfig", "LoadConfig(CE, cname)"),
+                                    ("ResetToDefault", "SetDefaultConfig(CE"),
+                                    ("LastSaved", "LoadConfig(CE, G->CO_PrefsFile)"),
+                                    ("Restore", "ClearConfig(CE)")):
+            body = window[window.index(f"\nDECLARE({method})"):]
+            body = body[:body.index("\n///", 1)]
+            self.assertLess(body.index(discard), body.index(replacement), method)
+
     def test_save_with_missing_identity_keeps_edits_when_setup_is_requested(self):
         config = (ROOT / "src/Config.c").read_text()
         window = (ROOT / "src/mui/ConfigWindow.c").read_text()
