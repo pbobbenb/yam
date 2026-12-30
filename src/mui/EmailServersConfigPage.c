@@ -1768,13 +1768,19 @@ OVERLOAD(MUIM_ThreadFinished)
         BOOL uploadDrafts;
         BOOL uploadSent;
         BOOL useServerFolders;
+        LONG mask;
 
-        uploadDrafts = MUI_Request(_app(obj), _win(obj), MUIF_NONE, NULL, tr(MSG_YesNoReq2),
-                                  tr(MSG_CO_IDENTITY_UPLOADDRAFTMAIL)) != 0;
-        uploadSent = MUI_Request(_app(obj), _win(obj), MUIF_NONE, NULL, tr(MSG_YesNoReq2),
-                                 tr(MSG_CO_IDENTITY_UPLOADSENTMAIL)) != 0;
-        useServerFolders = MUI_Request(_app(obj), _win(obj), MUIF_NONE, NULL, tr(MSG_YesNoReq2),
-                                      tr(MSG_CO_IMAP_USE_SERVER_FOLDERS)) != 0;
+        mask = CheckboxRequest(_win(obj), NULL, 3, tr(MSG_CO_IMAP_SETUP_OPTIONS),
+                                                    tr(MSG_CO_IDENTITY_UPLOADDRAFTMAIL),
+                                                    tr(MSG_CO_IDENTITY_UPLOADSENTMAIL),
+                                                    tr(MSG_CO_IMAP_USE_SERVER_FOLDERS));
+        // a canceled requester enables none of the options
+        if(mask < 0)
+          mask = 0;
+
+        uploadDrafts = isFlagSet(mask, 1 << 0);
+        uploadSent = isFlagSet(mask, 1 << 1);
+        useServerFolders = isFlagSet(mask, 1 << 2);
         identity->uploadDraftMail = uploadDrafts;
         identity->uploadSentMail = uploadSent;
         preview->server->imapUseServerFolders = useServerFolders;

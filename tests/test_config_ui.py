@@ -1949,7 +1949,7 @@ enum { MSG_CO_IMAP_SYNC_FAILURE, MSG_CO_IDENTITY_UPLOADDRAFTMAIL,
        MSG_CO_POP3_CONNECTION_SUCCESS, MSG_CO_POP3_CONNECTION_FAILURE,
        MSG_CO_IMAP_CONNECTION_TITLE, MSG_CO_IMAP_CONNECTION_SUCCESS,
        MSG_CO_IMAP_CONNECTION_FAILURE, MSG_CO_IMAP_SYNC_TITLE,
-       MSG_CO_IMAP_SYNC_SUCCESS, MSG_CO_SMTP_CONNECTION_TITLE,
+       MSG_CO_IMAP_SYNC_SUCCESS, MSG_CO_SMTP_CONNECTION_TITLE, MSG_CO_IMAP_SETUP_OPTIONS,
        MSG_CO_SMTP_CONNECTION_SUCCESS, MSG_CO_SMTP_CONNECTION_FAILURE };
 enum { MUIF_NONE };
 struct IMAPMailbox { struct IMAPMailbox *next; char *name; char delimiter; int sortOrder; };
@@ -2000,6 +2000,13 @@ static int IsServerIdentity(struct MailServerNode *s, struct UserIdentityNode *i
 }
 static int MUI_Request(void *app, void *win, int flags, ...) {
   (void)app; (void)win; (void)flags; return 1;
+}
+typedef long LONG;
+typedef int BOOL_;
+#define isFlagSet(v, f) (((v) & (f)) != 0)
+static long checkboxMask = 7;
+static long CheckboxRequest(void *parent, const char *title, int count, int text, ...) {
+  (void)parent; (void)title; (void)text; assert(count == 3); return checkboxMask;
 }
 static int StartIMAPSetupMailboxList(Object *object, struct Data *data, struct MailServerNode *server) {
   (void)object;
@@ -2055,6 +2062,22 @@ int main(void) {
     assert(incomingCalls == 1 && lastType == MST_IMAP && !data.guidedIMAPTest);
     assert(identity.uploadDraftMail && identity.uploadSentMail && imap.imapUseServerFolders);
     assert(data.imapPreviews && data.imapPreviews->mailboxes == &mailbox);
+  }
+  {
+    /* each checkbox controls its own option, canceling enables none */
+    static const long masks[] = {1, 2, 4, -1};
+    int i;
+    for(i = 0; i < 4; i++) {
+      checkboxMask = masks[i];
+      data.imapPreviews = NULL;
+      data.guidedIMAPTest = &identity; data.guidedIMAPServer = &imap;
+      msg.action = TA_TestIMAPConnection; ThreadFinished(&msg);
+      msg.action = TA_ListIMAPMailboxes; ThreadFinished(&msg);
+      assert(identity.uploadDraftMail == (masks[i] == 1));
+      assert(identity.uploadSentMail == (masks[i] == 2));
+      assert(imap.imapUseServerFolders == (masks[i] == 4));
+    }
+    checkboxMask = 7;
   }
   msg.action = TA_TestIMAPConnection;
   data.imapPreviews = NULL;

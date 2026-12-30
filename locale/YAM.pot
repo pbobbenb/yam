@@ -10236,3 +10236,7 @@ msgstr "YAM could not choose an IMAP 'Drafts' folder\nautomatically. Please sele
 msgctxt "MSG_MA_IMAP_SYNC (2653//)"
 msgid "Synchronize IMAP folders"
 msgstr "Synchronize IMAP folders"
+
+msgctxt "MSG_CO_IMAP_SETUP_OPTIONS (2654//)"
+msgid "Which of these options do you want to\nenable for this IMAP account?"
+msgstr "Which of these options do you want to\nenable for this IMAP account?"
