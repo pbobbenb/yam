@@ -24,6 +24,59 @@ def run_c(source):
 
 
 class IMAPDiscoveryTest(unittest.TestCase):
+    def test_preview_lists_without_creating_folders_and_discards_failed_results(self):
+        source = (ROOT / "src/tcp/imap.c").read_text()
+        code = section(source, "void FreeIMAPMailboxes(", "// discover or synchronize all selectable")
+        harness = r'''
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+struct IMAPMailbox { struct IMAPMailbox *next; char *name; char delimiter; int sortOrder; };
+struct MailServerNode { int unused; };
+struct Connection { int unused; };
+static struct Connection connection;
+static int connect_ok = 1, list_ok = 1, logouts, closed;
+static struct Connection *ConnectToIMAPServer(struct MailServerNode *server, int *number) {
+  (void)server; (void)number;
+  return connect_ok ? &connection : NULL;
+}
+static BOOL CollectMailbox(const char *line, void *data) { (void)line; (void)data; return TRUE; }
+static BOOL SendIMAPCommand(struct Connection *conn, int *number, const char *command,
+                            int quiet, BOOL (*handler)(const char *, void *), void *data) {
+  (void)conn; (void)number; (void)quiet; (void)handler;
+  if(strcmp(command, "LOGOUT") == 0) { logouts++; return TRUE; }
+  assert(strcmp(command, "LIST \"\" \"*\"") == 0);
+  * (struct IMAPMailbox **)data = calloc(1, sizeof(struct IMAPMailbox));
+  assert(*(struct IMAPMailbox **)data);
+  (*(struct IMAPMailbox **)data)->name = malloc(7);
+  assert((*(struct IMAPMailbox **)data)->name);
+  strcpy((*(struct IMAPMailbox **)data)->name, "Drafts");
+  return list_ok;
+}
+static void DeleteConnection(struct Connection *conn) { assert(conn == &connection); closed++; }
+'''
+        main = r'''
+int main(void) {
+  struct MailServerNode server = {0};
+  struct IMAPMailbox *list = NULL;
+  assert(ListIMAPMailboxes(&server, &list));
+  assert(list && strcmp(list->name, "Drafts") == 0);
+  FreeIMAPMailboxes(list);
+  list = NULL; list_ok = 0;
+  assert(!ListIMAPMailboxes(&server, &list) && !list);
+  connect_ok = 0;
+  assert(!ListIMAPMailboxes(&server, &list) && !list);
+  assert(!ListIMAPMailboxes(NULL, &list));
+  assert(!ListIMAPMailboxes(&server, NULL));
+  assert(logouts == 2 && closed == 2);
+  return 0;
+}
+'''
+        run_c(harness + code + main)
+
     def test_reconnects_only_confirmed_unclaimed_matching_folders(self):
         source = (ROOT / "src/mui/ConfigWindow.c").read_text()
         code = section(source, "static int FindNextDisconnectedIMAPAccount(",
@@ -175,7 +228,7 @@ int main(void) {
     def test_selected_folder_sync_checkpoints_and_releases_lock(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         code = section(source, "static int SynchronizeIMAPMailbox(",
-                       "///\n// discover or synchronize all selectable")
+                       "///\nvoid FreeIMAPMailboxes(")
         reconcile_start = source.index("static BOOL ReconcileIMAPStatus(")
         reconcile_end = source.index("struct IMAPDraftVerificationFetch", reconcile_start)
         reconcile = source[reconcile_start:reconcile_end]

@@ -164,6 +164,14 @@ enum IMAPMailboxKind
   IMAP_MAILBOX_ARCHIVE
 };
 
+struct IMAPMailbox
+{
+  struct IMAPMailbox *next;
+  char *name;
+  char delimiter;
+  int sortOrder;
+};
+
 enum IMAPIdlePhase
 {
   IMAP_IDLE_WAIT_CONTINUATION,
@@ -296,6 +304,8 @@ void BuildIMAPMailboxPath(const char *accountDir, const char *mailbox, char deli
 void BuildIMAPNewMailboxPath(const char *accountDir, const char *mailbox, char delimiter,
                              char *path, size_t pathSize);
 BOOL TestIMAPConnection(struct MailServerNode *msn);
+BOOL ListIMAPMailboxes(struct MailServerNode *msn, struct IMAPMailbox **mailboxes);
+void FreeIMAPMailboxes(struct IMAPMailbox *mailboxes);
 BOOL PrepareIMAPSentMessage(FILE *source, FILE *destination);
 struct IMAPAppendResult AppendIMAPMessageLiteral(struct Connection *conn, int *commandNumber,
                                                  const char *mailbox, FILE *message);

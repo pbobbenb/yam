@@ -57,14 +57,6 @@
 #define IMAP_RESPONSE_LINE_SIZE 8192
 #define IMAP_UID_BATCH_SIZE 100
 
-struct IMAPMailbox
-{
-  struct IMAPMailbox *next;
-  char *name;
-  char delimiter;
-  int sortOrder;
-};
-
 struct IMAPUIDMapping
 {
   struct IMAPUIDMapping *next;
@@ -6824,6 +6816,44 @@ int SyncIMAPFolder(struct MailServerNode *msn, const char *mailbox, char delimit
     SendIMAPCommand(conn, &commandNumber, "LOGOUT", FALSE, NULL, NULL);
     DeleteConnection(conn);
   }
+  return success;
+}
+
+///
+void FreeIMAPMailboxes(struct IMAPMailbox *mailboxes)
+{
+  while(mailboxes != NULL)
+  {
+    struct IMAPMailbox *next = mailboxes->next;
+    free(mailboxes->name);
+    free(mailboxes);
+    mailboxes = next;
+  }
+}
+
+///
+// List mailboxes without creating local folders or downloading messages.
+BOOL ListIMAPMailboxes(struct MailServerNode *msn, struct IMAPMailbox **mailboxes)
+{
+  struct Connection *conn;
+  struct IMAPMailbox *found = NULL;
+  BOOL success = FALSE;
+  int commandNumber = 1;
+
+  if(msn == NULL || mailboxes == NULL)
+    return FALSE;
+  *mailboxes = NULL;
+
+  if((conn = ConnectToIMAPServer(msn, &commandNumber)) != NULL)
+  {
+    success = SendIMAPCommand(conn, &commandNumber, "LIST \"\" \"*\"", FALSE, CollectMailbox, &found);
+    SendIMAPCommand(conn, &commandNumber, "LOGOUT", FALSE, NULL, NULL);
+    DeleteConnection(conn);
+  }
+  if(success)
+    *mailboxes = found;
+  else
+    FreeIMAPMailboxes(found);
   return success;
 }
 
