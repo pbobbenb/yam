@@ -261,17 +261,17 @@ OVERLOAD(OM_NEW)
     MUIA_HelpNode, "Configuration#Miscellaneous",
     MUIA_ConfigPage_Page, cp_Mixed,
     MUIA_ConfigPage_Contents, VGroup,
-      Child, ColGroup(2), GroupFrameT(tr(MSG_CO_SYSTEMSETTINGS)),
-        Child, Label2(tr(MSG_CO_DEFAULTCHARSET)),
-        Child, PO_DEFCODESET_LOCAL = CodesetPopupObject,
-          MUIA_CodesetPopup_ControlChar, tr(MSG_CO_DEFAULTCHARSET),
-          MUIA_CodesetPopup_AllowMultibyteCodesets, FALSE,
+      Child, VGroup, GroupFrameT(tr(MSG_CO_SYSTEMSETTINGS)),
+        Child, ColGroup(2),
+          Child, Label2(tr(MSG_CO_DEFAULTCHARSET)),
+          Child, PO_DEFCODESET_LOCAL = CodesetPopupObject,
+            MUIA_CodesetPopup_ControlChar, tr(MSG_CO_DEFAULTCHARSET),
+            MUIA_CodesetPopup_AllowMultibyteCodesets, FALSE,
+          End,
+
+          Child, Label2(tr(MSG_CO_TimeZone)),
+          Child, GR_TZONE = TZoneChooserObject, End,
         End,
-
-        Child, Label2(tr(MSG_CO_TimeZone)),
-        Child, GR_TZONE = TZoneChooserObject, End,
-
-        Child, HSpace(-1),
         Child, TX_TZONE = TZoneInfoBarObject, End,
       End,
 

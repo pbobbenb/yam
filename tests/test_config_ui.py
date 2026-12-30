@@ -2380,6 +2380,16 @@ int main(void) {
         self.assertIn("strlcpy(CE->Location", mixed)
         self.assertIn("strlcpy(CE->DefaultLocalCodeset", mixed)
 
+    def test_timezone_information_is_multiline_below_columns(self):
+        info = (ROOT / "src/mui/TZoneInfoBar.c").read_text()
+        mixed = (ROOT / "src/mui/MixedConfigPage.c").read_text()
+        self.assertIn('MUIA_Text_Contents, "X\\nX\\nX"', info)
+        self.assertNotIn("MUIA_FixHeightTxt", info)
+        system = mixed[mixed.index("Child, VGroup, GroupFrameT(tr(MSG_CO_SYSTEMSETTINGS))"):
+                       mixed.index("Child, ColGroup(2), GroupFrameT(tr(MSG_CO_Paths))")]
+        self.assertRegex(system, r"GR_TZONE = TZoneChooserObject, End,\s*End,\s*"
+                                 r"Child, TX_TZONE = TZoneInfoBarObject")
+
 
 if __name__ == "__main__":
     unittest.main()

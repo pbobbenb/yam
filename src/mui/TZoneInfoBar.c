@@ -62,7 +62,7 @@ OVERLOAD(OM_NEW)
     MUIA_InnerLeft, 0,
     MUIA_InnerRight, 0,
     MUIA_FramePhantomHoriz, TRUE,
-    MUIA_FixHeightTxt, "X\nX\nX",
+    MUIA_Text_Contents, "X\nX\nX",
     MUIA_Text_Copy, FALSE,
     TAG_MORE, inittags(msg));
 
