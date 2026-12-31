@@ -744,13 +744,11 @@ static BOOL MA_QueueIMAPBatch(struct MailList *mlist, struct Folder *destination
   struct MailNode *mailNode;
   struct Folder *sourceFolder;
   struct Folder *trashFolder = destination;
-  struct FolderNode *folderNode;
   struct MailServerNode *msn;
   struct IMAPDeleteBatch *batch = NULL;
   char accountKey[SIZE_PATHFILE];
   size_t allocationSize;
   size_t i;
-  unsigned int trashMatches = 0;
   int serverID = 0;
   BOOL foundServer = FALSE;
   BOOL valid = TRUE;
@@ -769,32 +767,8 @@ static BOOL MA_QueueIMAPBatch(struct MailList *mlist, struct Folder *destination
      (destination == NULL && sourceFolder->imapIconType == FT_TRASH))
     valid = FALSE;
 
-  if(valid == TRUE && destination == NULL)
-  {
-    LockFolderListShared(G->folders);
-    ForEachFolderNode(G->folders, folderNode)
-    {
-      struct Folder *candidate = folderNode->folder;
-      if(candidate->imapIconType == FT_TRASH &&
-         strcmp(candidate->imapAccountKey, sourceFolder->imapAccountKey) == 0 &&
-         candidate->imapMailbox[0] != '\0')
-      {
-        trashFolder = candidate;
-        trashMatches++;
-      }
-    }
-    UnlockFolderList(G->folders);
-
-    if(trashMatches != 1)
-      valid = FALSE;
-  }
-
   if(valid == TRUE &&
-     (trashFolder == NULL || trashFolder == sourceFolder ||
-      trashFolder->imapMailbox[0] == '\0' ||
-      strcmp(sourceFolder->imapAccountKey, trashFolder->imapAccountKey) != 0 ||
-      strcmp(sourceFolder->imapMailbox, trashFolder->imapMailbox) == 0 ||
-      strlcpy(accountKey, sourceFolder->imapAccountKey, sizeof(accountKey)) >= sizeof(accountKey)))
+     strlcpy(accountKey, sourceFolder->imapAccountKey, sizeof(accountKey)) >= sizeof(accountKey))
     valid = FALSE;
 
   if(valid == TRUE)
@@ -808,6 +782,8 @@ static BOOL MA_QueueIMAPBatch(struct MailList *mlist, struct Folder *destination
       {
         foundServer = TRUE;
         serverID = msn->id;
+        if(destination == NULL)
+          trashFolder = ResolveIMAPTrashFolder(msn);
         break;
       }
     }
@@ -815,6 +791,13 @@ static BOOL MA_QueueIMAPBatch(struct MailList *mlist, struct Folder *destination
     if(foundServer == FALSE)
       valid = FALSE;
   }
+
+  if(valid == TRUE &&
+     (trashFolder == NULL || trashFolder == sourceFolder ||
+      trashFolder->imapMailbox[0] == '\0' ||
+      strcmp(sourceFolder->imapAccountKey, trashFolder->imapAccountKey) != 0 ||
+      strcmp(sourceFolder->imapMailbox, trashFolder->imapMailbox) == 0))
+    valid = FALSE;
 
   if(valid == TRUE)
   {

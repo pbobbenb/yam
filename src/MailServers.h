@@ -32,6 +32,7 @@
 
 // forward declarations
 struct Config;
+struct Folder;
 struct MailList;
 
 // an enumeration type to flag a mail server
@@ -137,10 +138,10 @@ struct MailServerNode
   BOOL imapSyncPending;                  // [MST_IMAP]: IDLE change still requiring a sync
   BOOL imapSyncIncludesIdle;             // [MST_IMAP]: outstanding sync covers IDLE changes
   BOOL imapSyncRetry;                    // [MST_IMAP]: pending sync has a retry timer
-  int imapTrashFolderID;                 // [MST_IMAP]: reserved folder preferences; 0 means automatic
+  int imapTrashFolderID;                 // [MST_IMAP]: Trash folder preference; 0 means automatic
   int imapJunkFolderID;
   int imapArchiveFolderID;
-  BOOL imapUseServerFolders;             // [MST_IMAP]: reserved for future mail operations
+  BOOL imapUseServerFolders;             // [MST_IMAP]: use configured server Trash; Junk/Archive reserved
 
   // mail server type specific flags
   unsigned int smtpFlags;                // [MST_SMTP]: runtime SMTP flags found during connection
@@ -170,6 +171,7 @@ BOOL CompareMailServerLists(const struct MinList *msl1, const struct MinList *ms
 struct MailServerNode *GetMailServer(const struct MinList *mailServerList, const unsigned int num);
 BOOL IsUniqueMailServerID(const struct MinList *mailServerList, const int id);
 struct MailServerNode *FindMailServer(const struct MinList *mailServerList, const int id);
+struct Folder *ResolveIMAPTrashFolder(const struct MailServerNode *server);
 
 #define LockMailServer(msn)   ObtainSemaphore(&(msn)->lock)
 #define UnlockMailServer(msn) ReleaseSemaphore(&(msn)->lock)

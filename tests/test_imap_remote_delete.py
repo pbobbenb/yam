@@ -10,6 +10,156 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IMAPRemoteDeleteTest(unittest.TestCase):
+    def test_selected_trash_is_used_only_when_enabled_and_valid(self):
+        servers = (ROOT / "src/MailServers.c").read_text()
+        resolver = servers[servers.index("struct Folder *ResolveIMAPTrashFolder("):
+                           servers.index("/// CreateNewMailServer")]
+        source = (ROOT / "src/YAM_MA.c").read_text()
+        queue = source[source.index("static BOOL MA_QueueIMAPBatch("):
+                       source.index("BOOL MA_QueueIMAPDelete(")]
+        header = (ROOT / "src/tcp/imap.h").read_text()
+        batch = header[header.index("struct IMAPDeleteItem\n"):
+                       header.index("enum IMAPMailboxKind")]
+        harness = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef int BOOL;
+typedef void *APTR;
+#define TRUE 1
+#define FALSE 0
+#define SIZE_PATHFILE 512
+#define SIZE_NAME 128
+#define SIZE_MFILE 64
+#define MST_IMAP 3
+#define FT_TRASH 2
+#define TA_MoveIMAPMessagesToTrash 1
+#define TT_MoveIMAPMessagesToTrash_Batch 2
+#define TAG_DONE 0
+#define MSG_CO_IMAP_SYNC_FAILURE 1
+#define tr(x) (x)
+#define W(...) ((void)0)
+#define isGroupFolder(f) ((f)->group)
+#define isServerActive(s) ((s)->active)
+#define ForEachFolderNode(list, node) for((node) = (list); (node); (node) = (node)->next)
+#define ForEachMailNode(list, node) for((node) = (list)->head; (node); (node) = (node)->next)
+#define FirstMailNode(list) ((list)->head)
+#define IterateList(list, type, node) for((node) = *(list); (node); (node) = (node)->next)
+struct Folder {
+  int ID, group, imapIconType;
+  char imapDelimiter;
+  char imapMailbox[SIZE_PATHFILE], imapAccountKey[40], Name[SIZE_NAME];
+};
+struct FolderNode { struct FolderNode *next; struct Folder *folder; };
+struct MailServerNode {
+  struct MailServerNode *next;
+  int id, type, active, imapUseServerFolders, imapTrashFolderID;
+  const char *key, *hostname;
+};
+struct Mail { struct Folder *Folder; char MailFile[SIZE_MFILE]; };
+struct MailNode { struct MailNode *next; struct Mail *mail; };
+struct MailList { size_t count; struct MailNode *head; };
+static struct { struct FolderNode *folders; void *configSemaphore; } globals, *G = &globals;
+static struct { struct MailServerNode *imapServerList; } config, *C = &config;
+static struct IMAPDeleteBatch *queued;
+static int errors, locks;
+static void LockFolderListShared(struct FolderNode *list) { (void)list; locks++; }
+static void UnlockFolderList(struct FolderNode *list) { (void)list; locks--; }
+static void ObtainSemaphoreShared(void *s) { (void)s; }
+static void ReleaseSemaphore(void *s) { (void)s; }
+static struct Folder *FindFolderByID(struct FolderNode *list, int id) {
+  for(; list; list = list->next)
+    if(list->folder->ID == id) return list->folder;
+  return NULL;
+}
+#define strlcpy test_strlcpy
+static size_t strlcpy(char *dst, const char *src, size_t size) {
+  size_t len = strlen(src), n = len < size - 1 ? len : size - 1;
+  memcpy(dst, src, n); dst[n] = 0; return len;
+}
+static void BuildIMAPFolderNames(const struct MailServerNode *server, const char *mailbox,
+                                char *key, size_t size, char *name, size_t nameSize) {
+  (void)mailbox; (void)name; (void)nameSize;
+  strlcpy(key, server->key, size);
+}
+static int MA_ReportIMAPMailBusy(struct Mail *mail) { (void)mail; return FALSE; }
+static void ER_NewError(int message, const char *name) { (void)message; (void)name; errors++; }
+static APTR DoAction(void *obj, int action, int tag, struct IMAPDeleteBatch *batch, int end) {
+  (void)obj; (void)action; (void)tag; (void)end; assert(!queued); queued = batch; return batch;
+}
+'''
+        main = r'''
+int main(void) {
+  struct Folder inbox = { .ID = 1, .imapMailbox = "INBOX", .imapAccountKey = "a" };
+  struct Folder detected = { .ID = 2, .imapIconType = FT_TRASH,
+                            .imapMailbox = "Trash", .imapAccountKey = "a" };
+  struct Folder custom = { .ID = 3, .imapMailbox = "DeletedByYAM", .imapAccountKey = "a" };
+  struct Folder other = { .ID = 4, .imapIconType = FT_TRASH,
+                         .imapMailbox = "Trash", .imapAccountKey = "b" };
+  struct Folder duplicate = { .ID = 5, .imapIconType = FT_TRASH,
+                             .imapMailbox = "OtherTrash", .imapAccountKey = "a" };
+  struct FolderNode extra = { NULL, &duplicate }, foreign = { NULL, &other },
+                    chosen = { &foreign, &custom }, trash = { &chosen, &detected },
+                    root = { &trash, &inbox };
+  struct MailServerNode server = { .id = 7, .type = MST_IMAP, .active = TRUE,
+                                  .key = "a", .hostname = "imap.example",
+                                  .imapTrashFolderID = 3 };
+  struct Mail mail = { .Folder = &inbox, .MailFile = "abcdefghijkl.001," };
+  struct MailNode node = { NULL, &mail };
+  struct MailList list = { 1, &node };
+  G->folders = &root; C->imapServerList = &server;
+  assert(MA_QueueIMAPBatch(&list, NULL));
+  assert(queued->trashFolderID == 2 && !strcmp(queued->trashMailbox, "Trash"));
+  free(queued); queued = NULL;
+  server.imapUseServerFolders = TRUE;
+  foreign.next = &extra;
+  assert(MA_QueueIMAPBatch(&list, NULL));
+  assert(queued->trashFolderID == 3 && !strcmp(queued->trashMailbox, "DeletedByYAM"));
+  assert(queued->sourceFolderID == 1 && queued->serverID == 7 && !queued->manualMove);
+  free(queued); queued = NULL;
+  server.imapTrashFolderID = 4;
+  assert(!MA_QueueIMAPBatch(&list, NULL) && !queued);
+  server.imapTrashFolderID = 99;
+  assert(!MA_QueueIMAPBatch(&list, NULL) && !queued);
+  server.imapTrashFolderID = 3;
+  custom.group = TRUE;
+  assert(!MA_QueueIMAPBatch(&list, NULL) && !queued);
+  custom.group = FALSE; custom.imapMailbox[0] = 0;
+  assert(!MA_QueueIMAPBatch(&list, NULL) && !queued);
+  strcpy(custom.imapMailbox, "DeletedByYAM");
+  mail.Folder = &custom;
+  assert(!MA_QueueIMAPBatch(&list, NULL) && !queued);
+  mail.Folder = &inbox;
+  server.imapUseServerFolders = FALSE;
+  assert(!MA_QueueIMAPBatch(&list, NULL) && !queued);
+  foreign.next = NULL;
+  assert(MA_QueueIMAPBatch(&list, NULL) && queued->trashFolderID == 2);
+  free(queued); queued = NULL;
+  server.imapUseServerFolders = TRUE; server.imapTrashFolderID = 0;
+  assert(MA_QueueIMAPBatch(&list, NULL) && queued->trashFolderID == 2);
+  free(queued); queued = NULL;
+  trash.next = NULL;
+  detected.imapIconType = 0;
+  assert(!MA_QueueIMAPBatch(&list, NULL) && !queued);
+  trash.next = &chosen;
+  server.imapTrashFolderID = 99;
+  assert(MA_QueueIMAPBatch(&list, &custom));
+  assert(queued->trashFolderID == 3 && queued->manualMove);
+  free(queued); queued = NULL;
+  assert(errors == 7 && !locks);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.c"
+            executable = pathlib.Path(tmp) / "test"
+            path.write_text(harness + batch + resolver + queue + main)
+            subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                            "-Wdeclaration-after-statement", str(path), "-o", str(executable)],
+                           check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_discard_worker_finishes_only_confirmed_moves(self):
         source = (ROOT / "src/tcp/imap.c").read_text()
         helper_start = source.index("static BOOL MoveIMAPDraftToTrash(")

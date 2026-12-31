@@ -1446,23 +1446,9 @@ enum LocalDraftDiscardResult PrepareLocalDraftDiscard(
         FreeIMAPUploadQueue(&queue);
         if(confirmed)
         {
-          struct FolderNode *trashNode;
-          struct Folder *trashFolder = NULL;
-          unsigned int trashCount = 0;
+          struct Folder *trashFolder = ResolveIMAPTrashFolder(matched);
 
-          ForEachFolderNode(G->folders, trashNode)
-          {
-            struct Folder *trash = trashNode->folder;
-            if(trash != NULL && !isGroupFolder(trash) &&
-               trash->imapIconType == FT_TRASH &&
-               strcmp(trash->imapAccountKey, folder->imapAccountKey) == 0 &&
-               trash->imapMailbox[0] != '\0')
-            {
-              trashFolder = trash;
-              trashCount++;
-            }
-          }
-          if(folder->imapIconType != FT_DRAFTS || trashCount != 1 ||
+          if(folder->imapIconType != FT_DRAFTS || trashFolder == NULL || trashFolder == folder ||
              isServerActive(matched) == FALSE)
             safe = FALSE;
           else if(remote == FALSE)
@@ -4201,7 +4187,8 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
          request->state.uidMapAvailable == FALSE || request->state.uidMapRebuilding == TRUE ||
          request->state.uidValidity == 0 || trashFolder == NULL || trashFolder == folder ||
          trashFolder->imapEditing ||
-         (request->deleteBatch->manualMove == FALSE && trashFolder->imapIconType != FT_TRASH) ||
+         (request->deleteBatch->manualMove == FALSE &&
+          trashFolder != ResolveIMAPTrashFolder(request->server)) ||
          strcmp(trashFolder->imapAccountKey, key) != 0 ||
          strcmp(trashFolder->imapMailbox, folder->imapMailbox) == 0 ||
          strcmp(trashFolder->imapMailbox, request->deleteBatch->trashMailbox) != 0)
@@ -4370,7 +4357,7 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
        strcmp(request->lock->uploadKey, request->draftDiscardKey) != 0 ||
        request->comparisonFile == NULL || request->uid == 0 || request->uidValidity == 0 ||
        trashFolder == NULL || trashFolder == folder || trashFolder->ID == 0 ||
-       trashFolder->imapIconType != FT_TRASH || trashFolder->imapEditing ||
+       trashFolder != ResolveIMAPTrashFolder(request->server) || trashFolder->imapEditing ||
        request->discardTrashMailbox == NULL || request->discardTrashMailbox[0] == '\0' ||
        strcmp(trashFolder->imapAccountKey, key) != 0 ||
        strcmp(trashFolder->imapMailbox, request->discardTrashMailbox) != 0 ||
@@ -4409,7 +4396,7 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
        request->comparisonFile == NULL || request->trashLock == NULL ||
        trashFolder == NULL || trashFolder->ID != request->trashLock->folderID ||
        trashFolder->imapSyncGeneration != request->trashLock->generation ||
-       trashFolder->imapIconType != FT_TRASH || trashFolder->imapEditing ||
+       trashFolder != ResolveIMAPTrashFolder(request->server) || trashFolder->imapEditing ||
        request->discardTrashMailbox == NULL ||
        strcmp(trashFolder->imapAccountKey, key) != 0 ||
        strcmp(trashFolder->imapMailbox, request->discardTrashMailbox) != 0 ||
@@ -4544,29 +4531,15 @@ int ProcessIMAPSyncRequest(struct IMAPSyncRequest *request)
     if(request->sentDraftCleanup == TRUE)
     {
       struct IMAPUploadRecord *record;
-      struct FolderNode *folderNode;
-      struct Folder *trashFolder = NULL;
-      unsigned int trashMatches = 0;
+      struct Folder *trashFolder = ResolveIMAPTrashFolder(request->server);
 
       for(record = queue.records; record != NULL; record = record->next)
         if(strcmp(record->filenameKey, request->draftSnapshotKey) == 0)
           break;
-      ForEachFolderNode(G->folders, folderNode)
-      {
-        struct Folder *possibleTrash = folderNode->folder;
-        if(possibleTrash != NULL && !isGroupFolder(possibleTrash) &&
-           possibleTrash->imapIconType == FT_TRASH &&
-           strcmp(possibleTrash->imapAccountKey, key) == 0 &&
-           possibleTrash->imapMailbox[0] != '\0')
-        {
-          trashFolder = possibleTrash;
-          trashMatches++;
-        }
-      }
       if(record == NULL ||
          IsUniqueConfirmedSentIMAPDraftSnapshot(&queue, request->draftDiscardKey,
                                                 request->draftSnapshotKey, record) == FALSE ||
-         trashMatches != 1 ||
+         trashFolder == NULL ||
          trashFolder == folder ||
          GetIMAPDraftSnapshotPath(folder, request->server, &queue,
                                   record->filenameKey, snapshotPath,
@@ -4838,7 +4811,8 @@ draftMapCleanup:
 
     if(trashFolder == NULL || request->trashLock == NULL ||
        trashFolder->imapSyncGeneration != request->trashLock->generation ||
-       trashFolder->imapIconType != FT_TRASH || strcmp(trashFolder->imapAccountKey, key) != 0 ||
+       trashFolder != ResolveIMAPTrashFolder(request->server) ||
+       strcmp(trashFolder->imapAccountKey, key) != 0 ||
        request->deleteBatch == NULL || request->deleteItemIndex >= request->deleteBatch->count ||
        MA_GetIndex(folder) == FALSE || MA_GetIndex(trashFolder) == FALSE)
       return FALSE;

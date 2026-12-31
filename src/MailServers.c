@@ -42,17 +42,70 @@
 #include "extrasrc.h"
 
 #include "Config.h"
+#include "FolderList.h"
 #include "Locale.h"
 #include "MailList.h"
 #include "MailServers.h"
 #include "Timer.h"
 #include "UserIdentity.h"
+#include "tcp/imap.h"
 
 #include "Debug.h"
 
 /***************************************************************************
  Module: MailServer related routines
 ***************************************************************************/
+
+/// ResolveIMAPTrashFolder
+// Called on the main thread while the server configuration is stable.
+struct Folder *ResolveIMAPTrashFolder(const struct MailServerNode *server)
+{
+  struct FolderNode *node;
+  struct Folder *result = NULL;
+  char key[SIZE_PATHFILE], name[SIZE_NAME];
+  unsigned int matches = 0;
+
+  if(server == NULL || server->type != MST_IMAP)
+  {
+    W(DBF_NET, "cannot resolve IMAP Trash without an IMAP server");
+    return NULL;
+  }
+
+  BuildIMAPFolderNames(server, "", key, sizeof(key), name, sizeof(name));
+  LockFolderListShared(G->folders);
+  if(server->imapUseServerFolders && server->imapTrashFolderID != 0)
+  {
+    result = FindFolderByID(G->folders, server->imapTrashFolderID);
+    if(result == NULL || isGroupFolder(result) || result->ID == 0 ||
+       result->imapMailbox[0] == '\0' || strcmp(result->imapAccountKey, key) != 0)
+    {
+      W(DBF_NET, "invalid configured IMAP Trash folder for server '%s'", server->hostname);
+      result = NULL;
+    }
+  }
+  else
+  {
+    ForEachFolderNode(G->folders, node)
+    {
+      struct Folder *folder = node->folder;
+      if(!isGroupFolder(folder) && folder->ID != 0 && folder->imapIconType == FT_TRASH &&
+         folder->imapMailbox[0] != '\0' && strcmp(folder->imapAccountKey, key) == 0)
+      {
+        result = folder;
+        matches++;
+      }
+    }
+    if(matches != 1)
+    {
+      W(DBF_NET, "cannot resolve unique IMAP Trash folder for server '%s'", server->hostname);
+      result = NULL;
+    }
+  }
+  UnlockFolderList(G->folders);
+  return result;
+}
+
+///
 
 /// CreateNewMailServer
 //  Initializes a new POP3/IMAP/SMTP account

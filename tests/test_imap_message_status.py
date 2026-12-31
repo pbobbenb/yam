@@ -42,6 +42,9 @@ class IMAPMessageStatusTest(unittest.TestCase):
         source = (ROOT / "src/tcp/imap.c").read_text()
         start = source.index("enum LocalDraftDiscardResult PrepareLocalDraftDiscard(\n")
         end = source.index("static BOOL SaveUncertainIMAPDraftMove(", start)
+        servers = (ROOT / "src/MailServers.c").read_text()
+        resolver = servers[servers.index("struct Folder *ResolveIMAPTrashFolder("):
+                           servers.index("/// CreateNewMailServer")]
         harness = r'''
 #include <assert.h>
 #include <stdio.h>
@@ -53,6 +56,7 @@ typedef int BOOL;
 #define SIZE_NAME 128
 #define FT_DRAFTS 1
 #define FT_TRASH 2
+#define MST_IMAP 3
 #define W(...) ((void)0)
 #define isGroupFolder(folder) ((folder)->group)
 #define ForEachFolderNode(list, node) for((node) = (list); (node); (node) = (node)->next)
@@ -81,18 +85,26 @@ struct Folder {
   struct IMAPUploadRecord *records;
 };
 struct FolderNode { struct FolderNode *next; struct Folder *folder; };
-struct MailServerNode { struct MailServerNode *next; const char *key; };
+struct MailServerNode {
+  struct MailServerNode *next; const char *key;
+  int type, imapUseServerFolders, imapTrashFolderID;
+};
 struct Mail { char MailFile[64]; };
 static struct { struct FolderNode *folders; } globals, *G = &globals;
 static struct { struct MailServerNode *imapServerList; } config, *C = &config;
 static int locked, cancellations;
-static void LockFolderListShared(struct FolderNode *list) { (void)list; assert(!locked); locked = 1; }
-static void UnlockFolderList(struct FolderNode *list) { (void)list; assert(locked); locked = 0; }
+static void LockFolderListShared(struct FolderNode *list) { (void)list; locked++; }
+static void UnlockFolderList(struct FolderNode *list) { (void)list; assert(locked); locked--; }
+static struct Folder *FindFolderByID(struct FolderNode *list, int id) {
+  for(; list; list = list->next)
+    if(list->folder->ID == id) return list->folder;
+  return NULL;
+}
 static size_t strlcpy(char *dst, const char *src, size_t size) {
   size_t len = strlen(src), n = len < size - 1 ? len : size - 1;
   memcpy(dst, src, n); dst[n] = 0; return len;
 }
-static void BuildIMAPFolderNames(struct MailServerNode *server, const char *mailbox,
+static void BuildIMAPFolderNames(const struct MailServerNode *server, const char *mailbox,
                                 char *key, size_t size, char *name, size_t nameSize) {
   (void)mailbox; (void)name; (void)nameSize; strlcpy(key, server->key, size);
 }
@@ -153,7 +165,8 @@ int main(void) {
   struct Folder duplicateTrash = { .ID = 5, .imapIconType = FT_TRASH, .imapAccountKey = "b", .imapMailbox = "OtherTrash" };
   struct FolderNode duplicateNode = { NULL, &duplicateTrash };
   struct FolderNode ta = { NULL, &trashA }, tn = { &ta, &trash }, bn = { &tn, &b }, an = { &bn, &a };
-  struct MailServerNode bs = { NULL, "b" }, as = { &bs, "a" };
+  struct MailServerNode bs = { .key = "b", .type = MST_IMAP },
+                        as = { .next = &bs, .key = "a", .type = MST_IMAP };
   struct Mail mail = { "abcdefghijkl.001,DR" };
   struct IMAPDraftDiscardTarget target;
   G->folders = &an; C->imapServerList = &as;
@@ -182,6 +195,16 @@ int main(void) {
   assert(PrepareLocalDraftDiscard(&mail, &target) == LOCAL_DRAFT_DISCARD_ERROR);
   assert(first.phase == IMAP_UPLOAD_PENDING);
   ta.next = NULL;
+  bs.imapUseServerFolders = TRUE; bs.imapTrashFolderID = duplicateTrash.ID;
+  ta.next = &duplicateNode;
+  duplicateTrash.imapIconType = 0;
+  assert(PrepareLocalDraftDiscard(&mail, &target) == LOCAL_DRAFT_DISCARD_REMOTE);
+  assert(target.trashFolderID == duplicateTrash.ID);
+  first.phase = IMAP_UPLOAD_PENDING;
+  bs.imapTrashFolderID = trashA.ID;
+  assert(PrepareLocalDraftDiscard(&mail, &target) == LOCAL_DRAFT_DISCARD_ERROR);
+  assert(first.phase == IMAP_UPLOAD_PENDING);
+  bs.imapUseServerFolders = FALSE; ta.next = NULL;
   assert(PrepareLocalDraftDiscard(&mail, &target) == LOCAL_DRAFT_DISCARD_REMOTE);
   assert(target.folderID == 2 && target.trashFolderID == 3 &&
          !strcmp(target.mailbox, "Drafts") && !strcmp(target.accountKey, "b"));
@@ -205,7 +228,7 @@ int main(void) {
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "test.c"
             executable = pathlib.Path(tmp) / "test"
-            path.write_text(harness + source[start:end] + main)
+            path.write_text(harness + resolver + source[start:end] + main)
             subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
                             "-Wdeclaration-after-statement", str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
@@ -711,7 +734,7 @@ struct Folder { int ID, Flags, Total, Unread, New, Type;
   BOOL imapEditing;
   void *messages;
   char Fullpath[SIZE_PATHFILE], imapAccountKey[40], imapMailbox[SIZE_PATHFILE]; };
-struct MailServerNode { int unused; };
+struct MailServerNode { struct Folder *trashFolder; };
 struct IMAPUIDMapping { struct IMAPUIDMapping *next; unsigned long uid; unsigned int flags; char filenameKey[18]; BOOL serverPresent; };
 struct IMAPUploadRecord {
   struct IMAPUploadRecord *next;
@@ -804,13 +827,18 @@ static int MUI_Request(void *app, void *window, int flags, const char *title,
   return mui_request_result;
 }
 static void MA_MoveCopy(struct Mail *mail, struct Folder *folder, const char *originator, unsigned long flags) {
-  (void)mail; (void)folder; (void)originator; (void)flags;
+  (void)originator; (void)flags;
+  mail->Folder = folder;
 }
 static void *DoMethod(void *obj, int method, ...) { (void)obj; (void)method; return current; }
 static struct Folder *FindFolderByID(void *unused, int id) {
   (void)unused;
   if(current && current->ID == id) return current;
   return destination.ID == id ? &destination : NULL;
+}
+static struct Folder *ResolveIMAPTrashFolder(const struct MailServerNode *server) {
+  if(server->trashFolder != NULL) return server->trashFolder;
+  return destination.imapIconType == FT_TRASH ? &destination : NULL;
 }
 static struct Folder *FO_GetFolderByType(int type, void *unused) {
   (void)unused; assert(type == FT_DRAFTS); return localDraftFolder;
@@ -1263,7 +1291,8 @@ int main(void) {
     req.operation = IMAP_SYNC_LOCK_DISCARD_TRASH;
     req.trashFolderID = destination.ID;
     req.discardTrashMailbox = "Trash";
-    destination.imapIconType = FT_TRASH;
+    server.trashFolder = &destination;
+    destination.imapIconType = 0;
     strcpy(destination.imapMailbox, "Trash");
     strcpy(destination.imapAccountKey, "other");
     assert(!ProcessIMAPSyncRequest(&req) && !req.trashLock);
@@ -1305,6 +1334,22 @@ int main(void) {
     assert(ProcessIMAPSyncRequest(&req));
     assert(!IsIMAPMailUploadInProgress(&localDraft));
     assert(!IsIMAPFolderSyncing(&destination));
+    server.trashFolder = NULL;
+    req.sentDraftCleanup = TRUE;
+    req.operation = IMAP_SYNC_BEGIN;
+    assert(ProcessIMAPSyncRequest(&req));
+    req.operation = IMAP_SYNC_PREPARE_DRAFT_DISCARD;
+    assert(!ProcessIMAPSyncRequest(&req) && !req.comparisonFile);
+    server.trashFolder = &destination;
+    strcpy(destination.imapMailbox, "CustomTrash");
+    assert(ProcessIMAPSyncRequest(&req));
+    assert(req.trashFolderID == destination.ID &&
+           !strcmp(req.discardTrashMailbox, "CustomTrash"));
+    req.operation = IMAP_SYNC_LOCK_DISCARD_TRASH;
+    assert(ProcessIMAPSyncRequest(&req) && req.trashLock);
+    req.operation = IMAP_SYNC_END;
+    assert(ProcessIMAPSyncRequest(&req));
+    server.trashFolder = NULL; req.sentDraftCleanup = FALSE;
     assert(remove(localDraft.MailFile) == 0);
     currentMail = NULL; localDraftFolder = NULL; has_upload_record = 0;
     uploadRecord.next = NULL; folder.imapIconType = 0;
@@ -1609,7 +1654,17 @@ int main(void) {
     move.operation = IMAP_SYNC_DELETE_BEGIN;
     batch.manualMove = FALSE;
     assert(!ProcessIMAPSyncRequest(&move));
+    server.trashFolder = &destination;
+    strcpy(batch.items[0].mailFile, mail.MailFile);
+    assert(ProcessIMAPSyncRequest(&move));
+    move.operation = IMAP_SYNC_DELETE_COMPLETE;
+    assert(ProcessIMAPSyncRequest(&move));
+    move.operation = IMAP_SYNC_END;
+    assert(ProcessIMAPSyncRequest(&move));
+    server.trashFolder = NULL;
     batch.manualMove = TRUE;
+    mail.Folder = &folder;
+    move.operation = IMAP_SYNC_DELETE_BEGIN;
     strcpy(alias.filenameKey, moveMapping.filenameKey);
     moveMapping.next = &alias;
     assert(!ProcessIMAPSyncRequest(&move));
