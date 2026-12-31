@@ -88,9 +88,11 @@ int main(void) {
         harness = r'''
 #include <assert.h>
 #include <stddef.h>
+#include <stdarg.h>
 #include <string.h>
 #include <strings.h>
 typedef int BOOL;
+enum IMAPMailboxKind { IMAP_MAILBOX_TRASH, IMAP_MAILBOX_JUNK, IMAP_MAILBOX_ARCHIVE };
 typedef struct Object { int value, disabled; } Object;
 #define FALSE 0
 #define TRUE 1
@@ -112,6 +114,7 @@ typedef struct Object { int value, disabled; } Object;
 #define obj NULL
 #define GETDATA struct Data *data = current
 #define DECLARE(name) static int name(void)
+#define METHOD(name) 6
 struct MailServerNode { int useCount, imapUseServerFolders, imapTrashFolderID, imapJunkFolderID, imapArchiveFolderID; };
 struct Folder { int ID, group, imapIconType; char imapAccountKey[32], imapMailbox[32], imapDelimiter; };
 struct FolderNode { struct FolderNode *next; struct Folder *folder; };
@@ -119,7 +122,7 @@ struct Data { Object *LV_IMAP, *CH_IMAPSERVERFOLDERS, *PO_IMAPTRASH, *PO_IMAPJUN
 static struct Data *current;
 static struct MailServerNode *selected;
 static struct { struct FolderNode *folders; } globals, *G = &globals;
-static int warnings;
+static int warnings, pending, refreshes;
 #define ForEachFolderNode(list, node) for((node) = (list); (node); (node) = (node)->next)
 #define LockFolderListShared(list) ((void)(list))
 #define UnlockFolderList(list) ((void)(list))
@@ -127,8 +130,21 @@ static int warnings;
 #define GetMUICheck(o) ((o)->value)
 #define nnset(o, attr, val) ((void)(attr), (o)->value = (val))
 #define set(o, attr, val) ((void)(attr), (o)->disabled = (val))
-static void DoMethod(Object *o, int method, int index, struct MailServerNode **server) {
-  (void)o; (void)method; (void)index; *server = selected;
+static void DoMethod(Object *o, int method, ...) {
+  va_list ap; (void)o;
+  va_start(ap, method);
+  if(method == MUIM_NList_GetEntry) {
+    struct MailServerNode **server;
+    (void)va_arg(ap, int);
+    server = va_arg(ap, struct MailServerNode **);
+    *server = selected;
+  } else refreshes++;
+  va_end(ap);
+}
+static const char *GetIMAPServerFolderPreview(struct Data *d, const struct MailServerNode *s,
+                                              int id, enum IMAPMailboxKind kind) {
+  (void)d; (void)s;
+  return pending && !id && kind == IMAP_MAILBOX_TRASH ? "Trash" : NULL;
 }
 static void BuildIMAPFolderNames(const struct MailServerNode *s, const char *mailbox,
                                  char *key, size_t keySize, char *name, size_t nameSize) {
@@ -159,6 +175,8 @@ int main(void) {
   server.imapTrashFolderID = 0; strcpy(d.imapAccountKey, "account");
   check.value = 1; IMAPServerFoldersChanged();
   assert(!server.imapTrashFolderID && server.imapJunkFolderID == 2 && warnings == 1);
+  pending = 1; IMAPServerFoldersChanged();
+  assert(!server.imapTrashFolderID && warnings == 1 && refreshes == 4);
   return 0;
 }
 '''

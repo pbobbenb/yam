@@ -204,6 +204,65 @@ int main(void) {
         self.assertIn("uin->draftFolderID = FindAutomaticIMAPFolder(incoming, FT_DRAFTS)", code)
         self.assertIn("uin->sentFolderID = FindAutomaticIMAPFolder(incoming, FT_SENT)", code)
 
+    def test_server_folder_previews_respect_choices_and_ambiguity(self):
+        ui = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
+        helper = section(ui, "static const char *GetIMAPServerFolderPreview(",
+                         "/// DECLARE(IMAPToGUI)")
+        unique = section((ROOT / "src/tcp/imap.c").read_text(),
+                         "const struct IMAPMailbox *FindUniqueIMAPMailbox(",
+                         "// List mailboxes without creating")
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+#include <string.h>
+enum IMAPMailboxKind { IMAP_MAILBOX_TRASH, IMAP_MAILBOX_JUNK, IMAP_MAILBOX_ARCHIVE };
+struct IMAPMailbox { struct IMAPMailbox *next; const char *name; int sortOrder; };
+struct MailServerNode { int imapUseServerFolders; };
+struct IMAPSetupPreview {
+  struct IMAPSetupPreview *next;
+  struct MailServerNode *server;
+  struct IMAPMailbox *mailboxes;
+  int matches;
+};
+struct Data { struct IMAPSetupPreview *imapPreviews; };
+static int IMAPSetupPreviewMatches(struct IMAPSetupPreview *p) { return p->matches; }
+'''
+        main = r'''
+int main(void) {
+  struct MailServerNode server = {1}, other = {1};
+  struct IMAPMailbox archive = {NULL, "Archive", IMAP_MAILBOX_ARCHIVE};
+  struct IMAPMailbox junk = {&archive, "Junk", IMAP_MAILBOX_JUNK};
+  struct IMAPMailbox trash = {&junk, "Trash", IMAP_MAILBOX_TRASH};
+  struct IMAPSetupPreview p = {NULL, &server, &trash, 1};
+  struct Data data = {&p};
+  assert(!strcmp(GetIMAPServerFolderPreview(&data, &server, 0, IMAP_MAILBOX_TRASH), "Trash"));
+  assert(!strcmp(GetIMAPServerFolderPreview(&data, &server, 0, IMAP_MAILBOX_JUNK), "Junk"));
+  assert(!strcmp(GetIMAPServerFolderPreview(&data, &server, 0, IMAP_MAILBOX_ARCHIVE), "Archive"));
+  assert(!GetIMAPServerFolderPreview(&data, &server, 42, IMAP_MAILBOX_TRASH));
+  assert(!GetIMAPServerFolderPreview(&data, &other, 0, IMAP_MAILBOX_TRASH));
+  p.matches = 0;
+  assert(!GetIMAPServerFolderPreview(&data, &server, 0, IMAP_MAILBOX_TRASH));
+  p.matches = 1; server.imapUseServerFolders = 0;
+  assert(!GetIMAPServerFolderPreview(&data, &server, 0, IMAP_MAILBOX_TRASH));
+  server.imapUseServerFolders = 1;
+  {
+    struct IMAPMailbox duplicate = {&trash, "Other Junk", IMAP_MAILBOX_JUNK};
+    p.mailboxes = &duplicate;
+    assert(!GetIMAPServerFolderPreview(&data, &server, 0, IMAP_MAILBOX_JUNK));
+  }
+  p.mailboxes = &trash; junk.next = NULL;
+  assert(!GetIMAPServerFolderPreview(&data, &server, 0, IMAP_MAILBOX_ARCHIVE));
+  return 0;
+}
+'''
+        run_c(harness + unique + helper + main)
+        gui = section(ui, "DECLARE(IMAPToGUI)", "/// DECLARE(IMAPFolderChanged)")
+        for field in ("TRASH", "JUNK", "ARCHIVE"):
+            self.assertIn(f"PO_IMAP{field} = FolderRequestPopupObject,\n"
+                          "                    MUIA_FolderRequestPopup_ShowAccount, TRUE,", ui)
+            self.assertIn(f"msn->imap{field.title()}FolderID, IMAP_MAILBOX_{field}", gui)
+        self.assertIn("MUIA_FolderRequestPopup_PreviewName, label", gui)
+
     def test_setup_preview_starts_with_passed_class_data(self):
         source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         preview = section(source, "struct IMAPSetupPreview\n", "/* CLASSDATA")

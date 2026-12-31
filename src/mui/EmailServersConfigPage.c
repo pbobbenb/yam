@@ -562,13 +562,18 @@ OVERLOAD(OM_NEW)
                   Child, HSpace(1),
                   Child, MakeCheckGroup(&CH_IMAPSERVERFOLDERS, tr(MSG_CO_IMAP_USE_SERVER_FOLDERS)),
                   Child, HSpace(1),
-                  Child, LLabel(tr(MSG_CO_IMAP_FOLDER_PENDING)),
                   Child, Label2(tr(MSG_MA_TRASH)),
-                  Child, PO_IMAPTRASH = FolderRequestPopupObject, End,
+                  Child, PO_IMAPTRASH = FolderRequestPopupObject,
+                    MUIA_FolderRequestPopup_ShowAccount, TRUE,
+                  End,
                   Child, Label2(tr(MSG_MA_SPAM)),
-                  Child, PO_IMAPJUNK = FolderRequestPopupObject, End,
+                  Child, PO_IMAPJUNK = FolderRequestPopupObject,
+                    MUIA_FolderRequestPopup_ShowAccount, TRUE,
+                  End,
                   Child, Label2(tr(MSG_MA_ARCHIVE)),
-                  Child, PO_IMAPARCHIVE = FolderRequestPopupObject, End,
+                  Child, PO_IMAPARCHIVE = FolderRequestPopupObject,
+                    MUIA_FolderRequestPopup_ShowAccount, TRUE,
+                  End,
                   Child, HSpace(1),
                   Child, GR_IMAP_SSLCERTWARNINGS = VGroup,
                     Child, HSpace(0),
@@ -2303,6 +2308,25 @@ DECLARE(DeletePOP3Entry)
 }
 
 ///
+static const char *GetIMAPServerFolderPreview(struct Data *data, const struct MailServerNode *server,
+                                              int folderID, enum IMAPMailboxKind kind)
+{
+  struct IMAPSetupPreview *preview;
+
+  if(server == NULL || !server->imapUseServerFolders || folderID != 0)
+    return NULL;
+  for(preview = data->imapPreviews; preview != NULL; preview = preview->next)
+  {
+    if(preview->server == server && IMAPSetupPreviewMatches(preview))
+    {
+      const struct IMAPMailbox *mailbox = FindUniqueIMAPMailbox(preview->mailboxes, kind);
+      return mailbox != NULL ? mailbox->name : NULL;
+    }
+  }
+  return NULL;
+}
+
+///
 /// DECLARE(IMAPToGUI)
 DECLARE(IMAPToGUI)
 {
@@ -2315,6 +2339,10 @@ DECLARE(IMAPToGUI)
 
   if(msn != NULL)
   {
+    const char *previews[3];
+    Object *popups[3];
+    int i;
+
     nnset(data->CH_IMAPENABLED, MUIA_Selected, isServerActive(msn));
     nnset(data->ST_IMAPDESC, MUIA_String_Contents, msn->description);
     nnset(data->ST_IMAPHOST, MUIA_String_Contents, msn->hostname);
@@ -2327,6 +2355,20 @@ DECLARE(IMAPToGUI)
     nnset(data->PO_IMAPTRASH, MUIA_FolderRequestPopup_FolderID, msn->imapTrashFolderID);
     nnset(data->PO_IMAPJUNK, MUIA_FolderRequestPopup_FolderID, msn->imapJunkFolderID);
     nnset(data->PO_IMAPARCHIVE, MUIA_FolderRequestPopup_FolderID, msn->imapArchiveFolderID);
+    previews[0] = GetIMAPServerFolderPreview(data, msn, msn->imapTrashFolderID, IMAP_MAILBOX_TRASH);
+    previews[1] = GetIMAPServerFolderPreview(data, msn, msn->imapJunkFolderID, IMAP_MAILBOX_JUNK);
+    previews[2] = GetIMAPServerFolderPreview(data, msn, msn->imapArchiveFolderID, IMAP_MAILBOX_ARCHIVE);
+    popups[0] = data->PO_IMAPTRASH; popups[1] = data->PO_IMAPJUNK; popups[2] = data->PO_IMAPARCHIVE;
+    for(i = 0; i < 3; i++)
+    {
+      if(previews[i] != NULL)
+      {
+        char label[SIZE_PATHFILE];
+        snprintf(label, sizeof(label), "%s / %s",
+                 IsStrEmpty(msn->description) ? msn->hostname : msn->description, previews[i]);
+        set(popups[i], MUIA_FolderRequestPopup_PreviewName, label);
+      }
+    }
     nnset(data->NM_IMAPINTERVAL, MUIA_Numeric_Value, msn->downloadInterval);
     nnset(data->LB_IMAPPORT, MUIA_Text_Contents, hasServerSSL(msn) ? "993" : "143");
     xset(data->CY_IMAPSECURE, MUIA_NoNotify, TRUE,
@@ -2476,6 +2518,7 @@ DECLARE(IMAPServerFoldersChanged)
   BOOL missing = FALSE;
   int *ids[3];
   Object *popups[3];
+  const enum IMAPMailboxKind kinds[3] = { IMAP_MAILBOX_TRASH, IMAP_MAILBOX_JUNK, IMAP_MAILBOX_ARCHIVE };
   int i;
 
   DoMethod(data->LV_IMAP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &msn);
@@ -2489,13 +2532,15 @@ DECLARE(IMAPServerFoldersChanged)
   {
     if(enabled && *ids[i] == 0)
     {
-      *ids[i] = FindAutomaticIMAPSpecialFolder(msn, i);
+      if(GetIMAPServerFolderPreview(data, msn, *ids[i], kinds[i]) == NULL)
+        *ids[i] = FindAutomaticIMAPSpecialFolder(msn, i);
       nnset(popups[i], MUIA_FolderRequestPopup_FolderID, *ids[i]);
-      if(*ids[i] == 0)
+      if(*ids[i] == 0 && GetIMAPServerFolderPreview(data, msn, *ids[i], kinds[i]) == NULL)
         missing = TRUE;
     }
     set(popups[i], MUIA_Disabled, !enabled);
   }
+  DoMethod(obj, METHOD(IMAPToGUI));
   if(missing)
     MUI_Request(_app(obj), _win(obj), MUIF_NONE, NULL, tr(MSG_OkayReq),
                 tr(MSG_CO_IMAP_FOLDER_AUTOFILL_MISSING));
