@@ -37,6 +37,7 @@ typedef void *APTR;
 #define FT_TRASH 2
 #define FT_SPAM 3
 #define FT_INCOMING 4
+#define FT_ARCHIVE 5
 #define stricmp strcasecmp
 #define TA_MoveIMAPMessagesToTrash 1
 #define TT_MoveIMAPMessagesToTrash_Batch 2
@@ -58,7 +59,7 @@ struct Folder {
 struct FolderNode { struct FolderNode *next; struct Folder *folder; };
 struct MailServerNode {
   struct MailServerNode *next;
-  int id, type, active, imapUseServerFolders, imapTrashFolderID, imapJunkFolderID;
+  int id, type, active, imapUseServerFolders, imapTrashFolderID, imapJunkFolderID, imapArchiveFolderID;
   const char *key, *hostname;
 };
 struct Mail { struct Folder *Folder; char MailFile[SIZE_MFILE]; };
@@ -173,6 +174,20 @@ int main(void) {
   assert(!ResolveIMAPSpecialFolder(&server, FT_INCOMING));
   server.imapUseServerFolders = FALSE;
   assert(!IsIMAPJunkFolder(&server, &detected));
+  server.imapUseServerFolders = TRUE;
+  server.imapArchiveFolderID = custom.ID;
+  assert(ResolveIMAPSpecialFolder(&server, FT_ARCHIVE) == &custom);
+  server.imapArchiveFolderID = other.ID;
+  assert(!ResolveIMAPSpecialFolder(&server, FT_ARCHIVE));
+  server.imapArchiveFolderID = 99;
+  assert(!ResolveIMAPSpecialFolder(&server, FT_ARCHIVE));
+  server.imapArchiveFolderID = 0;
+  strcpy(custom.imapMailbox, "INBOX/Archive"); custom.imapDelimiter = '/';
+  assert(ResolveIMAPSpecialFolder(&server, FT_ARCHIVE) == &custom);
+  strcpy(detected.imapMailbox, "Archives");
+  assert(!ResolveIMAPSpecialFolder(&server, FT_ARCHIVE));
+  detected.group = TRUE;
+  assert(ResolveIMAPSpecialFolder(&server, FT_ARCHIVE) == &custom);
   assert(errors == 7 && !locks);
   return 0;
 }

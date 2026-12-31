@@ -67,7 +67,8 @@ struct Folder *ResolveIMAPSpecialFolder(const struct MailServerNode *server, con
   int selectedID = 0;
 
   if(server == NULL || server->type != MST_IMAP ||
-     (folderType != FT_TRASH && folderType != FT_SPAM && folderType != FT_INCOMING))
+     (folderType != FT_TRASH && folderType != FT_SPAM && folderType != FT_INCOMING &&
+      folderType != FT_ARCHIVE))
   {
     W(DBF_NET, "cannot resolve IMAP special folder: invalid server or role");
     return NULL;
@@ -79,6 +80,8 @@ struct Folder *ResolveIMAPSpecialFolder(const struct MailServerNode *server, con
       selectedID = server->imapTrashFolderID;
     else if(folderType == FT_SPAM)
       selectedID = server->imapJunkFolderID;
+    else if(folderType == FT_ARCHIVE)
+      selectedID = server->imapArchiveFolderID;
   }
 
   BuildIMAPFolderNames(server, "", key, sizeof(key), name, sizeof(name));
@@ -99,8 +102,15 @@ struct Folder *ResolveIMAPSpecialFolder(const struct MailServerNode *server, con
     ForEachFolderNode(G->folders, node)
     {
       struct Folder *folder = node->folder;
-      BOOL matchesRole = folderType == FT_INCOMING ? stricmp(folder->imapMailbox, "INBOX") == 0 :
-                                                   (int)folder->imapIconType == folderType;
+      const char *leaf = folder->imapMailbox;
+      const char *separator = folder->imapDelimiter ? strrchr(leaf, folder->imapDelimiter) : NULL;
+      BOOL matchesRole;
+
+      if(separator != NULL)
+        leaf = separator + 1;
+      matchesRole = folderType == FT_INCOMING ? stricmp(folder->imapMailbox, "INBOX") == 0 :
+                    folderType == FT_ARCHIVE ? (stricmp(leaf, "Archive") == 0 || stricmp(leaf, "Archives") == 0) :
+                                               (int)folder->imapIconType == folderType;
       if(!isGroupFolder(folder) && folder->ID != 0 && matchesRole &&
          folder->imapMailbox[0] != '\0' && strcmp(folder->imapAccountKey, key) == 0)
       {

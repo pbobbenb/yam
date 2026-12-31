@@ -60,6 +60,7 @@ typedef int BOOL;
 #define MST_IMAP 3
 #define FT_SPAM 3
 #define FT_INCOMING 4
+#define FT_ARCHIVE 5
 #define stricmp strcasecmp
 #define W(...) ((void)0)
 #define isGroupFolder(folder) ((folder)->group)
@@ -85,13 +86,14 @@ struct IMAPUploadRecord {
 struct IMAPUploadQueue { struct IMAPUploadRecord *records; };
 struct Folder {
   char imapAccountKey[20], imapMailbox[20];
+  char imapDelimiter;
   int ID, imapIconType, group, imapEditing, syncing, failLoad, failCancel, failPresence;
   struct IMAPUploadRecord *records;
 };
 struct FolderNode { struct FolderNode *next; struct Folder *folder; };
 struct MailServerNode {
   struct MailServerNode *next; const char *key;
-  int type, imapUseServerFolders, imapTrashFolderID, imapJunkFolderID;
+  int type, imapUseServerFolders, imapTrashFolderID, imapJunkFolderID, imapArchiveFolderID;
 };
 struct Mail { char MailFile[64]; };
 static struct { struct FolderNode *folders; } globals, *G = &globals;

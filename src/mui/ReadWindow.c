@@ -977,8 +977,13 @@ DECLARE(ArchiveMailRequest)
   if(MailExists(mail, srcfolder) == TRUE)
   {
     BOOL closeAfter = FALSE;
-    int pos = SelectMessage(mail); // select the message in the folder and return position
+    int pos;
     int entries;
+
+    if(MA_ArchiveIMAPMail(mail))
+      return 0;
+
+    pos = SelectMessage(mail); // select the message in the folder and return position
 
     // determine the index of the mail to be selected afterwards
     if(xget(G->MA->GUI.PG_MAILLIST, MUIA_MainMailList_SortOrderReversed) == TRUE)

@@ -3505,6 +3505,66 @@ HOOKPROTONHNONP(MA_CopyMessageFunc, void)
 MakeHook(MA_CopyMessageHook, MA_CopyMessageFunc);
 
 ///
+// TRUE means server-folder archiving applies, including a reported failure.
+BOOL MA_ArchiveIMAPMails(struct MailList *mlist)
+{
+  struct MailNode *node = mlist != NULL ? FirstMailNode(mlist) : NULL;
+  struct Folder *source = node != NULL && node->mail != NULL ? node->mail->Folder : NULL;
+  struct MailServerNode *server = FindIMAPMailServer(source);
+  struct Folder *destination;
+
+  if(server == NULL || !server->imapUseServerFolders)
+    return FALSE;
+  if(!isServerActive(server))
+  {
+    ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), source->Name);
+    return TRUE;
+  }
+  destination = ResolveIMAPSpecialFolder(server, FT_ARCHIVE);
+  if(destination == NULL)
+  {
+    ER_NewError(tr(MSG_CO_IMAP_ARCHIVE_FOLDER_MISSING), server->hostname);
+    return TRUE;
+  }
+  ForEachMailNode(mlist, node)
+  {
+    if(node->mail == NULL || node->mail->Folder != source)
+    {
+      ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), source->Name);
+      return TRUE;
+    }
+    if(MA_ReportIMAPMailBusy(node->mail))
+      return TRUE;
+  }
+  ForEachMailNode(mlist, node)
+    setStatusToRead(node->mail);
+  if(destination != source)
+    MA_QueueIMAPBatch(mlist, destination);
+  return TRUE;
+}
+
+BOOL MA_ArchiveIMAPMail(struct Mail *mail)
+{
+  struct MailServerNode *server = mail != NULL ? FindIMAPMailServer(mail->Folder) : NULL;
+  struct MailList *list;
+
+  if(server == NULL || !server->imapUseServerFolders)
+    return FALSE;
+  list = CreateMailList();
+  if(list == NULL)
+    ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), mail->Folder->Name);
+  else
+  {
+    if(AddNewMailNode(list, mail) != NULL)
+      MA_ArchiveIMAPMails(list);
+    else
+      ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), mail->Folder->Name);
+    DeleteMailList(list);
+  }
+  return TRUE;
+}
+
+///
 /// ArchiveMail
 // move a mail to the archive folder
 void MA_ArchiveMail(struct Mail *mail)
@@ -3516,6 +3576,9 @@ void MA_ArchiveMail(struct Mail *mail)
   BOOL saveTree = FALSE;
 
   ENTER();
+
+  if(MA_ArchiveIMAPMail(mail))
+    return;
 
   // extract the year from the mail's date
   d = ldiv(DateStamp2Long(&mail->Date), 10000);
@@ -3595,6 +3658,13 @@ HOOKPROTONHNONP(MA_ArchiveMessageFunc, void)
     struct MailNode *mnode;
     ULONG i;
     LONG selectNext = -1;
+
+    if(MA_ArchiveIMAPMails(mlist))
+    {
+      DeleteMailList(mlist);
+      MA_ChangeSelected(FALSE);
+      return;
+    }
 
     if(mlist->count == 1)
     {

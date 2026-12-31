@@ -395,6 +395,8 @@ void MA_GetAddress(struct MailList *mlist, struct MUI_NListtree_TreeNode *dropTa
 BOOL MA_ImportMessages(const char *fname, const ULONG flags);
 struct MA_ClassData *MA_New(void);
 void  MA_ArchiveMail(struct Mail *mail);
+BOOL MA_ArchiveIMAPMails(struct MailList *mlist);
+BOOL MA_ArchiveIMAPMail(struct Mail *mail);
 void  MA_MoveCopy(struct Mail *mail, struct Folder *tobox, const char *originator, const ULONG flags);
 BOOL  MA_IsSameIMAPAccount(const struct Folder *from, const struct Folder *to);
 void  MA_ExchangeMail(const ULONG receiveFlags);
