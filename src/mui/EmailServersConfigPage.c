@@ -2340,6 +2340,7 @@ DECLARE(IMAPToGUI)
   {
     const char *previews[3];
     Object *popups[3];
+    int ids[3];
     int i;
 
     nnset(data->CH_IMAPENABLED, MUIA_Selected, isServerActive(msn));
@@ -2358,6 +2359,7 @@ DECLARE(IMAPToGUI)
     previews[1] = GetIMAPServerFolderPreview(data, msn, msn->imapJunkFolderID, IMAP_MAILBOX_JUNK);
     previews[2] = GetIMAPServerFolderPreview(data, msn, msn->imapArchiveFolderID, IMAP_MAILBOX_ARCHIVE);
     popups[0] = data->PO_IMAPTRASH; popups[1] = data->PO_IMAPJUNK; popups[2] = data->PO_IMAPARCHIVE;
+    ids[0] = msn->imapTrashFolderID; ids[1] = msn->imapJunkFolderID; ids[2] = msn->imapArchiveFolderID;
     for(i = 0; i < 3; i++)
     {
       if(previews[i] != NULL)
@@ -2367,6 +2369,8 @@ DECLARE(IMAPToGUI)
                  IsStrEmpty(msn->description) ? msn->hostname : msn->description, previews[i]);
         set(popups[i], MUIA_FolderRequestPopup_PreviewName, label);
       }
+      else if(msn->imapUseServerFolders && !IsIMAPAccountFolder(msn, ids[i]))
+        set(popups[i], MUIA_FolderRequestPopup_PreviewName, tr(MSG_CO_IMAP_FOLDER_NOT_SELECTED));
     }
     nnset(data->NM_IMAPINTERVAL, MUIA_Numeric_Value, msn->downloadInterval);
     nnset(data->LB_IMAPPORT, MUIA_Text_Contents, hasServerSSL(msn) ? "993" : "143");
@@ -2462,6 +2466,7 @@ DECLARE(IMAPFolderChanged) // ULONG role
   {
     ER_NewError(tr(MSG_CO_IMAP_FOLDER_WRONG_ACCOUNT));
     nnset(popup, MUIA_FolderRequestPopup_FolderID, *folderID);
+    DoMethod(obj, METHOD(IMAPToGUI));
     return 0;
   }
   *folderID = selected;
@@ -2710,12 +2715,7 @@ static void EnsureIMAPServerID(struct MailServerNode *msn)
 
 static BOOL IsIMAPSetupFolder(const struct MailServerNode *server, int folderID)
 {
-  struct Folder *folder = folderID != 0 ? FindFolderByID(G->folders, folderID) : NULL;
-  char key[SIZE_PATHFILE], name[SIZE_NAME];
-
-  BuildIMAPFolderNames(server, "", key, sizeof(key), name, sizeof(name));
-  return folder != NULL && !isGroupFolder(folder) && folder->imapMailbox[0] != '\0' &&
-         strcmp(folder->imapAccountKey, key) == 0;
+  return IsIMAPAccountFolder(server, folderID);
 }
 
 ///

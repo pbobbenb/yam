@@ -10252,3 +10252,7 @@ msgstr "No usable server Junk folder was found for %s.\nSelect one in the IMAP a
 msgctxt "MSG_CO_IMAP_ARCHIVE_FOLDER_MISSING (2657//)"
 msgid "No usable server Archive folder was found for %s.\nSelect one in the IMAP account settings, or create one on the server."
 msgstr "No usable server Archive folder was found for %s.\nSelect one in the IMAP account settings, or create one on the server."
+
+msgctxt "MSG_CO_IMAP_FOLDER_NOT_SELECTED (2658//)"
+msgid "No server folder selected"
+msgstr "No server folder selected"

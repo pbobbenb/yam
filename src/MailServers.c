@@ -56,6 +56,19 @@
  Module: MailServer related routines
 ***************************************************************************/
 
+BOOL IsIMAPAccountFolder(const struct MailServerNode *server, int folderID)
+{
+  struct Folder *folder;
+  char key[SIZE_PATHFILE], name[SIZE_NAME];
+
+  if(server == NULL || folderID == 0)
+    return FALSE;
+  folder = FindFolderByID(G->folders, folderID);
+  BuildIMAPFolderNames(server, "", key, sizeof(key), name, sizeof(name));
+  return folder != NULL && !isGroupFolder(folder) && folder->imapMailbox[0] != '\0' &&
+         strcmp(folder->imapAccountKey, key) == 0;
+}
+
 /// ResolveIMAPSpecialFolder
 // Called on the main thread while the server configuration is stable.
 struct Folder *ResolveIMAPSpecialFolder(const struct MailServerNode *server, const int folderType)

@@ -195,6 +195,7 @@ int main(void) {
         implementation = source[start:end]
         harness = r'''
 #include <assert.h>
+#include <stdarg.h>
 #include <string.h>
 typedef int BOOL;
 typedef struct Object { int value; } Object;
@@ -210,6 +211,7 @@ typedef struct Object { int value; } Object;
 #define GETDATA struct Data *data = current
 #define DECLARE(name) static int name(struct Message *msg)
 #define obj NULL
+#define METHOD(name) 3
 struct MailServerNode { int useCount, imapTrashFolderID, imapJunkFolderID, imapArchiveFolderID, imapUseServerFolders; };
 struct Folder { int group; char imapMailbox[32], imapAccountKey[32]; };
 struct Data { Object *LV_IMAP, *PO_IMAPTRASH, *PO_IMAPJUNK, *PO_IMAPARCHIVE; };
@@ -222,8 +224,16 @@ static int errors;
 #define isGroupFolder(f) ((f)->group)
 #define xget(o, attr) ((void)(attr), (o)->value)
 #define nnset(o, attr, val) ((void)(attr), (o)->value = (val))
-static void DoMethod(Object *o, int method, int index, struct MailServerNode **server) {
-  (void)o; (void)method; (void)index; *server = selected;
+static void DoMethod(Object *o, int method, ...) {
+  va_list ap; (void)o;
+  va_start(ap, method);
+  if(method == MUIM_NList_GetEntry) {
+    struct MailServerNode **server;
+    (void)va_arg(ap, int);
+    server = va_arg(ap, struct MailServerNode **);
+    *server = selected;
+  }
+  va_end(ap);
 }
 static struct Folder *FindFolderByID(void *list, int id) {
   (void)list; return id == 12 ? &folder : NULL;

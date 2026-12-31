@@ -847,6 +847,13 @@ DECLARE(IdentityToGUI)
     nnset(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID, uin->sentFolderID);
     SetIMAPFolderPreview(data->PO_IDENTITY_DRAFTFOLDER, incoming, draftPreview);
     SetIMAPFolderPreview(data->PO_IDENTITY_ALTSENTFOLDER, incoming, sentPreview);
+    if(incomingType == MST_IMAP && incoming != NULL)
+    {
+      if(uin->uploadDraftMail && draftPreview == NULL && !IsIMAPAccountFolder(incoming, uin->draftFolderID))
+        set(data->PO_IDENTITY_DRAFTFOLDER, MUIA_FolderRequestPopup_PreviewName, tr(MSG_CO_IMAP_FOLDER_NOT_SELECTED));
+      if(uin->uploadSentMail && sentPreview == NULL && !IsIMAPAccountFolder(incoming, uin->sentFolderID))
+        set(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_PreviewName, tr(MSG_CO_IMAP_FOLDER_NOT_SELECTED));
+    }
     if(incomingType != MST_IMAP)
     {
       int popSentFolderID = uin->sentFolderID;
@@ -1128,6 +1135,7 @@ DECLARE(DraftFolderChanged)
   {
     ER_NewError(tr(MSG_CO_IMAP_FOLDER_WRONG_ACCOUNT));
     nnset(data->PO_IDENTITY_DRAFTFOLDER, MUIA_FolderRequestPopup_FolderID, uin->draftFolderID);
+    DoMethod(obj, METHOD(IdentityToGUI));
   }
   else
     uin->draftFolderID = selected;
@@ -1169,6 +1177,11 @@ DECLARE(GUIToIdentity)
     DoMethod(data->LV_IDENTITY, MUIM_NList_GetEntry, p, &uin);
     if(uin != NULL)
     {
+      BOOL uploadChanged = uin->incomingType == MST_IMAP &&
+        (uin->uploadDraftMail != GetMUICheck(data->CH_IDENTITY_UPLOADDRAFTMAIL) ||
+         uin->uploadSentMail != GetMUICheck(data->CH_IDENTITY_UPLOADSENTMAIL));
+      int previousSentFolderID = uin->sentFolderID;
+
       uin->active = GetMUICheck(data->CH_IDENTITY_ENABLED);
       GetMUIString(uin->description,  data->ST_IDENTITY_DESCRIPTION, sizeof(uin->description));
       GetMUIString(uin->realname,     data->ST_IDENTITY_REALNAME,    sizeof(uin->realname));
@@ -1278,6 +1291,8 @@ DECLARE(GUIToIdentity)
       // redraw the list
       DoMethod(data->LV_IDENTITY, MUIM_NList_Redraw, p);
       set(obj, MUIA_ConfigPage_ConfigUpdate, cp_Servers);
+      if(uploadChanged || (uin->incomingType == MST_IMAP && previousSentFolderID != uin->sentFolderID))
+        DoMethod(obj, METHOD(IdentityToGUI));
     }
   }
 

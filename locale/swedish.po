@@ -12000,3 +12000,7 @@ msgid ""
 msgstr ""
 "Ingen användbar arkivmapp hittades på servern för %s.\n"
 "Välj en i IMAP-kontots inställningar, eller skapa en på servern."
+
+msgctxt "MSG_CO_IMAP_FOLDER_NOT_SELECTED (2658//)"
+msgid "No server folder selected"
+msgstr "Ingen servermapp vald"

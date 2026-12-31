@@ -173,6 +173,7 @@ BOOL IsUniqueMailServerID(const struct MinList *mailServerList, const int id);
 struct MailServerNode *FindMailServer(const struct MinList *mailServerList, const int id);
 struct Folder *ResolveIMAPTrashFolder(const struct MailServerNode *server);
 struct Folder *ResolveIMAPSpecialFolder(const struct MailServerNode *server, const int folderType);
+BOOL IsIMAPAccountFolder(const struct MailServerNode *server, int folderID);
 BOOL IsIMAPJunkFolder(const struct MailServerNode *server, const struct Folder *folder);
 struct MailServerNode *FindIMAPMailServer(const struct Folder *folder);
 

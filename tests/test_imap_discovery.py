@@ -160,6 +160,17 @@ int main(void) {
   struct IMAPSetupPreview p = {NULL, &server, 1, &d};
   struct Message m = {&identity, IMAP_MAILBOX_DRAFTS};
   CE->imapServerList = &server; state.imapPreviews = &p;
+  assert(!IsIMAPAccountFolder(NULL, 10));
+  assert(!IsIMAPAccountFolder(&server, 0));
+  assert(!IsIMAPAccountFolder(&server, 99));
+  assert(!IsIMAPAccountFolder(&server, 21));
+  assert(IsIMAPAccountFolder(&server, 10));
+  folders[0].group = 1;
+  assert(!IsIMAPAccountFolder(&server, 10));
+  folders[0].group = 0;
+  strcpy(folders[0].imapAccountKey, "other");
+  assert(!IsIMAPAccountFolder(&server, 10));
+  strcpy(folders[0].imapAccountKey, "account");
   identity.id = 1; identity.incomingType = MST_IMAP; identity.incomingServerID = 7;
   identity.uploadDraftMail = identity.uploadSentMail = TRUE;
   identity.sentFolderID = 21;
@@ -193,7 +204,9 @@ int main(void) {
   return 0;
 }
 '''
-        run_c(harness + code + main)
+        helper = section((ROOT / "src/MailServers.c").read_text(),
+                         "BOOL IsIMAPAccountFolder(", "/// ResolveIMAPSpecialFolder")
+        run_c(harness + helper + code + main)
 
     def test_identity_page_displays_preview_and_recovers_missing_selections(self):
         ui = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
@@ -201,6 +214,9 @@ int main(void) {
         self.assertIn("MUIM_ConfigWindow_GetIMAPPreviewMailbox", code)
         self.assertIn("SetIMAPFolderPreview(data->PO_IDENTITY_DRAFTFOLDER, incoming, draftPreview)", code)
         self.assertIn("SetIMAPFolderPreview(data->PO_IDENTITY_ALTSENTFOLDER, incoming, sentPreview)", code)
+        self.assertIn("uin->uploadDraftMail && draftPreview == NULL && !IsIMAPAccountFolder(incoming, uin->draftFolderID)", code)
+        self.assertIn("uin->uploadSentMail && sentPreview == NULL && !IsIMAPAccountFolder(incoming, uin->sentFolderID)", code)
+        self.assertEqual(code.count("tr(MSG_CO_IMAP_FOLDER_NOT_SELECTED)"), 2)
         self.assertIn("uin->draftFolderID = FindAutomaticIMAPFolder(incoming, FT_DRAFTS)", code)
         self.assertIn("uin->sentFolderID = FindAutomaticIMAPFolder(incoming, FT_SENT)", code)
 
@@ -262,6 +278,8 @@ int main(void) {
                           "                    MUIA_FolderRequestPopup_ShowAccount, TRUE,", ui)
             self.assertIn(f"msn->imap{field.title()}FolderID, IMAP_MAILBOX_{field}", gui)
         self.assertIn("MUIA_FolderRequestPopup_PreviewName, label", gui)
+        self.assertIn("msn->imapUseServerFolders && !IsIMAPAccountFolder(msn, ids[i])", gui)
+        self.assertIn("MUIA_FolderRequestPopup_PreviewName, tr(MSG_CO_IMAP_FOLDER_NOT_SELECTED)", gui)
 
     def test_setup_preview_starts_with_passed_class_data(self):
         source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()

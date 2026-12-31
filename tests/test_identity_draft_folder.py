@@ -17,6 +17,7 @@ class IdentityDraftFolderTest(unittest.TestCase):
         helper = source[start:end]
         harness = r'''
 #include <assert.h>
+#include <stdarg.h>
 #include <string.h>
 typedef struct Object { int id; } Object;
 struct UserIdentityNode { int incomingType, incomingServerID, draftFolderID; };
@@ -39,16 +40,26 @@ static int errors;
 #define MSG_CO_IMAP_FOLDER_WRONG_ACCOUNT 3
 #define GETDATA ((void)0)
 #define DECLARE(name) static int name(void)
+#define obj NULL
+#define METHOD(name) 4
 #define tr(x) (x)
 #define isGroupFolder(f) ((f)->group)
-static void DoMethod(Object *obj, int method, int index, struct UserIdentityNode **out) {
-  (void)obj; (void)method; (void)index; *out = identity;
+static void DoMethod(Object *object, int method, ...) {
+  va_list ap; (void)object;
+  va_start(ap, method);
+  if(method == MUIM_NList_GetEntry) {
+    struct UserIdentityNode **out;
+    (void)va_arg(ap, int);
+    out = va_arg(ap, struct UserIdentityNode **);
+    *out = identity;
+  }
+  va_end(ap);
 }
 static struct MailServerNode *FindIncomingServer(int *list, int id) {
   (void)list; return id == server.id ? &server : 0;
 }
-static int xget(Object *obj, int attr) { (void)attr; return obj->id; }
-static void nnset(Object *obj, int attr, int value) { (void)attr; obj->id = value; }
+static int xget(Object *object, int attr) { (void)attr; return object->id; }
+static void nnset(Object *object, int attr, int value) { (void)attr; object->id = value; }
 static struct Folder *FindFolderByID(int list, int id) {
   (void)list;
   return id == 1 ? &good : id == 2 ? &wrong : id == 3 ? &group : id == 4 ? &local : 0;
