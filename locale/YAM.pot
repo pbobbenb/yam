@@ -10244,3 +10244,7 @@ msgstr "Which of these options do you want to\nenable for this IMAP account?"
 msgctxt "MSG_CO_IMAP_SETUP_TEST_HINT (2655//)"
 msgid "Start here >"
 msgstr "Start here >"
+
+msgctxt "MSG_CO_IMAP_JUNK_FOLDER_MISSING (2656//)"
+msgid "No usable server Junk folder was found for %s.\nSelect one in the IMAP account settings, or create one on the server."
+msgstr "No usable server Junk folder was found for %s.\nSelect one in the IMAP account settings, or create one on the server."

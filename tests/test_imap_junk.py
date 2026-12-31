@@ -30,12 +30,15 @@ typedef unsigned long ULONG;
 #define SPAM 1
 #define HAM 2
 #define READ 4
+#define MSG_CO_IMAP_SYNC_FAILURE 10
+#define MSG_CO_IMAP_JUNK_FOLDER_MISSING 11
+#define MSG_BusyMoving 12
 #define hasStatusSpam(m) (((m)->sflags & SPAM) != 0)
 #define hasStatusHam(m) (((m)->sflags & HAM) != 0)
 #define setStatusToUserSpam(m) ((m)->sflags = SPAM | READ)
 #define setStatusToHam(m) ((m)->sflags = ((m)->sflags & ~SPAM) | HAM)
 #define AppendToLogfile(...) ((void)0)
-#define tr(x) 1
+#define tr(x) (x)
 #define FirstMailNode(l) ((l)->head)
 #define NextMailNode(n) ((n)->next)
 #define ForEachMailNode(l, n) for((n) = (l)->head; (n); (n) = (n)->next)
@@ -45,7 +48,7 @@ struct Folder { const char *Name; BOOL imap; };
 struct Mail { struct Folder *Folder; int sflags; };
 struct MailNode { struct MailNode *next; struct Mail *mail; };
 struct MailList { struct MailNode *head; int count; };
-struct MailServerNode { BOOL imapUseServerFolders, active; };
+struct MailServerNode { BOOL imapUseServerFolders, active; const char *hostname; };
 struct MinList { int unused; };
 struct BusyNode { int unused; };
 static struct BusyNode busyNode;
@@ -61,10 +64,12 @@ static void BusyEnd(struct BusyNode *b) { assert(b == &busyNode); }
 static struct { BOOL MoveHamToIncoming, FilterHam; } config, *C = &config;
 static struct Folder inbox = {"Inbox", TRUE}, junk = {"Junk", TRUE},
                      local = {"Local", FALSE};
-static struct MailServerNode server = { FALSE, TRUE };
+static struct MailServerNode server = { FALSE, TRUE, "mail.example.test" };
 static struct MinList filters;
 static int trained, queued, errors, busy, missing, fail_list, fail_filter, fail_queue;
 static int filter_calls, filter_moves;
+static int last_error;
+static const char *last_error_name;
 static int queued_count;
 static struct Folder *queued_destination;
 static struct MailServerNode *FindIMAPMailServer(const struct Folder *f) {
@@ -76,7 +81,7 @@ static struct Folder *ResolveIMAPSpecialFolder(const struct MailServerNode *s, i
   return type == FT_SPAM ? &junk : &inbox;
 }
 static void ER_NewError(int message, const char *name) {
-  (void)message; (void)name; errors++;
+  last_error = message; last_error_name = name; errors++;
 }
 static BOOL MA_ReportIMAPMailBusy(const struct Mail *mail) {
   (void)mail;
@@ -163,15 +168,20 @@ int main(void) {
   assert(MA_ClassifyIMAPMail(&a, BC_SPAM) && errors == 2 && !a.sflags);
   busy = FALSE; missing = TRUE;
   assert(MA_ClassifyIMAPMail(&a, BC_SPAM) && errors == 3 && !a.sflags);
+  assert(last_error == MSG_CO_IMAP_JUNK_FOLDER_MISSING && last_error_name == server.hostname);
+  target = NULL;
+  assert(MA_ResolveIMAPSpamFolder(&a, TRUE, &target) && !target && errors == 4);
+  assert(last_error == MSG_CO_IMAP_SYNC_FAILURE && last_error_name == inbox.Name);
   missing = FALSE; server.active = FALSE;
-  assert(MA_ClassifyIMAPMail(&a, BC_SPAM) && errors == 4 && !a.sflags);
+  assert(MA_ClassifyIMAPMail(&a, BC_SPAM) && errors == 5 && !a.sflags);
+  assert(last_error == MSG_CO_IMAP_SYNC_FAILURE);
   server.active = TRUE; fail_queue = TRUE;
-  assert(MA_ClassifyIMAPMail(&a, BC_SPAM) && errors == 5 && queued == 3);
+  assert(MA_ClassifyIMAPMail(&a, BC_SPAM) && errors == 6 && queued == 3);
   assert(a.Folder == &inbox && hasStatusSpam(&a));
   fail_queue = FALSE; a.Folder = &junk; a.sflags = 0;
   assert(MA_ClassifyIMAPMail(&a, BC_SPAM) && queued == 3);
   fail_list = TRUE; a.sflags = 0;
-  assert(MA_ClassifyIMAPMail(&a, BC_SPAM) && errors == 6 && !a.sflags);
+  assert(MA_ClassifyIMAPMail(&a, BC_SPAM) && errors == 7 && !a.sflags);
   fail_list = FALSE; C->FilterHam = FALSE;
   a.Folder = &inbox;
   assert(MA_ClassifyIMAPMail(&a, BC_HAM) && queued == 3 && hasStatusHam(&a));

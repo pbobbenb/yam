@@ -561,7 +561,6 @@ OVERLOAD(OM_NEW)
                   Child, HBarT(tr(MSG_CO_IMAP_SERVER_FOLDERS)), End,
                   Child, HSpace(1),
                   Child, MakeCheckGroup(&CH_IMAPSERVERFOLDERS, tr(MSG_CO_IMAP_USE_SERVER_FOLDERS)),
-                  Child, HSpace(1),
                   Child, Label2(tr(MSG_MA_TRASH)),
                   Child, PO_IMAPTRASH = FolderRequestPopupObject,
                     MUIA_FolderRequestPopup_ShowAccount, TRUE,

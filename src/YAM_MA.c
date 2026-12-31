@@ -2413,8 +2413,14 @@ BOOL MA_ResolveIMAPSpamFolder(const struct Mail *mail, BOOL ham, struct Folder *
   if(MA_ReportIMAPMailBusy(mail))
     return TRUE;
   if(isServerActive(server))
+  {
     *destination = ResolveIMAPSpecialFolder(server, ham ? FT_INCOMING : FT_SPAM);
-  if(*destination == NULL)
+    if(*destination == NULL && !ham)
+      ER_NewError(tr(MSG_CO_IMAP_JUNK_FOLDER_MISSING), server->hostname);
+    else if(*destination == NULL)
+      ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), mail->Folder->Name);
+  }
+  else
     ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), mail->Folder->Name);
   return TRUE;
 }

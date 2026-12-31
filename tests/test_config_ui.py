@@ -333,6 +333,22 @@ int main(void) {
             r"Child, HSpace\(1\),\s*Child, MakeCheckGroup\(&CH_IMAPSERVERFOLDERS, tr\(MSG_CO_IMAP_USE_SERVER_FOLDERS\)\)",
         )
 
+    def test_imap_server_folder_labels_align_with_fields(self):
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
+        start = source.index("Child, MakeCheckGroup(&CH_IMAPSERVERFOLDERS")
+        end = source.index("Child, GR_IMAP_SSLCERTWARNINGS", start)
+        section = source[start:end]
+        self.assertRegex(
+            section,
+            r"MakeCheckGroup\(&CH_IMAPSERVERFOLDERS, tr\(MSG_CO_IMAP_USE_SERVER_FOLDERS\)\),\s*"
+            r"Child, Label2\(tr\(MSG_MA_TRASH\)\),\s*Child, PO_IMAPTRASH = FolderRequestPopupObject,"
+            r"\s*MUIA_FolderRequestPopup_ShowAccount, TRUE,\s*End,\s*"
+            r"Child, Label2\(tr\(MSG_MA_SPAM\)\),\s*Child, PO_IMAPJUNK = FolderRequestPopupObject,"
+            r"\s*MUIA_FolderRequestPopup_ShowAccount, TRUE,\s*End,\s*"
+            r"Child, Label2\(tr\(MSG_MA_ARCHIVE\)\),\s*Child, PO_IMAPARCHIVE = FolderRequestPopupObject,"
+            r"\s*MUIA_FolderRequestPopup_ShowAccount, TRUE,\s*End,\s*Child, HSpace\(1\),",
+        )
+
     def test_incoming_account_change_is_in_options_below_signature(self):
         source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
         start = source.index("Child, Label2(tr(MSG_CO_ACCOUNT_TYPE))")
