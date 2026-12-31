@@ -141,7 +141,7 @@ struct MailServerNode
   int imapTrashFolderID;                 // [MST_IMAP]: Trash folder preference; 0 means automatic
   int imapJunkFolderID;
   int imapArchiveFolderID;
-  BOOL imapUseServerFolders;             // [MST_IMAP]: use configured server Trash; Junk/Archive reserved
+  BOOL imapUseServerFolders;             // [MST_IMAP]: use configured Trash/Junk; Archive reserved
 
   // mail server type specific flags
   unsigned int smtpFlags;                // [MST_SMTP]: runtime SMTP flags found during connection
@@ -172,6 +172,9 @@ struct MailServerNode *GetMailServer(const struct MinList *mailServerList, const
 BOOL IsUniqueMailServerID(const struct MinList *mailServerList, const int id);
 struct MailServerNode *FindMailServer(const struct MinList *mailServerList, const int id);
 struct Folder *ResolveIMAPTrashFolder(const struct MailServerNode *server);
+struct Folder *ResolveIMAPSpecialFolder(const struct MailServerNode *server, const int folderType);
+BOOL IsIMAPJunkFolder(const struct MailServerNode *server, const struct Folder *folder);
+struct MailServerNode *FindIMAPMailServer(const struct Folder *folder);
 
 #define LockMailServer(msn)   ObtainSemaphore(&(msn)->lock)
 #define UnlockMailServer(msn) ReleaseSemaphore(&(msn)->lock)

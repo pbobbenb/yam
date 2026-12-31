@@ -2401,6 +2401,167 @@ HOOKPROTONHNO(MA_DeleteMessageFunc, void, int *arg)
 MakeHook(MA_DeleteMessageHook, MA_DeleteMessageFunc);
 
 ///
+// TRUE means server-folder handling applies, including a reported failure.
+BOOL MA_ResolveIMAPSpamFolder(const struct Mail *mail, BOOL ham, struct Folder **destination)
+{
+  struct MailServerNode *server = FindIMAPMailServer(mail->Folder);
+
+  if(server == NULL || !server->imapUseServerFolders)
+    return FALSE;
+
+  *destination = NULL;
+  if(MA_ReportIMAPMailBusy(mail))
+    return TRUE;
+  if(isServerActive(server))
+    *destination = ResolveIMAPSpecialFolder(server, ham ? FT_INCOMING : FT_SPAM);
+  if(*destination == NULL)
+    ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), mail->Folder->Name);
+  return TRUE;
+}
+
+// Consume an owned list, batching each source mailbox into one asynchronous move.
+void MA_MoveIMAPSpamMails(struct MailList *moves, BOOL ham)
+{
+  struct MailNode *node;
+
+  while((node = FirstMailNode(moves)) != NULL)
+  {
+    struct Folder *source = node->mail->Folder;
+    struct Folder *destination = NULL;
+    struct MailList *batch = CreateMailList();
+
+    if(batch == NULL)
+    {
+      ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), source->Name);
+      return;
+    }
+    node = FirstMailNode(moves);
+    while(node != NULL)
+    {
+      struct MailNode *next = NextMailNode(node);
+      if(node->mail->Folder == source)
+      {
+        RemoveMailNode(moves, node);
+        AddMailNode(batch, node);
+      }
+      node = next;
+    }
+    if(!MA_ResolveIMAPSpamFolder(FirstMailNode(batch)->mail, ham, &destination))
+      ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), source->Name);
+    else if(destination != NULL && destination != source)
+      MA_QueueIMAPBatch(batch, destination);
+    DeleteMailList(batch);
+  }
+}
+
+static BOOL MA_ClassifyIMAPMailToList(struct Mail *mail, enum BayesClassification bclass,
+                                     struct MailList *moves)
+{
+  struct MailServerNode *server = FindIMAPMailServer(mail->Folder);
+  struct Folder *destination = NULL;
+  BOOL move = bclass == BC_SPAM || C->MoveHamToIncoming;
+
+  if(server == NULL || !server->imapUseServerFolders)
+    return FALSE;
+  if(MA_ReportIMAPMailBusy(mail))
+    return TRUE;
+  if((bclass == BC_SPAM && hasStatusSpam(mail)) ||
+     (bclass == BC_HAM && hasStatusHam(mail)))
+    return TRUE;
+  if(move && bclass == BC_SPAM)
+  {
+    MA_ResolveIMAPSpamFolder(mail, bclass == BC_HAM, &destination);
+    if(destination == NULL)
+      return TRUE;
+  }
+
+  AppendToLogfile(LF_VERBOSE, 90, tr(bclass == BC_SPAM ? MSG_LOG_MAILISSPAM : MSG_LOG_MAILISNOTSPAM),
+                 AddrName(mail->From), mail->Subject);
+  BayesFilterSetClassification(mail, bclass);
+  if(bclass == BC_SPAM)
+    setStatusToUserSpam(mail);
+  else
+    setStatusToHam(mail);
+
+  if(bclass == BC_HAM && move && C->FilterHam)
+  {
+    struct MinList *filterList = CloneFilterList(APPLY_USER);
+    if(filterList == NULL)
+    {
+      ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), mail->Folder->Name);
+      return TRUE;
+    }
+    move = FI_FilterSingleMail(filterList, mail, NULL, NULL);
+    DeleteFilterList(filterList);
+  }
+  if(move && bclass == BC_HAM)
+  {
+    MA_ResolveIMAPSpamFolder(mail, TRUE, &destination);
+    if(destination == NULL)
+      return TRUE;
+  }
+  if(move && destination != mail->Folder && AddNewMailNode(moves, mail) == NULL)
+    ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), mail->Folder->Name);
+  return TRUE;
+}
+
+BOOL MA_ClassifyIMAPMails(struct MailList *mlist, enum BayesClassification bclass)
+{
+  struct MailNode *node = FirstMailNode(mlist);
+  struct MailServerNode *server = node != NULL ? FindIMAPMailServer(node->mail->Folder) : NULL;
+  struct MailList *moves;
+  struct BusyNode *busy = NULL;
+  ULONG processed = 0;
+
+  if(server == NULL || !server->imapUseServerFolders)
+    return FALSE;
+  if((moves = CreateMailList()) == NULL)
+  {
+    ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), node->mail->Folder->Name);
+    return TRUE;
+  }
+  if(mlist->count > 1)
+  {
+    char selectedStr[SIZE_SMALL];
+    snprintf(selectedStr, sizeof(selectedStr), "%lu", (unsigned long)mlist->count);
+    busy = BusyBegin(BUSY_PROGRESS_ABORT);
+    BusyText(busy, tr(MSG_BusyMoving), selectedStr);
+  }
+  ForEachMailNode(mlist, node)
+  {
+    if(!MA_ClassifyIMAPMailToList(node->mail, bclass, moves))
+      ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), node->mail->Folder->Name);
+    if(busy != NULL && !BusyProgress(busy, ++processed, mlist->count))
+      break;
+  }
+  if(busy != NULL)
+    BusyEnd(busy);
+  MA_MoveIMAPSpamMails(moves, bclass == BC_HAM);
+  DeleteMailList(moves);
+  return TRUE;
+}
+
+BOOL MA_ClassifyIMAPMail(struct Mail *mail, enum BayesClassification bclass)
+{
+  struct MailServerNode *server = FindIMAPMailServer(mail->Folder);
+  struct MailList *mlist;
+
+  if(server == NULL || !server->imapUseServerFolders)
+    return FALSE;
+  if((mlist = CreateMailList()) == NULL)
+  {
+    ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), mail->Folder->Name);
+    return TRUE;
+  }
+  if(AddNewMailNode(mlist, mail) != NULL)
+    MA_ClassifyIMAPMails(mlist, bclass);
+  else
+    ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), mail->Folder->Name);
+  DeleteMailList(mlist);
+  return TRUE;
+}
+
+///
 /// MA_ClassifyMessage
 //  Classifies a message and moves it to spam folder if spam
 void MA_ClassifyMessage(enum BayesClassification bclass)
@@ -2425,6 +2586,14 @@ void MA_ClassifyMessage(enum BayesClassification bclass)
       struct MailNode *mnode;
       ULONG i;
       LONG selectNext = -1;
+
+      if(MA_ClassifyIMAPMails(mlist, bclass))
+      {
+        DeleteMailList(mlist);
+        DisplayStatistics(NULL, TRUE);
+        MA_ChangeSelected(TRUE);
+        return;
+      }
 
       if(mlist->count == 1)
       {

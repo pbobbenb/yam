@@ -43,12 +43,13 @@ class IMAPMessageStatusTest(unittest.TestCase):
         start = source.index("enum LocalDraftDiscardResult PrepareLocalDraftDiscard(\n")
         end = source.index("static BOOL SaveUncertainIMAPDraftMove(", start)
         servers = (ROOT / "src/MailServers.c").read_text()
-        resolver = servers[servers.index("struct Folder *ResolveIMAPTrashFolder("):
+        resolver = servers[servers.index("struct Folder *ResolveIMAPSpecialFolder("):
                            servers.index("/// CreateNewMailServer")]
         harness = r'''
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 typedef int BOOL;
 #define TRUE 1
 #define FALSE 0
@@ -57,6 +58,9 @@ typedef int BOOL;
 #define FT_DRAFTS 1
 #define FT_TRASH 2
 #define MST_IMAP 3
+#define FT_SPAM 3
+#define FT_INCOMING 4
+#define stricmp strcasecmp
 #define W(...) ((void)0)
 #define isGroupFolder(folder) ((folder)->group)
 #define ForEachFolderNode(list, node) for((node) = (list); (node); (node) = (node)->next)
@@ -87,7 +91,7 @@ struct Folder {
 struct FolderNode { struct FolderNode *next; struct Folder *folder; };
 struct MailServerNode {
   struct MailServerNode *next; const char *key;
-  int type, imapUseServerFolders, imapTrashFolderID;
+  int type, imapUseServerFolders, imapTrashFolderID, imapJunkFolderID;
 };
 struct Mail { char MailFile[64]; };
 static struct { struct FolderNode *folders; } globals, *G = &globals;
@@ -712,6 +716,11 @@ typedef FILE *BPTR;
 #define SFLAG_NEW 2
 #define SFLAG_REPLIED 4
 #define SFLAG_MARKED 8
+#define SFLAG_AUTOSPAM 16
+#define SFLAG_USERSPAM 32
+#define SFLAG_HAM 64
+#define hasStatusSpam(mail) (((mail)->sflags & (SFLAG_AUTOSPAM | SFLAG_USERSPAM)) != 0)
+#define hasStatusHam(mail) (((mail)->sflags & SFLAG_HAM) != 0)
 #define FOFL_MODIFY 4
 #define DOSFALSE 0
 #define IMAP_DRAFT_SNAPSHOT_PREFIX ".imd-"
@@ -785,6 +794,13 @@ static struct Folder folder = { .ID = 12, .imapAccountKey = "account", .imapMail
 static struct Folder replacement = { .ID = 12, .imapAccountKey = "account", .imapMailbox = "INBOX" };
 static struct Folder destination = { .ID = 13, .imapAccountKey = "account", .imapMailbox = "Archive" };
 static struct Folder *current = &folder;
+static BOOL junkFolder;
+static BOOL IsIMAPJunkFolder(const struct MailServerNode *server, const struct Folder *f) {
+  (void)server; return junkFolder && f == &folder;
+}
+static void MA_ChangeMailStatusFromIMAP(struct Mail *mail, int add, int clear) {
+  mail->sflags = (mail->sflags | add) & ~clear;
+}
 static struct { struct { void *PG_MAILLIST, *MN_EMBEDDEDREADPANE, *WI; } GUI; } mainApp;
 static struct { struct { struct { void *PG_MAILLIST, *MN_EMBEDDEDREADPANE, *WI; } GUI; } *MA; void *App, *folders; } global, *G = &global;
 static struct { BOOL EmbeddedReadPane; } config, *C = &config;
@@ -1441,7 +1457,10 @@ int main(void) {
   req.operation = IMAP_SYNC_DELIVER; req.tempPath = "temp";
   req.statusFlags = SFLAG_READ; assert(ProcessIMAPSyncRequest(&req));
   assert(folder.Total == 1 && folder.Unread == 0 && folder.New == 0);
+  junkFolder = TRUE;
   req.statusFlags = 0; assert(ProcessIMAPSyncRequest(&req));
+  assert(hasStatusSpam(&cloned));
+  junkFolder = FALSE;
   assert(folder.Total == 2 && folder.Unread == 1 && folder.New == 0);
   req.markAsNew = TRUE; req.statusFlags = SFLAG_READ; assert(ProcessIMAPSyncRequest(&req));
   assert(folder.Total == 3 && folder.Unread == 1 && folder.New == 0);
@@ -1505,7 +1524,12 @@ int main(void) {
     fail_file_info = 1;
     assert(!ProcessIMAPSyncRequest(&req));
     fail_file_info = 0;
+    junkFolder = TRUE;
     assert(ProcessIMAPSyncRequest(&req) && req.foundMail && req.localFlags == 2);
+    assert(hasStatusSpam(&mail));
+    mail.sflags = SFLAG_HAM;
+    assert(ProcessIMAPSyncRequest(&req) && hasStatusHam(&mail) && !hasStatusSpam(&mail));
+    junkFolder = FALSE;
     mail.sflags = SFLAG_READ;
     req.serverFlags = 2;
     assert(ProcessIMAPSyncRequest(&req) && req.foundMail && req.localFlags == 1);

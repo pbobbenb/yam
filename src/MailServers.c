@@ -56,30 +56,41 @@
  Module: MailServer related routines
 ***************************************************************************/
 
-/// ResolveIMAPTrashFolder
+/// ResolveIMAPSpecialFolder
 // Called on the main thread while the server configuration is stable.
-struct Folder *ResolveIMAPTrashFolder(const struct MailServerNode *server)
+struct Folder *ResolveIMAPSpecialFolder(const struct MailServerNode *server, const int folderType)
 {
   struct FolderNode *node;
   struct Folder *result = NULL;
   char key[SIZE_PATHFILE], name[SIZE_NAME];
   unsigned int matches = 0;
+  int selectedID = 0;
 
-  if(server == NULL || server->type != MST_IMAP)
+  if(server == NULL || server->type != MST_IMAP ||
+     (folderType != FT_TRASH && folderType != FT_SPAM && folderType != FT_INCOMING))
   {
-    W(DBF_NET, "cannot resolve IMAP Trash without an IMAP server");
+    W(DBF_NET, "cannot resolve IMAP special folder: invalid server or role");
     return NULL;
+  }
+
+  if(server->imapUseServerFolders)
+  {
+    if(folderType == FT_TRASH)
+      selectedID = server->imapTrashFolderID;
+    else if(folderType == FT_SPAM)
+      selectedID = server->imapJunkFolderID;
   }
 
   BuildIMAPFolderNames(server, "", key, sizeof(key), name, sizeof(name));
   LockFolderListShared(G->folders);
-  if(server->imapUseServerFolders && server->imapTrashFolderID != 0)
+  if(selectedID != 0)
   {
-    result = FindFolderByID(G->folders, server->imapTrashFolderID);
+    result = FindFolderByID(G->folders, selectedID);
     if(result == NULL || isGroupFolder(result) || result->ID == 0 ||
        result->imapMailbox[0] == '\0' || strcmp(result->imapAccountKey, key) != 0)
     {
-      W(DBF_NET, "invalid configured IMAP Trash folder for server '%s'", server->hostname);
+      W(DBF_NET, "invalid configured IMAP folder of type %ld for server '%s'",
+        (long)folderType, server->hostname);
       result = NULL;
     }
   }
@@ -88,7 +99,9 @@ struct Folder *ResolveIMAPTrashFolder(const struct MailServerNode *server)
     ForEachFolderNode(G->folders, node)
     {
       struct Folder *folder = node->folder;
-      if(!isGroupFolder(folder) && folder->ID != 0 && folder->imapIconType == FT_TRASH &&
+      BOOL matchesRole = folderType == FT_INCOMING ? stricmp(folder->imapMailbox, "INBOX") == 0 :
+                                                   (int)folder->imapIconType == folderType;
+      if(!isGroupFolder(folder) && folder->ID != 0 && matchesRole &&
          folder->imapMailbox[0] != '\0' && strcmp(folder->imapAccountKey, key) == 0)
       {
         result = folder;
@@ -97,7 +110,8 @@ struct Folder *ResolveIMAPTrashFolder(const struct MailServerNode *server)
     }
     if(matches != 1)
     {
-      W(DBF_NET, "cannot resolve unique IMAP Trash folder for server '%s'", server->hostname);
+      W(DBF_NET, "cannot resolve unique IMAP folder of type %ld for server '%s'",
+        (long)folderType, server->hostname);
       result = NULL;
     }
   }
@@ -106,6 +120,35 @@ struct Folder *ResolveIMAPTrashFolder(const struct MailServerNode *server)
 }
 
 ///
+
+struct Folder *ResolveIMAPTrashFolder(const struct MailServerNode *server)
+{
+  return ResolveIMAPSpecialFolder(server, FT_TRASH);
+}
+
+BOOL IsIMAPJunkFolder(const struct MailServerNode *server, const struct Folder *folder)
+{
+  return server != NULL && folder != NULL && server->imapUseServerFolders &&
+         (server->imapJunkFolderID != 0 ? server->imapJunkFolderID == folder->ID :
+                                        folder->imapIconType == FT_SPAM) &&
+         ResolveIMAPSpecialFolder(server, FT_SPAM) == folder;
+}
+
+struct MailServerNode *FindIMAPMailServer(const struct Folder *folder)
+{
+  struct MailServerNode *server;
+
+  if(folder == NULL || folder->imapMailbox[0] == '\0')
+    return NULL;
+  IterateList(&C->imapServerList, struct MailServerNode *, server)
+  {
+    char key[SIZE_PATHFILE], name[SIZE_NAME];
+    BuildIMAPFolderNames(server, "", key, sizeof(key), name, sizeof(name));
+    if(strcmp(folder->imapAccountKey, key) == 0)
+      return server;
+  }
+  return NULL;
+}
 
 /// CreateNewMailServer
 //  Initializes a new POP3/IMAP/SMTP account

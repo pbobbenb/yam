@@ -1567,6 +1567,7 @@ void FilterMails(const struct MailList *mlist, const int mode, struct FilterResu
   {
     struct BusyNode *busy;
     struct Folder *spamfolder = FO_GetFolderByType(FT_SPAM, NULL);
+    struct MailList *imapSpam = NULL;
     struct MailNode *mnode;
     ULONG m;
     int matches = 0;
@@ -1631,6 +1632,9 @@ void FilterMails(const struct MailList *mlist, const int mode, struct FilterResu
 
             if(BayesFilterClassifyMessage(mail) == TRUE)
             {
+              struct Folder *destination = spamfolder;
+              BOOL serverMove = MA_ResolveIMAPSpamFolder(mail, FALSE, &destination);
+
               D(DBF_FILTER, "message was classified as spam");
 
               // set the SPAM flags, but clear the NEW and READ flags only if desired
@@ -1640,7 +1644,21 @@ void FilterMails(const struct MailList *mlist, const int mode, struct FilterResu
                 setStatusToAutoSpam(mail);
 
               // move newly recognized spam to the spam folder
-              MA_MoveCopy(mail, spamfolder, "spam filter", MVCPF_QUIET);
+              if(destination != NULL)
+              {
+                if(serverMove)
+                {
+                  if(destination != mail->Folder)
+                  {
+                    if(imapSpam == NULL)
+                      imapSpam = CreateMailList();
+                    if(imapSpam == NULL || AddNewMailNode(imapSpam, mail) == NULL)
+                      ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), mail->Folder->Name);
+                  }
+                }
+                else
+                  MA_MoveCopy(mail, destination, "spam filter", MVCPF_QUIET);
+              }
               wasSpam = TRUE;
 
               // update the stats
@@ -1681,6 +1699,12 @@ void FilterMails(const struct MailList *mlist, const int mode, struct FilterResu
     }
 
     UnlockMailList(mlist);
+
+    if(imapSpam != NULL)
+    {
+      MA_MoveIMAPSpamMails(imapSpam, FALSE);
+      DeleteMailList(imapSpam);
+    }
 
     DeleteFilterList(filterList);
 

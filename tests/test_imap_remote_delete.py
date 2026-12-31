@@ -12,7 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class IMAPRemoteDeleteTest(unittest.TestCase):
     def test_selected_trash_is_used_only_when_enabled_and_valid(self):
         servers = (ROOT / "src/MailServers.c").read_text()
-        resolver = servers[servers.index("struct Folder *ResolveIMAPTrashFolder("):
+        resolver = servers[servers.index("struct Folder *ResolveIMAPSpecialFolder("):
                            servers.index("/// CreateNewMailServer")]
         source = (ROOT / "src/YAM_MA.c").read_text()
         queue = source[source.index("static BOOL MA_QueueIMAPBatch("):
@@ -25,6 +25,7 @@ class IMAPRemoteDeleteTest(unittest.TestCase):
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 typedef int BOOL;
 typedef void *APTR;
 #define TRUE 1
@@ -34,6 +35,9 @@ typedef void *APTR;
 #define SIZE_MFILE 64
 #define MST_IMAP 3
 #define FT_TRASH 2
+#define FT_SPAM 3
+#define FT_INCOMING 4
+#define stricmp strcasecmp
 #define TA_MoveIMAPMessagesToTrash 1
 #define TT_MoveIMAPMessagesToTrash_Batch 2
 #define TAG_DONE 0
@@ -54,7 +58,7 @@ struct Folder {
 struct FolderNode { struct FolderNode *next; struct Folder *folder; };
 struct MailServerNode {
   struct MailServerNode *next;
-  int id, type, active, imapUseServerFolders, imapTrashFolderID;
+  int id, type, active, imapUseServerFolders, imapTrashFolderID, imapJunkFolderID;
   const char *key, *hostname;
 };
 struct Mail { struct Folder *Folder; char MailFile[SIZE_MFILE]; };
@@ -147,6 +151,28 @@ int main(void) {
   assert(MA_QueueIMAPBatch(&list, &custom));
   assert(queued->trashFolderID == 3 && queued->manualMove);
   free(queued); queued = NULL;
+  server.imapJunkFolderID = custom.ID;
+  assert(ResolveIMAPSpecialFolder(&server, FT_SPAM) == &custom);
+  assert(IsIMAPJunkFolder(&server, &custom));
+  assert(FindIMAPMailServer(&custom) == &server);
+  assert(ResolveIMAPSpecialFolder(&server, FT_INCOMING) == &inbox);
+  server.imapJunkFolderID = other.ID;
+  assert(!ResolveIMAPSpecialFolder(&server, FT_SPAM));
+  server.imapJunkFolderID = 99;
+  assert(!ResolveIMAPSpecialFolder(&server, FT_SPAM));
+  server.imapJunkFolderID = 0;
+  detected.imapIconType = FT_SPAM;
+  assert(ResolveIMAPSpecialFolder(&server, FT_SPAM) == &detected);
+  assert(IsIMAPJunkFolder(&server, &detected));
+  custom.imapIconType = FT_SPAM;
+  assert(!ResolveIMAPSpecialFolder(&server, FT_SPAM));
+  custom.imapIconType = 0;
+  strcpy(duplicate.imapMailbox, "inbox"); foreign.next = &extra;
+  assert(!ResolveIMAPSpecialFolder(&server, FT_INCOMING));
+  foreign.next = NULL; strcpy(inbox.imapMailbox, "INBOX-subfolder");
+  assert(!ResolveIMAPSpecialFolder(&server, FT_INCOMING));
+  server.imapUseServerFolders = FALSE;
+  assert(!IsIMAPJunkFolder(&server, &detected));
   assert(errors == 7 && !locks);
   return 0;
 }

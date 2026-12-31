@@ -29,6 +29,7 @@
 #include <intuition/classes.h>
 
 #include "YAM_stringsizes.h"
+#include "BayesFilter.h"
 
 #include "tcp/pop3.h"
 #include "tcp/smtp.h"
@@ -384,6 +385,10 @@ void  MA_DeleteMessage(BOOL delatonce, BOOL force);
 void  MA_DeleteSingle(struct Mail *mail, const ULONG delFlags);
 BOOL MA_QueueIMAPDelete(struct MailList *mlist);
 BOOL MA_QueueIMAPDeleteSingle(struct Mail *mail);
+BOOL MA_ResolveIMAPSpamFolder(const struct Mail *mail, BOOL ham, struct Folder **destination);
+BOOL MA_ClassifyIMAPMail(struct Mail *mail, enum BayesClassification bclass);
+BOOL MA_ClassifyIMAPMails(struct MailList *mlist, enum BayesClassification bclass);
+void MA_MoveIMAPSpamMails(struct MailList *moves, BOOL ham);
 BOOL MA_ExportMessages(char *filename, const BOOL all, ULONG flags);
 struct Mail *MA_GetActiveMail(struct Folder *forcefolder, struct Folder **folderp, LONG *activep);
 void MA_GetAddress(struct MailList *mlist, struct MUI_NListtree_TreeNode *dropTarget, ULONG dropType);

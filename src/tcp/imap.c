@@ -4940,6 +4940,9 @@ draftMapCleanup:
       request->foundMail = FALSE;
       return TRUE;
     }
+    if(IsIMAPJunkFolder(request->server, folder) &&
+       !hasStatusSpam(mail) && !hasStatusHam(mail))
+      MA_ChangeMailStatusFromIMAP(mail, SFLAG_AUTOSPAM, 0);
     request->localFlags = GetIMAPStatusFlags(mail->sflags);
     // Only copy server changes when the local status still matches the last sync.
     if(request->localFlags == request->baselineFlags)
@@ -5052,6 +5055,9 @@ draftMapCleanup:
       mail->Folder = folder;
       GetSysTimeUTC(&mail->transDate);
       mail->sflags = request->statusFlags;
+      if(IsIMAPJunkFolder(request->server, folder) &&
+         !hasStatusSpam(mail) && !hasStatusHam(mail))
+        setFlag(mail->sflags, SFLAG_AUTOSPAM);
       if(request->markAsNew == TRUE && (request->statusFlags & SFLAG_READ) == 0)
         setFlag(mail->sflags, SFLAG_NEW);
       if(MA_UpdateMailFile(mail) == FALSE)

@@ -1119,6 +1119,12 @@ DECLARE(ClassifyMessage) // enum BayesClassification class
 
   if(MailExists(mail, folder) && spamFolder != NULL && incomingFolder != NULL)
   {
+    if(MA_ClassifyIMAPMail(mail, class))
+    {
+      DoMethod(obj, METHOD(UpdateSpamControls));
+      DoMethod(obj, METHOD(UpdateStatusBar));
+      return 0;
+    }
     if(hasStatusSpam(mail) == FALSE && class == BC_SPAM)
     {
       BOOL closeAfter = FALSE;
