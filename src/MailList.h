@@ -78,10 +78,10 @@ int CompareMailsByDate(const struct MailNode *m1, const struct MailNode *m2);
 #define IsMailListEmpty(mlist)                    IsMinListEmpty(&(mlist)->list)
 
 // navigate in the list
-#define FirstMailNode(mlist)                      (struct MailNode *)GetHead((struct List *)&((mlist)->list))
-#define LastMailNode(mlist)                       (struct MailNode *)GetTail((struct List *)&((mlist)->list))
-#define NextMailNode(mnode)                       (struct MailNode *)GetSucc((struct Node *)mnode)
-#define PreviousMailNode(mnode)                   (struct MailNode *)GetPred((struct Node *)mnode)
+#define FirstMailNode(mlist)                      ((struct MailNode *)GetHead((struct List *)&((mlist)->list)))
+#define LastMailNode(mlist)                       ((struct MailNode *)GetTail((struct List *)&((mlist)->list)))
+#define NextMailNode(mnode)                       ((struct MailNode *)GetSucc((struct Node *)(mnode)))
+#define PreviousMailNode(mnode)                   ((struct MailNode *)GetPred((struct Node *)(mnode)))
 
 // iterate through the list, the list must *NOT* be modified!
 #define ForEachMailNode(mlist, mnode)             for(mnode = FirstMailNode(mlist); mnode != NULL; mnode = NextMailNode(mnode))
