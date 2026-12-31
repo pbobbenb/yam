@@ -199,8 +199,8 @@ int main(void) {
         ui = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
         code = section(ui, "DECLARE(IdentityToGUI)", "/// DECLARE(")
         self.assertIn("MUIM_ConfigWindow_GetIMAPPreviewMailbox", code)
-        self.assertIn("MUIA_FolderRequestPopup_PreviewName, draftPreview", code)
-        self.assertIn("MUIA_FolderRequestPopup_PreviewName, sentPreview", code)
+        self.assertIn("SetIMAPFolderPreview(data->PO_IDENTITY_DRAFTFOLDER, incoming, draftPreview)", code)
+        self.assertIn("SetIMAPFolderPreview(data->PO_IDENTITY_ALTSENTFOLDER, incoming, sentPreview)", code)
         self.assertIn("uin->draftFolderID = FindAutomaticIMAPFolder(incoming, FT_DRAFTS)", code)
         self.assertIn("uin->sentFolderID = FindAutomaticIMAPFolder(incoming, FT_SENT)", code)
 

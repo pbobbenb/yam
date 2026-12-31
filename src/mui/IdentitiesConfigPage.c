@@ -28,6 +28,7 @@
 
 #include "IdentitiesConfigPage_cl.h"
 
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -773,6 +774,18 @@ static BOOL IncomingAssignmentLocked(const struct UserIdentityNode *identity,
 }
 
 ///
+static void SetIMAPFolderPreview(Object *popup, const struct MailServerNode *server, const char *mailbox)
+{
+  if(server != NULL && mailbox != NULL)
+  {
+    char label[SIZE_PATHFILE];
+    snprintf(label, sizeof(label), "%s / %s",
+             IsStrEmpty(server->description) ? server->hostname : server->description, mailbox);
+    set(popup, MUIA_FolderRequestPopup_PreviewName, label);
+  }
+}
+
+///
 /// DECLARE(IdentityToGUI)
 // fills form with data from selected list entry
 DECLARE(IdentityToGUI)
@@ -832,10 +845,8 @@ DECLARE(IdentityToGUI)
     nnset(data->CH_IDENTITY_UPLOADDRAFTMAIL,MUIA_Selected,                   uin->uploadDraftMail);
     nnset(data->PO_IDENTITY_DRAFTFOLDER,   MUIA_FolderRequestPopup_FolderID, uin->draftFolderID);
     nnset(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_FolderID, uin->sentFolderID);
-    if(draftPreview != NULL)
-      set(data->PO_IDENTITY_DRAFTFOLDER, MUIA_FolderRequestPopup_PreviewName, draftPreview);
-    if(sentPreview != NULL)
-      set(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_PreviewName, sentPreview);
+    SetIMAPFolderPreview(data->PO_IDENTITY_DRAFTFOLDER, incoming, draftPreview);
+    SetIMAPFolderPreview(data->PO_IDENTITY_ALTSENTFOLDER, incoming, sentPreview);
     if(incomingType != MST_IMAP)
     {
       int popSentFolderID = uin->sentFolderID;

@@ -10,6 +10,46 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class FolderRequestAccountLabelsTest(unittest.TestCase):
+    def test_setup_preview_shows_selected_account_without_changing_folder(self):
+        source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        start = source.index("static void SetIMAPFolderPreview(")
+        helper = source[start:source.index("/// DECLARE(IdentityToGUI)", start)]
+        harness = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#define SIZE_PATHFILE 256
+#define MUIA_FolderRequestPopup_PreviewName 1
+#define IsStrEmpty(s) ((s)[0] == '\0')
+typedef struct { char label[SIZE_PATHFILE]; int folderID; } Object;
+struct MailServerNode { const char *description, *hostname; };
+static void set(Object *o, int attr, const char *label) {
+  assert(attr == MUIA_FolderRequestPopup_PreviewName);
+  snprintf(o->label, sizeof(o->label), "%s", label);
+}
+'''
+        main = r'''
+int main(void) {
+  struct MailServerNode first = {"Personal", "imap.example"}, second = {"", "work.example"};
+  Object drafts = {"old", 7}, sent = {"old", 8};
+  SetIMAPFolderPreview(&drafts, &first, "Drafts");
+  SetIMAPFolderPreview(&sent, &second, "Sent");
+  assert(!strcmp(drafts.label, "Personal / Drafts") && drafts.folderID == 7);
+  assert(!strcmp(sent.label, "work.example / Sent") && sent.folderID == 8);
+  SetIMAPFolderPreview(&drafts, &second, NULL);
+  SetIMAPFolderPreview(&sent, NULL, "Sent");
+  assert(!strcmp(drafts.label, "Personal / Drafts") && !strcmp(sent.label, "work.example / Sent"));
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "preview.c"
+            executable = pathlib.Path(tmp) / "preview"
+            path.write_text(harness + helper + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_account_labels_are_display_only_and_opt_in(self):
         source = (ROOT / "src/mui/FolderRequestPopup.c").read_text()
         start = source.index("static void BuildFolderDisplayString(")
