@@ -2269,9 +2269,6 @@ void MA_DeleteMessage(BOOL delatonce, BOOL force)
             ER_NewError(tr(MSG_CO_IMAP_SYNC_FAILURE), folder->Name);
           else
           {
-            struct MailNode *mnode;
-            BOOL ignoreall = FALSE;
-
             ForEachMailNode(mlist, mnode)
             {
               struct Mail *mail = mnode->mail;
