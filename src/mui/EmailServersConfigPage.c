@@ -876,7 +876,14 @@ OVERLOAD(OM_NEW)
                         MUIA_ControlChar,         ShortCut(tr(MSG_CO_SMTP_PORT)),
                       End,
                       Child, Label2(tr(MSG_CO_SMTP_PORT_STANDARD)),
-                      Child, LB_SMTPPORT = LLabel2("25"),
+                      // same look as LLabel2(), but wide enough for "587", because
+                      // MUI does not resize the object when the text changes
+                      Child, LB_SMTPPORT = TextObject,
+                        MUIA_Frame,              MUIV_Frame_String,
+                        MUIA_FramePhantomHoriz,  TRUE,
+                        MUIA_FixWidthTxt,        "000",
+                        MUIA_Text_Contents,      "25",
+                      End,
                       Child, HSpace(0),
                     End,
 
