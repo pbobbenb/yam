@@ -652,7 +652,7 @@ int main(void) {
         self.assertIn("uin == NULL || GetDisplayedIncomingType(uin) != MST_IMAP || IMAP_DRAFT_UPLOADS_ENABLED == FALSE", ui)
         self.assertIn("MSG_CO_IDENTITY_UPLOADDRAFT_PAUSED", ui)
         self.assertIn("IMAP_DRAFT_UPLOADS_ENABLED ? MSG_CO_IDENTITY_UPLOADDRAFTMAIL :", ui)
-        pop_page = ui[ui.index("Child, PG_SENT_FOLDERS = PageGroup"):
+        pop_page = ui[ui.index("Child, GR_POP_SENT_FOLDERS = VGroup"):
                       ui.index("Child, CH_IDENTITY_UPLOADDRAFTMAIL = MakeCheck")]
         self.assertIn("CH_IDENTITY_SAVESENTMAIL = MakeCheck", pop_page)
         self.assertIn("PO_IDENTITY_POP_SENTFOLDER = FolderRequestPopupObject", pop_page)
@@ -948,12 +948,13 @@ int main(void) {
         self.assertIn("Child, Label2(tr(MSG_CO_SMTP_SENTFOLDER))", section)
         self.assertNotIn("MakeCheck(tr(MSG_CO_IDENTITY_ALTSENTFOLDER))", section)
         self.assertIn("int incomingType = GetDisplayedIncomingType(uin);", config_page)
-        self.assertIn("set(data->PG_SENT_FOLDERS, MUIA_Group_ActivePage, incomingType == MST_IMAP ? 1 : 0)", config_page)
+        self.assertIn("set(data->GR_POP_SENT_FOLDERS, MUIA_ShowMe, incomingType != MST_IMAP)", config_page)
+        self.assertIn("set(data->GR_IMAP_SENT_FOLDERS, MUIA_ShowMe, incomingType == MST_IMAP)", config_page)
         self.assertIn("struct Folder *sentFolder = FO_GetFolderByType(FT_SENT, NULL)", config_page)
         self.assertIn("popSentFolderID = sentFolder->ID", config_page)
         self.assertIn("uin->sentFolderID = xget(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_FolderRequestPopup_FolderID)", config_page)
         self.assertNotIn("PO_SMTP_SENTFOLDER", (ROOT / "src/mui/EmailServersConfigPage.c").read_text())
-        pop_section = config_page[config_page.index("Child, PG_SENT_FOLDERS = PageGroup"):
+        pop_section = config_page[config_page.index("Child, GR_POP_SENT_FOLDERS = VGroup"):
                                   config_page.index("Child, CH_IDENTITY_QUOTEMAILS = MakeCheck")]
         self.assertNotIn("HBarT(tr(MSG_CO_SMTP_FOLDERS))", pop_section)
         swedish = (ROOT / "locale/swedish.po").read_text()

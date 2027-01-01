@@ -810,6 +810,11 @@ BOOL FO_CreateFolder(enum FolderType type, const char * const path, const char *
   if((folder = FO_NewFolder(type, path, name)) != NULL)
   {
     struct FolderNode *fnode;
+    unsigned int id = (unsigned int)GenerateFolderID(folder);
+
+    while(id == 0 || IsUniqueFolderID(G->folders, (int)id) == FALSE)
+      id++;
+    folder->ID = (int)id;
 
     LockFolderList(G->folders);
     fnode = AddNewFolderNode(G->folders, folder);

@@ -10,6 +10,82 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class FolderTreePersistenceTest(unittest.TestCase):
+    def test_created_folders_have_unique_ids_before_saving(self):
+        source = (ROOT / "src/YAM_FO.c").read_text()
+        start = source.index("BOOL FO_CreateFolder(")
+        code = source[start:source.index("\n// Hide or restore", start)]
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+#include <string.h>
+typedef int BOOL;
+enum { FALSE, TRUE };
+enum FolderType { FT_INCOMING, FT_SENT };
+enum { MUIM_NListtree_Insert, MUIM_NListtree_Remove,
+       MUIV_NListtree_Insert_ListNode_Root, MUIV_NListtree_Insert_PrevNode_Tail,
+       MUIV_NListtree_Remove_ListNode_Root, MUIF_NONE };
+struct MUI_NListtree_TreeNode { int unused; };
+struct FolderNode;
+struct Folder {
+  int ID;
+  const char *Name;
+  struct FolderNode *self;
+  struct MUI_NListtree_TreeNode *Treenode;
+};
+struct FolderNode { struct Folder *folder; };
+struct Main { struct { void *LT_FOLDERS; } GUI; };
+static struct Main mainWindow;
+static struct { void *folders; struct Main *MA; } globals, *G = &globals;
+static struct Folder folders[2];
+static struct FolderNode nodes[2];
+static struct MUI_NListtree_TreeNode treeNode;
+static int created, added, saved, seed;
+#define ENTER() ((void)0)
+#define RETURN(v) ((void)(v))
+#define LockFolderList(l) ((void)(l))
+#define UnlockFolderList(l) ((void)(l))
+static struct Folder *FO_NewFolder(enum FolderType type, const char *path, const char *name) {
+  struct Folder *folder = &folders[created++];
+  (void)type; (void)path; memset(folder, 0, sizeof(*folder)); folder->Name = name;
+  return folder;
+}
+static int GenerateFolderID(const struct Folder *folder) { (void)folder; return seed; }
+static int IsUniqueFolderID(void *list, int id) {
+  int i; (void)list;
+  for(i = 0; i < added; i++) if(folders[i].ID == id) return FALSE;
+  return TRUE;
+}
+static struct FolderNode *AddNewFolderNode(void *list, struct Folder *folder) {
+  (void)list; assert(folder->ID != 0 && IsUniqueFolderID(list, folder->ID));
+  nodes[added].folder = folder; return &nodes[added++];
+}
+static void *DoMethod(void *object, int method, ...) {
+  (void)object; assert(method == MUIM_NListtree_Insert); return &treeNode;
+}
+static BOOL FO_SaveConfig(const struct Folder *folder) {
+  assert(folder->ID != 0); saved++; return TRUE;
+}
+'''
+        main = r'''
+int main(void) {
+  G->MA = &mainWindow;
+  assert(FO_CreateFolder(FT_INCOMING, "incoming", "Inbox"));
+  assert(folders[0].ID == 1 && saved == 1);
+  seed = 1;
+  assert(FO_CreateFolder(FT_SENT, "sent", "Sent"));
+  assert(folders[1].ID == 2 && saved == 2);
+  assert(folders[0].ID != folders[1].ID);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "created-folder-ids.c"
+            executable = pathlib.Path(tmp) / "created-folder-ids"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_new_folders_sort_newest_first(self):
         source = (ROOT / "src/FolderList.c").read_text()
         start = source.index("void InitFolder(")
