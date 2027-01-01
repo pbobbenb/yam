@@ -91,7 +91,7 @@ int main(void) {
         self.assertIn("x-yam-draft-mailbox", parser)
         self.assertIn("x-yam-draft-file", parser)
         self.assertIn("comp.DraftMail = wmData->draftMail;", write)
-        self.assertIn("safe IMAP cleanup runs after sending.", write)
+        self.assertIn("comp.DraftSnapshot == NULL && newMailList != NULL", write)
         self.assertIn("X-YAM-Draft-Account", compose)
         self.assertIn("X-YAM-Draft-Mailbox", compose)
         self.assertIn("X-YAM-Draft-File", compose)
@@ -106,6 +106,66 @@ int main(void) {
                         smtp.index("CleanupQueuedIMAPDraftsAfterSend(transferList);"))
         self.assertNotIn("DeleteLocalDraftAfterSend(", smtp)
         self.assertNotIn("RemoveIMAPDraftAfterSend(", smtp)
+
+    def test_sent_draft_without_server_copy_is_deleted(self):
+        source = (ROOT / "src/mui/WriteWindow.c").read_text()
+        start = source.index("static void DeleteSentLocalDraft(")
+        code = source[start:source.index("// the identity's chosen Drafts folder", start)]
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+typedef int BOOL;
+#define TRUE 1
+#define FALSE 0
+#define FT_DRAFTS 1
+#define DELF_AT_ONCE 1
+enum LocalDraftDiscardResult {
+  LOCAL_DRAFT_DISCARD_ERROR, LOCAL_DRAFT_DISCARD_READY, LOCAL_DRAFT_DISCARD_REMOTE
+};
+struct Folder { int unused; };
+struct Mail { int unused; };
+struct IMAPDraftDiscardTarget { int unused; };
+static struct Folder drafts;
+static int exists, moving, deleted;
+static enum LocalDraftDiscardResult prepared;
+static struct Folder *FO_GetFolderByType(int type, void *unused) {
+  (void)unused; assert(type == FT_DRAFTS); return &drafts;
+}
+static BOOL MailExists(struct Mail *mail, struct Folder *folder) {
+  (void)mail; (void)folder; return exists;
+}
+static BOOL IsIMAPMailMoveInProgress(struct Mail *mail) { (void)mail; return moving; }
+static enum LocalDraftDiscardResult PrepareLocalDraftDiscard(
+    struct Mail *mail, struct IMAPDraftDiscardTarget *target) {
+  (void)mail; (void)target; return prepared;
+}
+static void MA_DeleteSingle(struct Mail *mail, int flags) {
+  (void)mail; (void)flags; deleted++;
+}
+'''
+        main = r'''
+int main(void) {
+  struct Mail mail;
+  exists = TRUE; prepared = LOCAL_DRAFT_DISCARD_READY;
+  DeleteSentLocalDraft(&mail);
+  assert(deleted == 1);
+  prepared = LOCAL_DRAFT_DISCARD_REMOTE; DeleteSentLocalDraft(&mail);
+  prepared = LOCAL_DRAFT_DISCARD_ERROR; DeleteSentLocalDraft(&mail);
+  prepared = LOCAL_DRAFT_DISCARD_READY;
+  moving = TRUE; DeleteSentLocalDraft(&mail);
+  moving = FALSE; exists = FALSE; DeleteSentLocalDraft(&mail);
+  assert(deleted == 1);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "sent-draft.c"
+            executable = pathlib.Path(tmp) / "sent-draft"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                            "-Wdeclaration-after-statement",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
 
     def test_retained_drafts_warn_once_only_when_cleanup_failed(self):
         source = (ROOT / "src/tcp/smtp.c").read_text()
@@ -663,7 +723,7 @@ int main(void) {
         self.assertIn("QueueIMAPDraftSnapshot(draftFolder, server", write)
         self.assertIn("DoAction(NULL, TA_UploadIMAPDraft", write)
         self.assertIn("IMAP_DRAFT_UPLOADS_ENABLED == FALSE || identity == NULL", write)
-        self.assertIn("safe IMAP cleanup runs after sending.", write)
+        self.assertIn("DeleteSentLocalDraft(wmData->draftMail);", write)
         self.assertIn("IsIMAPMailUploadInProgress(data->wmData->draftMail)", write)
         self.assertIn("IsIMAPMailMoveInProgress(data->wmData->draftMail)", write)
         self.assertIn("ER_NewError(tr(MSG_WR_IMAP_DRAFT_DISCARD_FAILED))", write)

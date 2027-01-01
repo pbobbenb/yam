@@ -3894,6 +3894,22 @@ static APTR QueueIMAPDraftDiscard(Object *window, const struct Mail *mail,
                   TAG_DONE);
 }
 
+// a sent draft without a server copy is safe in Outgoing/Sent and can be removed;
+// drafts with server copies are left for the cleanup after sending
+static void DeleteSentLocalDraft(struct Mail *draftMail)
+{
+  struct Folder *drafts = FO_GetFolderByType(FT_DRAFTS, NULL);
+  struct IMAPDraftDiscardTarget target;
+
+  if(drafts == NULL || MailExists(draftMail, drafts) == FALSE ||
+     IsIMAPMailMoveInProgress(draftMail) == TRUE)
+    return;
+
+  // this also cancels uploads which are still pending
+  if(PrepareLocalDraftDiscard(draftMail, &target) == LOCAL_DRAFT_DISCARD_READY)
+    MA_DeleteSingle(draftMail, DELF_AT_ONCE);
+}
+
 // the identity's chosen Drafts folder wins over the automatically detected one
 static struct Folder *FindIMAPDraftsFolder(const struct UserIdentityNode *identity,
                                            const char *accountKey)
@@ -4627,7 +4643,7 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
               {
                 if(mode == WRITE_SEND || mode == WRITE_QUEUE)
                 {
-                  // Keep the original draft; safe IMAP cleanup runs after sending.
+                  // the original draft is handled after all mails are written
                 }
                 else
                 {
@@ -4753,6 +4769,14 @@ DECLARE(ComposeMail) // enum WriteMode mode, ULONG closeWindow
         break;
       }
     }
+  }
+
+  // an IMAP snapshot reference means the draft is cleaned up after sending
+  if((mode == WRITE_SEND || mode == WRITE_QUEUE) && wmData->draftMail != NULL &&
+     comp.DraftSnapshot == NULL && newMailList != NULL && IsMailListEmpty(newMailList) == FALSE)
+  {
+    DeleteSentLocalDraft(wmData->draftMail);
+    wmData->draftMail = NULL;
   }
 
   if(mode == WRITE_DRAFT)
