@@ -9845,8 +9845,8 @@ msgid "- The signature of the certificate is invalid."
 msgstr "- The signature of the certificate is invalid."
 
 msgctxt "MSG_SSL_CERT_WARNING_OUTRO (2559//)"
-msgid "If you continue the data transfer will be encrypted (protection from\ninterception), but the identity of the server cannot be guaranteed\n(\033bNO\033n protection from fraud).\n\nDo you still want to accept the connection?"
-msgstr "If you continue the data transfer will be encrypted (protection from\ninterception), but the identity of the server cannot be guaranteed\n(\033bNO\033n protection from fraud).\n\nDo you still want to accept the connection?"
+msgid "If you continue the data transfer will be encrypted (protection from\ninterception), but the identity of the server cannot be guaranteed\n(\\033bNO\\033n protection from fraud).\n\nDo you still want to accept the connection?"
+msgstr "If you continue the data transfer will be encrypted (protection from\ninterception), but the identity of the server cannot be guaranteed\n(\\033bNO\\033n protection from fraud).\n\nDo you still want to accept the connection?"
 
 msgctxt "MSG_CO_POP_SERVER (2560//)"
 msgid "Serve_r"
@@ -9955,8 +9955,8 @@ msgid "Download update with browser..."
 msgstr "Download update with browser..."
 
 msgctxt "MSG_NIGHTLY_EXPIRY_DATE (2582//)"
-msgid "\033bThis nightly build expires on %s"
-msgstr "\033bThis nightly build expires on %s"
+msgid "\\033bThis nightly build expires on %s"
+msgstr "\\033bThis nightly build expires on %s"
 
 msgctxt "MSG_UNKNOWN_SIZE (2583//)"
 msgid "unknown"

@@ -12004,3 +12004,26 @@ msgstr ""
 msgctxt "MSG_CO_IMAP_FOLDER_NOT_SELECTED (2658//)"
 msgid "No server folder selected"
 msgstr "Ingen servermapp vald"
+
+msgctxt "MSG_CO_NEW_SERVER_IDENTITY (2659//)"
+msgid "To send mail and configure account-specific folders,\na new incoming server needs an identity.\nWould you like to set up a new identity now?\n\nChoose No to add only a receiving server."
+msgstr "För att skicka e-post och konfigurera kontospecifika mappar\nbehöver en ny inkommande server en profil.\nVill du skapa en ny profil nu?\n\nVälj Nej för att bara lägga till en mottagande server."
+
+msgctxt "MSG_CO_IDENTITY_CREATE_FAILED (2661//)"
+msgid "The new identity could not be created."
+msgstr "Den nya profilen kunde inte skapas."
+
+#. ACCOUNT, COUNT
+msgctxt "MSG_IMAP_NEW_MAIL_NOTIFY_REQ (2662//)"
+msgid "You have new mail in account '%s'.\n\n%lu new message(s) received."
+msgstr "Du har ny e-post i kontot '%s'.\n\n%lu nya meddelanden har tagits emot."
+
+#. COUNT
+msgctxt "MSG_CO_REMOVE_INCOMING_IN_USE (2663//)"
+msgid "This server is used by %lu identity/identities.\nRemoving it will leave them without an incoming server.\n\nRemove this server?"
+msgstr "Den här servern används av %lu profil(er).\nOm den tas bort saknar dessa en inkommande server.\n\nTa bort servern?"
+
+#. COUNT
+msgctxt "MSG_CO_REMOVE_SMTP_IN_USE (2664//)"
+msgid "This server is used by %lu identity/identities.\nRemoving it will assign them another SMTP server,\nor leave them without one if none remains.\n\nRemove this server?"
+msgstr "Den här servern används av %lu profil(er).\nOm den tas bort tilldelas dessa en annan SMTP-server,\neller saknar server om ingen återstår.\n\nTa bort servern?"
