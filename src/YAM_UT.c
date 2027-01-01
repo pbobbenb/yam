@@ -4422,6 +4422,7 @@ void LoadLayout(void)
 {
   const char *ls;
   size_t i;
+  BOOL reloadColumns = FALSE;
 
   ENTER();
 
@@ -4601,12 +4602,18 @@ void LoadLayout(void)
         // Later layout reloads must not undo column changes made in settings.
         if(G->InStartupPhase)
         {
-          if(args.vars.folderCols != NULL)
+          if(args.vars.folderCols != NULL && C->FolderCols != args.vars.folderCols[0])
+          {
             C->FolderCols = args.vars.folderCols[0];
-          if(args.vars.messageCols != NULL)
+            DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_MainFolderListtree_MakeFormat);
+            reloadColumns = TRUE;
+          }
+          if(args.vars.messageCols != NULL && C->MessageCols != args.vars.messageCols[0])
+          {
             C->MessageCols = args.vars.messageCols[0];
-          DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_MainFolderListtree_MakeFormat);
-          DoMethod(G->MA->GUI.PG_MAILLIST, MUIM_MainMailListGroup_MakeFormat);
+            DoMethod(G->MA->GUI.PG_MAILLIST, MUIM_MainMailListGroup_MakeFormat);
+            reloadColumns = TRUE;
+          }
         }
 
         if(args.vars.dummy != NULL)
@@ -4620,6 +4627,10 @@ void LoadLayout(void)
       FreeDosObject(DOS_RDARGS, rdsource);
     }
   }
+
+  // Rebuilding a list format resets its imported column widths and order.
+  if(reloadColumns)
+    DoMethod(G->App, MUIM_Application_Load, MUIV_Application_Load_ENV);
 
   for(i = 0; i < ARRAY_SIZE(G->Weights); i++)
     D(DBF_UTIL, "loaded weight %2ld = %ld", i, G->Weights[i]);

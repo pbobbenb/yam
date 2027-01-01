@@ -657,6 +657,10 @@ int main(void) {
         save = source[start:source.index("\n    setstring(", start)]
         start = source.index("        if(G->InStartupPhase)")
         load = source[start:source.index("\n        if(args.vars.dummy", start)]
+        start = source.index("  if(reloadColumns)")
+        reimport = source[start:source.index("\n  for(i = 0;", start)]
+        self.assertLess(source.index("FreeDosObject(DOS_RDARGS, rdsource);", source.index(load)),
+                        start)
         template = source[source.index("#define LAYOUT_TEMPLATE"):
                           source.index("union LayoutArgs")]
         self.assertIn('"FOLDERCOLS/K/N,"', template)
@@ -667,6 +671,9 @@ int main(void) {
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+typedef int BOOL;
+#define FALSE 0
+#define TRUE 1
 struct Config { int FolderCols, MessageCols; };
 static struct Config config, *C = &config;
 struct GUI { void *LT_FOLDERS, *PG_MAILLIST; };
@@ -676,12 +683,27 @@ struct Global {
   int Weights[12], quickSearchViewOptions, InStartupPhase;
   char preselectionListLayout[32];
   struct Main *MA;
+  void *App;
 };
 static struct Global global, *G = &global;
 #define MUIM_MainFolderListtree_MakeFormat 1
 #define MUIM_MainMailListGroup_MakeFormat 2
-static int refreshes;
-#define DoMethod(obj, method) ((void)(obj), (void)(method), refreshes++)
+#define MUIM_Application_Load 3
+#define MUIV_Application_Load_ENV 0
+static int refreshes, imports, folderWidth, mailWidth;
+static void method(void *obj, int id) {
+  (void)obj;
+  if(id == MUIM_Application_Load) {
+    imports++;
+    folderWidth = 75;
+    mailWidth = 230;
+  } else {
+    refreshes++;
+    if(id == MUIM_MainFolderListtree_MakeFormat) folderWidth = -1;
+    if(id == MUIM_MainMailListGroup_MakeFormat) mailWidth = -1;
+  }
+}
+#define DoMethod(obj, id, ...) method(obj, id)
 static char *save(void) {
   char *buf = NULL;
 ''' + save + r'''
@@ -689,12 +711,14 @@ static char *save(void) {
   return buf;
 }
 static void load(int *folders, int *messages) {
+  BOOL reloadColumns = FALSE;
   struct {
     struct { int *folderCols, *messageCols; } vars;
   } args;
   args.vars.folderCols = folders;
   args.vars.messageCols = messages;
 ''' + load + r'''
+''' + reimport + r'''
 }
 int main(void) {
   char *layout, *folderKey, *messageKey;
@@ -710,18 +734,25 @@ int main(void) {
   messages = atoi(messageKey + strlen("MESSAGECOLS="));
   C->FolderCols = 3; C->MessageCols = 1;
   G->InStartupPhase = 1;
+  method(G->App, MUIM_Application_Load);
   load(NULL, NULL);
-  assert(C->FolderCols == 3 && C->MessageCols == 1);
+  assert(C->FolderCols == 3 && C->MessageCols == 1 && imports == 1);
+  assert(folderWidth == 75 && mailWidth == 230);
   load(&folders, &messages);
   assert(C->FolderCols == 31 && C->MessageCols == 57);
+  assert(refreshes == 2 && imports == 2);
+  assert(folderWidth == 75 && mailWidth == 230);
+  load(&folders, &messages);
+  assert(refreshes == 2 && imports == 2);
   G->InStartupPhase = 0;
   C->FolderCols = 7; C->MessageCols = 15;
   load(&folders, &messages);
-  assert(C->FolderCols == 7 && C->MessageCols == 15 && refreshes == 4);
+  assert(C->FolderCols == 7 && C->MessageCols == 15 && refreshes == 2 && imports == 2);
   G->InStartupPhase = 1;
   folders = 0;
   load(&folders, NULL);
   assert(C->FolderCols == 0 && C->MessageCols == 15);
+  assert(refreshes == 3 && imports == 3 && folderWidth == 75 && mailWidth == 230);
   free(layout);
   return 0;
 }
