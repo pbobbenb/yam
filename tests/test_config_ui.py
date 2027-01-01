@@ -11,6 +11,43 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class ConfigUITest(unittest.TestCase):
+    def test_sent_folder_layout_only_reserves_visible_protocol_controls(self):
+        source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        self.assertIn("GR_POP_SENT_FOLDERS = VGroup,", source)
+        self.assertIn("GR_IMAP_SENT_FOLDERS = VGroup,\n                    MUIA_ShowMe, FALSE,", source)
+        start = source.index("    set(data->GR_POP_SENT_FOLDERS,")
+        end = source.index("    nnset(data->CH_IDENTITY_QUOTEMAILS,", start)
+        code = source[start:end]
+        harness = r'''
+#include <assert.h>
+enum { MST_POP3, MST_IMAP, MST_UNKNOWN, MUIA_ShowMe };
+typedef struct Object { int visible; } Object;
+struct Data { Object *GR_POP_SENT_FOLDERS, *GR_IMAP_SENT_FOLDERS; };
+static void set(Object *object, int attribute, int value) {
+  assert(attribute == MUIA_ShowMe); object->visible = value;
+}
+static void refresh(struct Data *data, int incomingType) {
+'''
+        main = r'''
+}
+int main(void) {
+  Object pop = {1}, imap = {0};
+  struct Data data = {&pop, &imap};
+  refresh(&data, MST_IMAP); assert(!pop.visible && imap.visible);
+  refresh(&data, MST_POP3); assert(pop.visible && !imap.visible);
+  refresh(&data, MST_IMAP); assert(!pop.visible && imap.visible);
+  refresh(&data, MST_UNKNOWN); assert(pop.visible && !imap.visible);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "sent-folder-layout.c"
+            executable = pathlib.Path(tmp) / "sent-folder-layout"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_first_imap_account_username_suggestion(self):
         source = (ROOT / "src/MailServers.c").read_text()
         start = source.index("          if(first == TRUE)", source.index("      case MST_IMAP:"))

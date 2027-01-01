@@ -90,7 +90,8 @@ struct Data
   Object *ST_IDENTITY_EXTRAHEADER;
   Object *ST_IDENTITY_PHOTOURL;
   Object *CH_IDENTITY_SAVESENTMAIL;
-  Object *PG_SENT_FOLDERS;
+  Object *GR_POP_SENT_FOLDERS;
+  Object *GR_IMAP_SENT_FOLDERS;
   Object *PO_IDENTITY_POP_SENTFOLDER;
   Object *CH_IDENTITY_UPLOADSENTMAIL;
   Object *CH_IDENTITY_UPLOADDRAFTMAIL;
@@ -186,7 +187,8 @@ OVERLOAD(OM_NEW)
   Object *ST_IDENTITY_EXTRAHEADER;
   Object *ST_IDENTITY_PHOTOURL;
   Object *CH_IDENTITY_SAVESENTMAIL;
-  Object *PG_SENT_FOLDERS;
+  Object *GR_POP_SENT_FOLDERS;
+  Object *GR_IMAP_SENT_FOLDERS;
   Object *PO_IDENTITY_POP_SENTFOLDER;
   Object *CH_IDENTITY_UPLOADSENTMAIL;
   Object *CH_IDENTITY_UPLOADDRAFTMAIL;
@@ -355,9 +357,9 @@ OVERLOAD(OM_NEW)
 
               Child, HSpace(1),
               Child, VGroup,
-                Child, PG_SENT_FOLDERS = PageGroup,
+                Child, VGroup,
                   NoFrame,
-                  Child, VGroup,
+                  Child, GR_POP_SENT_FOLDERS = VGroup,
                     Child, HGroup,
                       Child, CH_IDENTITY_SAVESENTMAIL = MakeCheck(tr(MSG_CO_IDENTITY_SAVESENTMAIL)),
                       Child, LLabel1(tr(MSG_CO_IDENTITY_SAVESENTMAIL)),
@@ -370,7 +372,8 @@ OVERLOAD(OM_NEW)
                       End,
                     End,
                   End,
-                  Child, VGroup,
+                  Child, GR_IMAP_SENT_FOLDERS = VGroup,
+                    MUIA_ShowMe, FALSE,
                     Child, HGroup,
                       Child, CH_IDENTITY_UPLOADDRAFTMAIL = MakeCheck(tr(
                           IMAP_DRAFT_UPLOADS_ENABLED ? MSG_CO_IDENTITY_UPLOADDRAFTMAIL :
@@ -550,7 +553,8 @@ OVERLOAD(OM_NEW)
     data->ST_IDENTITY_EXTRAHEADER =    ST_IDENTITY_EXTRAHEADER;
     data->ST_IDENTITY_PHOTOURL =       ST_IDENTITY_PHOTOURL;
     data->CH_IDENTITY_SAVESENTMAIL =   CH_IDENTITY_SAVESENTMAIL;
-    data->PG_SENT_FOLDERS =            PG_SENT_FOLDERS;
+    data->GR_POP_SENT_FOLDERS =        GR_POP_SENT_FOLDERS;
+    data->GR_IMAP_SENT_FOLDERS =       GR_IMAP_SENT_FOLDERS;
     data->PO_IDENTITY_POP_SENTFOLDER = PO_IDENTITY_POP_SENTFOLDER;
     data->CH_IDENTITY_UPLOADSENTMAIL = CH_IDENTITY_UPLOADSENTMAIL;
     data->CH_IDENTITY_UPLOADDRAFTMAIL = CH_IDENTITY_UPLOADDRAFTMAIL;
@@ -882,7 +886,8 @@ DECLARE(IdentityToGUI)
 
       nnset(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_FolderRequestPopup_FolderID, popSentFolderID);
     }
-    set(data->PG_SENT_FOLDERS, MUIA_Group_ActivePage, incomingType == MST_IMAP ? 1 : 0);
+    set(data->GR_POP_SENT_FOLDERS, MUIA_ShowMe, incomingType != MST_IMAP);
+    set(data->GR_IMAP_SENT_FOLDERS, MUIA_ShowMe, incomingType == MST_IMAP);
     nnset(data->CH_IDENTITY_QUOTEMAILS,    MUIA_Selected,                    uin->quoteMails);
     nnset(data->CY_IDENTITY_QUOTEPOS,      MUIA_Cycle_Active,                uin->quotePosition);
     nnset(data->CY_IDENTITY_SIGPOS,        MUIA_Cycle_Active,                uin->signaturePosition);
