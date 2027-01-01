@@ -651,6 +651,90 @@ int main(void) {
             )
             subprocess.run([str(executable)], check=True)
 
+    def test_column_visibility_layout_round_trip(self):
+        source = (ROOT / "src/YAM_UT.c").read_text()
+        start = source.index('  if(asprintf(&buf, "MAINFOLDERTREEHORIZ=')
+        save = source[start:source.index("\n    setstring(", start)]
+        start = source.index("        if(G->InStartupPhase)")
+        load = source[start:source.index("\n        if(args.vars.dummy", start)]
+        template = source[source.index("#define LAYOUT_TEMPLATE"):
+                          source.index("union LayoutArgs")]
+        self.assertIn('"FOLDERCOLS/K/N,"', template)
+        self.assertIn('"MESSAGECOLS/K/N,"', template)
+        harness = r'''
+#define _GNU_SOURCE
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+struct Config { int FolderCols, MessageCols; };
+static struct Config config, *C = &config;
+struct GUI { void *LT_FOLDERS, *PG_MAILLIST; };
+struct Main { struct GUI GUI; };
+static struct Main mainWindow;
+struct Global {
+  int Weights[12], quickSearchViewOptions, InStartupPhase;
+  char preselectionListLayout[32];
+  struct Main *MA;
+};
+static struct Global global, *G = &global;
+#define MUIM_MainFolderListtree_MakeFormat 1
+#define MUIM_MainMailListGroup_MakeFormat 2
+static int refreshes;
+#define DoMethod(obj, method) ((void)(obj), (void)(method), refreshes++)
+static char *save(void) {
+  char *buf = NULL;
+''' + save + r'''
+  }
+  return buf;
+}
+static void load(int *folders, int *messages) {
+  struct {
+    struct { int *folderCols, *messageCols; } vars;
+  } args;
+  args.vars.folderCols = folders;
+  args.vars.messageCols = messages;
+''' + load + r'''
+}
+int main(void) {
+  char *layout, *folderKey, *messageKey;
+  int folders, messages;
+  G->MA = &mainWindow;
+  C->FolderCols = 31; C->MessageCols = 57;
+  layout = save();
+  assert(layout != NULL);
+  folderKey = strstr(layout, "FOLDERCOLS=");
+  messageKey = strstr(layout, "MESSAGECOLS=");
+  assert(folderKey != NULL && messageKey != NULL);
+  folders = atoi(folderKey + strlen("FOLDERCOLS="));
+  messages = atoi(messageKey + strlen("MESSAGECOLS="));
+  C->FolderCols = 3; C->MessageCols = 1;
+  G->InStartupPhase = 1;
+  load(NULL, NULL);
+  assert(C->FolderCols == 3 && C->MessageCols == 1);
+  load(&folders, &messages);
+  assert(C->FolderCols == 31 && C->MessageCols == 57);
+  G->InStartupPhase = 0;
+  C->FolderCols = 7; C->MessageCols = 15;
+  load(&folders, &messages);
+  assert(C->FolderCols == 7 && C->MessageCols == 15 && refreshes == 4);
+  G->InStartupPhase = 1;
+  folders = 0;
+  load(&folders, NULL);
+  assert(C->FolderCols == 0 && C->MessageCols == 15);
+  free(layout);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "column-layout.c"
+            executable = pathlib.Path(tmp) / "column-layout"
+            path.write_text(harness)
+            subprocess.run(
+                ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                 str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_identity_bulk_updates_work_before_window_setup(self):
         source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
         identity = source[source.index("\nDECLARE(IdentityToGUI)\n"):

@@ -4522,11 +4522,13 @@ void LoadLayout(void)
                                "READWINTEXTVERT/K/N," \
                                "PRESELECTIONLIST/K," \
                                "QUICKSEARCHVIEWOPTIONS/K/N," \
+                               "FOLDERCOLS/K/N," \
+                               "MESSAGECOLS/K/N," \
                                "DUMMY/M"
 
       union LayoutArgs
       {
-        LONG array[12];
+        LONG array[15];
         struct
         {
           LONG *mainFolderTreeHoriz;
@@ -4541,6 +4543,8 @@ void LoadLayout(void)
           LONG *readWinTextVert;
           STRPTR preselectionList;
           LONG *quickSearchViewOptions;
+          LONG *folderCols;
+          LONG *messageCols;
           STRPTR *dummy;
         } vars;
       } args;
@@ -4593,6 +4597,17 @@ void LoadLayout(void)
 
         if(args.vars.quickSearchViewOptions != NULL)
           G->quickSearchViewOptions = args.vars.quickSearchViewOptions[0];
+
+        // Later layout reloads must not undo column changes made in settings.
+        if(G->InStartupPhase)
+        {
+          if(args.vars.folderCols != NULL)
+            C->FolderCols = args.vars.folderCols[0];
+          if(args.vars.messageCols != NULL)
+            C->MessageCols = args.vars.messageCols[0];
+          DoMethod(G->MA->GUI.LT_FOLDERS, MUIM_MainFolderListtree_MakeFormat);
+          DoMethod(G->MA->GUI.PG_MAILLIST, MUIM_MainMailListGroup_MakeFormat);
+        }
 
         if(args.vars.dummy != NULL)
           D(DBF_UTIL, "ignored layout parameters '%s'", args.vars.dummy);
@@ -4649,6 +4664,8 @@ void SaveLayout(BOOL permanent)
                     "READWINTEXTVERT=%d " \
                     "PRESELECTIONLIST=\"%s\" " \
                     "QUICKSEARCHVIEWOPTIONS=%d " \
+                    "FOLDERCOLS=%d " \
+                    "MESSAGECOLS=%d " \
                     "\n",
     (int)G->Weights[0],
     (int)G->Weights[1],
@@ -4661,7 +4678,9 @@ void SaveLayout(BOOL permanent)
     (int)G->Weights[10],
     (int)G->Weights[11],
     G->preselectionListLayout,
-    (int)G->quickSearchViewOptions) != -1)
+    (int)G->quickSearchViewOptions,
+    C->FolderCols,
+    C->MessageCols) != -1)
   {
     setstring(G->MA->GUI.ST_LAYOUT, buf);
 
