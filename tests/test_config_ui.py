@@ -2447,6 +2447,7 @@ enum { MUIA_Disabled, MUIA_ConfigWindow_VisiblePage, MUIA_Group_ActivePage };
 enum { cp_Servers = 1, MUIV_NList_GetEntry_Active = -1 };
 enum { MSG_CO_IMAP_SYNC_FAILURE, MSG_CO_IDENTITY_UPLOADDRAFTMAIL,
        MSG_CO_IDENTITY_UPLOADSENTMAIL, MSG_CO_IMAP_USE_SERVER_FOLDERS,
+       MSG_CO_IMAP_IDLE,
        MSG_YesNoReq2, MSG_CO_POP3_CONNECTION_TITLE, MSG_OkayReq,
        MSG_CO_POP3_CONNECTION_SUCCESS, MSG_CO_POP3_CONNECTION_FAILURE,
        MSG_CO_IMAP_CONNECTION_TITLE, MSG_CO_IMAP_CONNECTION_SUCCESS,
@@ -2455,7 +2456,7 @@ enum { MSG_CO_IMAP_SYNC_FAILURE, MSG_CO_IDENTITY_UPLOADDRAFTMAIL,
        MSG_CO_SMTP_CONNECTION_SUCCESS, MSG_CO_SMTP_CONNECTION_FAILURE };
 enum { MUIF_NONE };
 struct IMAPMailbox { struct IMAPMailbox *next; char *name; char delimiter; int sortOrder; };
-struct MailServerNode { int type, id, useCount; const char *hostname; int imapUseServerFolders; };
+struct MailServerNode { int type, id, useCount; const char *hostname; int imapUseServerFolders, flags; };
 struct UserIdentityNode { int id, incomingType, incomingServerID, uploadDraftMail, uploadSentMail; struct MailServerNode *smtpServer; };
 struct IMAPSetupPreview {
   struct IMAPSetupPreview *next;
@@ -2506,9 +2507,12 @@ static int MUI_Request(void *app, void *win, int flags, ...) {
 typedef long LONG;
 typedef int BOOL_;
 #define isFlagSet(v, f) (((v) & (f)) != 0)
-static long checkboxMask = 7;
+#define MSF_IMAP_IDLE (1 << 6)
+#define setFlag(v, f) ((v) |= (f))
+#define clearFlag(v, f) ((v) &= ~(f))
+static long checkboxMask = 15;
 static long CheckboxRequest(void *parent, const char *title, int count, int text, ...) {
-  (void)parent; (void)title; (void)text; assert(count == 3); return checkboxMask;
+  (void)parent; (void)title; (void)text; assert(count == 4); return checkboxMask;
 }
 static int StartIMAPSetupMailboxList(Object *object, struct Data *data, struct MailServerNode *server) {
   (void)object;
@@ -2541,8 +2545,8 @@ static int DoMethod(Object *target, int method, ...) {
 '''
         main = r'''
 int main(void) {
-  struct MailServerNode imap = {MST_IMAP, 11, 10, "imap", 0}, pop = {MST_POP3, 12, 1, "pop", 0},
-                        smtp = {MST_SMTP, 13, 1, "smtp", 0}, other = {MST_IMAP, 14, 0, "other", 0};
+  struct MailServerNode imap = {MST_IMAP, 11, 10, "imap", 0, 0}, pop = {MST_POP3, 12, 1, "pop", 0, 0},
+                        smtp = {MST_SMTP, 13, 1, "smtp", 0, 0}, other = {MST_IMAP, 14, 0, "other", 0, 0};
   struct UserIdentityNode identity = {1, MST_IMAP, 11, 0, 0, NULL},
                           testIdentity = {2, 0, 0, 0, 0, &smtp};
   Object popList = {&pop, 0}, imapList = {&imap, 0}, smtpList = {&smtp, 0},
@@ -2563,13 +2567,14 @@ int main(void) {
     ThreadFinished(&msg);
     assert(incomingCalls == 1 && lastType == MST_IMAP && !data.guidedIMAPTest);
     assert(identity.uploadDraftMail && identity.uploadSentMail && imap.imapUseServerFolders);
+    assert(isFlagSet(imap.flags, MSF_IMAP_IDLE));
     assert(data.imapPreviews && data.imapPreviews->mailboxes == &mailbox);
   }
   {
     /* each checkbox controls its own option, canceling enables none */
-    static const long masks[] = {1, 2, 4, -1};
+    static const long masks[] = {1, 2, 4, 8, -1};
     int i;
-    for(i = 0; i < 4; i++) {
+    for(i = 0; i < 5; i++) {
       checkboxMask = masks[i];
       data.imapPreviews = NULL;
       data.guidedIMAPTest = &identity; data.guidedIMAPServer = &imap;
@@ -2578,8 +2583,9 @@ int main(void) {
       assert(identity.uploadDraftMail == (masks[i] == 1));
       assert(identity.uploadSentMail == (masks[i] == 2));
       assert(imap.imapUseServerFolders == (masks[i] == 4));
+      assert(isFlagSet(imap.flags, MSF_IMAP_IDLE) == (masks[i] == 8));
     }
-    checkboxMask = 7;
+    checkboxMask = 15;
   }
   msg.action = TA_TestIMAPConnection;
   data.imapPreviews = NULL;

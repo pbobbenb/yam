@@ -1802,10 +1802,11 @@ OVERLOAD(MUIM_ThreadFinished)
         BOOL useServerFolders;
         LONG mask;
 
-        mask = CheckboxRequest(_win(obj), NULL, 3, tr(MSG_CO_IMAP_SETUP_OPTIONS),
+        mask = CheckboxRequest(_win(obj), NULL, 4, tr(MSG_CO_IMAP_SETUP_OPTIONS),
                                                     tr(MSG_CO_IDENTITY_UPLOADDRAFTMAIL),
                                                     tr(MSG_CO_IDENTITY_UPLOADSENTMAIL),
-                                                    tr(MSG_CO_IMAP_USE_SERVER_FOLDERS));
+                                                    tr(MSG_CO_IMAP_USE_SERVER_FOLDERS),
+                                                    tr(MSG_CO_IMAP_IDLE));
         // a canceled requester enables none of the options
         if(mask < 0)
           mask = 0;
@@ -1816,6 +1817,10 @@ OVERLOAD(MUIM_ThreadFinished)
         identity->uploadDraftMail = uploadDrafts;
         identity->uploadSentMail = uploadSent;
         preview->server->imapUseServerFolders = useServerFolders;
+        if(isFlagSet(mask, 1 << 3))
+          setFlag(msn->flags, MSF_IMAP_IDLE);
+        else
+          clearFlag(msn->flags, MSF_IMAP_IDLE);
         if(uploadDrafts || uploadSent || useServerFolders)
         {
           preview->next = data->imapPreviews;
