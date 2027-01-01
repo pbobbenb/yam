@@ -814,8 +814,11 @@ DECLARE(IdentityToGUI)
 
     if(incomingType == MST_IMAP && incoming != NULL)
     {
-      draftPreview = (const char *)DoMethod(_win(obj), MUIM_ConfigWindow_GetIMAPPreviewMailbox, uin, IMAP_MAILBOX_DRAFTS);
-      sentPreview = (const char *)DoMethod(_win(obj), MUIM_ConfigWindow_GetIMAPPreviewMailbox, uin, IMAP_MAILBOX_SENT);
+      if(muiRenderInfo(obj) != NULL)
+      {
+        draftPreview = (const char *)DoMethod(_win(obj), MUIM_ConfigWindow_GetIMAPPreviewMailbox, uin, IMAP_MAILBOX_DRAFTS);
+        sentPreview = (const char *)DoMethod(_win(obj), MUIM_ConfigWindow_GetIMAPPreviewMailbox, uin, IMAP_MAILBOX_SENT);
+      }
       // Recover choices left empty by an earlier setup once folders exist.
       if(uin->uploadDraftMail && uin->draftFolderID == 0 && draftPreview == NULL)
         uin->draftFolderID = FindAutomaticIMAPFolder(incoming, FT_DRAFTS);
@@ -910,7 +913,7 @@ DECLARE(IdentityToGUI)
   set(data->CY_IDENTITY_MAILSERVER, MUIA_Disabled, uin == NULL);
   set(data->CY_IDENTITY_SIGPOS, MUIA_Disabled, uin == NULL || uin->quotePosition == QPOS_BELOW || uin->quoteMails == FALSE);
 
-  DoMethod(_win(obj), MUIM_MultiSet, MUIA_Disabled, uin == NULL || uin->usePGP == FALSE,
+  DoMethod(obj, MUIM_MultiSet, MUIA_Disabled, uin == NULL || uin->usePGP == FALSE,
     data->PO_IDENTITY_PGPID,
     data->ST_IDENTITY_PGPURL,
     data->CH_IDENTITY_PGPSIGN_UNENC,
@@ -919,7 +922,7 @@ DECLARE(IdentityToGUI)
     data->CH_IDENTITY_PGPENC_SELF,
     NULL);
 
-  DoMethod(_win(obj), MUIM_MultiSet, MUIA_Disabled, uin == NULL,
+  DoMethod(obj, MUIM_MultiSet, MUIA_Disabled, uin == NULL,
     data->CH_IDENTITY_UPLOADSENTMAIL,
     data->PO_IDENTITY_ALTSENTFOLDER,
     NULL);

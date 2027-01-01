@@ -651,6 +651,108 @@ int main(void) {
             )
             subprocess.run([str(executable)], check=True)
 
+    def test_identity_bulk_updates_work_before_window_setup(self):
+        source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        identity = source[source.index("\nDECLARE(IdentityToGUI)\n"):
+                          source.index("\nDECLARE(UnlockIncoming)\n")]
+        start = identity.index("  DoMethod(", identity.index("incomingLocked ="))
+        updates = identity[start:identity.index("\n  set(data->CH_IDENTITY_UPLOADDRAFTMAIL", start)]
+        fields = sorted(set(re.findall(r"data->(\w+)", updates)))
+        harness = r'''
+#include <assert.h>
+#include <stdarg.h>
+#include <stddef.h>
+#define TRUE 1
+#define FALSE 0
+#define MUIM_MultiSet 1
+#define MUIA_Disabled 2
+struct UserIdentityNode { int usePGP; };
+static int page, calls;
+static int DoMethod(void *obj, int method, int attr, int disabled, ...) {
+  va_list ap;
+  void *gadget;
+  assert(obj == &page);
+  assert(method == MUIM_MultiSet && attr == MUIA_Disabled);
+  va_start(ap, disabled);
+  while((gadget = va_arg(ap, void *)) != NULL)
+    *(int *)gadget = disabled;
+  va_end(ap);
+  calls++;
+  return 0;
+}
+'''
+        harness += "struct Data { " + "".join(
+            f"int *{field}; " for field in fields) + "};\n"
+        harness += ("static void update(void *obj, struct Data *data, "
+                    "struct UserIdentityNode *uin) {\n" + updates + "\n}\n")
+        harness += "int main(void) {\nstruct Data data;\n"
+        harness += "".join(f"int {field} = -1; data.{field} = &{field};\n"
+                           for field in fields)
+        harness += "struct UserIdentityNode identity = { TRUE };\n"
+        harness += "update(&page, &data, NULL);\n"
+        harness += "".join(f"assert({field} == TRUE);\n" for field in fields)
+        harness += "update(&page, &data, &identity);\n"
+        harness += "".join(f"assert({field} == FALSE);\n" for field in fields)
+        harness += ("identity.usePGP = FALSE;\nupdate(&page, &data, &identity);\n"
+                    "assert(PO_IDENTITY_PGPID == TRUE);\n"
+                    "assert(CH_IDENTITY_UPLOADSENTMAIL == FALSE);\n"
+                    "assert(calls == 6);\nreturn 0;\n}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "identity-initialization.c"
+            executable = pathlib.Path(tmp) / "identity-initialization"
+            path.write_text(harness)
+            subprocess.run(
+                ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                 str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
+    def test_identity_previews_wait_for_window_setup(self):
+        source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        identity = source[source.index("\nDECLARE(IdentityToGUI)\n"):
+                          source.index("\nDECLARE(UnlockIncoming)\n")]
+        start = identity.index("      if(muiRenderInfo(obj) != NULL)")
+        block = identity[start:identity.index("\n      }", start) + len("\n      }")]
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+#define MUIM_ConfigWindow_GetIMAPPreviewMailbox 1
+#define IMAP_MAILBOX_DRAFTS 2
+#define IMAP_MAILBOX_SENT 3
+static int ready, calls;
+#define muiRenderInfo(obj) (ready ? (obj) : NULL)
+static void *window(void *obj) { assert(ready); return obj; }
+#define _win(obj) window(obj)
+static const char *DoMethod(void *obj, int method, void *uin, int kind) {
+  assert(obj != NULL && uin != NULL);
+  assert(method == MUIM_ConfigWindow_GetIMAPPreviewMailbox);
+  calls++;
+  return kind == IMAP_MAILBOX_DRAFTS ? "Drafts" : "Sent";
+}
+static void update(void *obj, void *uin) {
+  const char *draftPreview = NULL, *sentPreview = NULL;
+'''
+        harness += block + r'''
+  assert(ready ? draftPreview != NULL && sentPreview != NULL :
+                 draftPreview == NULL && sentPreview == NULL);
+}
+int main(void) {
+  update(&ready, &calls);
+  assert(calls == 0);
+  ready = 1;
+  update(&ready, &calls);
+  assert(calls == 2);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "identity-preview-setup.c"
+            executable = pathlib.Path(tmp) / "identity-preview-setup"
+            path.write_text(harness)
+            subprocess.run(
+                ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                 str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_blank_unknown_identity_displays_imap_by_default(self):
         source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
         start = source.index("static int GetDisplayedIncomingType(")
