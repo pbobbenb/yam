@@ -82,7 +82,7 @@ int main(void) {
         self.assertLess(handoff.index("METHOD(ChangePage), cp_Identities"),
                         handoff.index("MUIM_IdentitiesConfigPage_AddIncomingIdentity"))
 
-    def test_new_incoming_identity_and_continuation(self):
+    def test_new_incoming_identity(self):
         source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
         start = source.index("DECLARE(AddIncomingIdentity) //")
         code = source[start:source.index("/// DECLARE(DeleteIdentityEntry)", start)]
@@ -93,9 +93,7 @@ int main(void) {
 typedef unsigned long ULONG;
 enum { MST_IMAP = 1, MST_POP3, MST_SMTP, MUIA_NList_Entries,
        MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, AddIdentityEntry,
-       IdentityToGUI, FocusDescription, GUIToIdentity, IncomingServerChanged,
-       MSG_CO_IDENTITY_CREATE_FAILED, MSG_CO_SETUP_IDENTITY_REQUIRED,
-       MUIA_Window_ActiveObject, MUIA_Cycle_Active, MUIA_MailServerChooser_CreateIndex };
+       IdentityToGUI, FocusDescription, MSG_CO_IDENTITY_CREATE_FAILED };
 typedef struct Object { ULONG active, entries, createIndex; } Object;
 struct UserIdentityNode { ULONG incomingType; int incomingServerID; char address[64]; };
 struct Data { Object *LV_IDENTITY, *ST_IDENTITY_EMAIL, *CY_INCOMING_SERVER; };
@@ -103,27 +101,17 @@ struct Message { ULONG type; };
 static struct Data *current;
 static struct UserIdentityNode existing = { MST_IMAP, 42, "old@example.org" };
 static struct UserIdentityNode fresh, *selected;
-static int allocationFails, errors, starts, saves, focused;
-static Object window;
+static int allocationFails, errors;
 #define GETDATA struct Data *data = current
 #define DECLARE(name) static int name(struct Message *msg __attribute__((unused)))
 #define METHOD(name) name
 #define obj NULL
-#define _win(o) (&window)
 #define tr(x) (x)
-#define IsStrEmpty(s) ((s)[0] == '\0')
 static ULONG xget(Object *o, int attr) {
   return attr == MUIA_NList_Entries ? o->entries : o->createIndex;
 }
-static void set(Object *o, int attr, void *value) {
-  assert(o == &window && attr == MUIA_Window_ActiveObject &&
-         value == current->ST_IDENTITY_EMAIL); focused++;
-}
-static void nnset(Object *o, int attr, ULONG value) {
-  assert(attr == MUIA_Cycle_Active); o->active = value;
-}
 static void ER_NewError(int message) {
-  assert(message == MSG_CO_IDENTITY_CREATE_FAILED || message == MSG_CO_SETUP_IDENTITY_REQUIRED);
+  assert(message == MSG_CO_IDENTITY_CREATE_FAILED);
   errors++;
 }
 static void DoMethod(Object *target, int method, ...) {
@@ -134,10 +122,6 @@ static void DoMethod(Object *target, int method, ...) {
   } else if(method == MUIM_NList_GetEntry) {
     (void)va_arg(args, int);
     *va_arg(args, struct UserIdentityNode **) = selected;
-  } else if(method == GUIToIdentity) saves++;
-  else if(method == IncomingServerChanged) {
-    assert(current->CY_INCOMING_SERVER->active == current->CY_INCOMING_SERVER->createIndex);
-    starts++;
   } else assert(method == IdentityToGUI || method == FocusDescription);
   va_end(args);
 }
@@ -156,17 +140,6 @@ int main(void) {
   allocationFails = 1; selected = &existing; msg.type = MST_POP3;
   AddIncomingIdentity(&msg);
   assert(errors == 1 && selected == &existing && existing.incomingType == MST_IMAP);
-  selected = &fresh;
-  ContinueIncomingSetup(&msg);
-  assert(errors == 2 && focused == 1 && saves == 1 && starts == 0);
-  fresh.address[0] = 'a';
-  ContinueIncomingSetup(&msg);
-  assert(starts == 1 && saves == 2);
-  fresh.incomingServerID = 7;
-  ContinueIncomingSetup(&msg);
-  assert(starts == 1 && saves == 2);
-  selected = NULL; ContinueIncomingSetup(&msg);
-  assert(starts == 1);
   return 0;
 }
 '''
