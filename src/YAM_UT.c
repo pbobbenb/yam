@@ -367,7 +367,7 @@ char *TrimStart(const char *s)
 {
   ENTER();
 
-  while(*s != '\0' && isspace(*s))
+  while(*s != '\0' && isspace((unsigned char)*s))
     s++;
 
   RETURN(s);
@@ -379,12 +379,12 @@ char *TrimStart(const char *s)
 //  Removes trailing spaces
 char *TrimEnd(char *s)
 {
-  char *e = s+strlen(s)-1;
+  char *e = s + strlen(s);
 
   ENTER();
 
-  while(e >= s && isspace(*e))
-    *e-- = '\0';
+  while(e > s && isspace((unsigned char)e[-1]))
+    *--e = '\0';
 
   RETURN(s);
   return s;

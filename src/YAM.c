@@ -2052,7 +2052,7 @@ static BOOL SendWaitingMail(const BOOL hideDisplay)
 //  Performs different checks/cleanup operations on startup
 static void DoStartup(BOOL nocheck, BOOL hide)
 {
-  static char lastUserName[SIZE_NAME] = "";
+  static char lastUserName[SIZE_REALNAME] = "";
   char *currentUserName = NULL;
   struct User *currentUser;
 

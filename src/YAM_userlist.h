@@ -63,8 +63,9 @@ struct User
    BOOL UseDict;
    BOOL Clone;
    BOOL IsNew;
+   BOOL NamePending;
 
-   char Name[SIZE_NAME];
+   char Name[SIZE_REALNAME];
    char Password[SIZE_USERID];
    char MailDir[SIZE_PATH];
 };
@@ -79,6 +80,7 @@ struct Users
 extern struct Hook US_OpenHook;
 
 struct User *US_GetCurrentUser(void);
+void         US_ApplyInitialIdentityName(void);
 BOOL         US_Login(const char *username, const char *password,
                       const char *maildir, const char *prefsfile);
 

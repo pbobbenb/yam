@@ -39,6 +39,7 @@
 #include "YAM.h"
 #include "YAM_error.h"
 #include "YAM_folderconfig.h"
+#include "YAM_userlist.h"
 
 #include "mui/AddressBookConfigPage.h"
 #include "mui/ConfigPage.h"
@@ -848,6 +849,8 @@ DECLARE(Close) // ULONG how
         // validate that C has valid values
         // forbid automatically saving the config after validation
         ValidateConfig(C, TRUE, FALSE, FALSE);
+
+        US_ApplyInitialIdentityName();
 
         // resolve any changed folder IDs
         ResolveConfigFolders(C);

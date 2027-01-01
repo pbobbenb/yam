@@ -62,6 +62,7 @@
 #include "Debug.h"
 
 #define UFLAG_LIMITED_USER              (1 << 2)
+#define UFLAG_NAME_PENDING              (1 << 3)
 #define UFLAG_USE_GLOBAL_ADDRESSBOOK    (1 << 1)
 #define UFLAG_USE_GLOBAL_DICTIONARY     (1 << 0)
 
@@ -133,6 +134,8 @@ static BOOL US_SaveUsers(void)
         setFlag(flags, UFLAG_USE_GLOBAL_ADDRESSBOOK);
       if(user->UseDict)
         setFlag(flags, UFLAG_USE_GLOBAL_DICTIONARY);
+      if(user->NamePending)
+        setFlag(flags, UFLAG_NAME_PENDING);
 
       if(user->Name[0] != '\0')
         fprintf(fh, "@USER %s\n%s\n%d\n%s\n@ENDUSER\n", user->Name, user->MailDir, flags, Encrypt(user->Password));
@@ -198,6 +201,7 @@ static void US_LoadUsers(void)
           user->Limited = isFlagSet(flags, UFLAG_LIMITED_USER);
           user->UseAddr = isFlagSet(flags, UFLAG_USE_GLOBAL_ADDRESSBOOK);
           user->UseDict = isFlagSet(flags, UFLAG_USE_GLOBAL_DICTIONARY);
+          user->NamePending = isFlagSet(flags, UFLAG_NAME_PENDING);
           if(user->Limited == FALSE)
             hasmanager = TRUE;
 
@@ -246,6 +250,7 @@ static void US_LoadUsers(void)
     user->Limited = FALSE;
     user->UseAddr = TRUE;
     user->UseDict = TRUE;
+    user->NamePending = TRUE;
     user->ID = GetUniqueID();
 
     // there can only be one :)
@@ -259,7 +264,11 @@ static void US_LoadUsers(void)
     struct UserIdentityNode *uin = GetUserIdentity(&C->userIdentityList, 0, TRUE);
 
     if(uin != NULL)
+    {
       strlcpy(G->Users.User[0].Name, uin->realname, sizeof(G->Users.User[0].Name));
+      if(G->Users.User[0].Name[0] != '\0')
+        G->Users.User[0].NamePending = FALSE;
+    }
 
     // if the first user still doesn't have a name then we use a fallback name
     if(G->Users.User[0].Name[0] == '\0')
@@ -273,6 +282,55 @@ static void US_LoadUsers(void)
     US_SaveUsers();
 
   LEAVE();
+}
+
+///
+static void US_ApplyInitialIdentityNameInternal(BOOL closingUserWindow)
+{
+  struct User *user = US_GetCurrentUser();
+  struct UserIdentityNode *uin;
+  char name[SIZE_REALNAME];
+  char previousName[SIZE_REALNAME];
+  char *trimmed;
+  int i;
+
+  if(user == NULL || user->NamePending == FALSE || (G->US != NULL && !closingUserWindow))
+    return;
+
+  uin = GetUserIdentity(&C->userIdentityList, 0, TRUE);
+  if(uin == NULL || uin->realname[0] == '\0')
+    return;
+
+  strlcpy(name, uin->realname, sizeof(name));
+  trimmed = Trim(name);
+  if(trimmed[0] == '\0' || strchr(trimmed, '\n') != NULL || strchr(trimmed, '\r') != NULL)
+  {
+    W(DBF_CONFIG, "cannot use initial identity name: invalid user name");
+    return;
+  }
+  for(i = 0; i < G->Users.Num; i++)
+  {
+    if(&G->Users.User[i] != user && stricmp(G->Users.User[i].Name, trimmed) == 0)
+    {
+      W(DBF_CONFIG, "cannot use initial identity name: user name already exists");
+      return;
+    }
+  }
+
+  strlcpy(previousName, user->Name, sizeof(previousName));
+  strlcpy(user->Name, trimmed, sizeof(user->Name));
+  user->NamePending = FALSE;
+  if(US_SaveUsers() == FALSE)
+  {
+    strlcpy(user->Name, previousName, sizeof(user->Name));
+    user->NamePending = TRUE;
+  }
+}
+
+///
+void US_ApplyInitialIdentityName(void)
+{
+  US_ApplyInitialIdentityNameInternal(FALSE);
 }
 
 ///
@@ -620,7 +678,10 @@ HOOKPROTONHNONP(US_CloseFunc, void)
   ENTER();
 
   if(US_SaveUserList())
+  {
     DisposeModulePush(&G->US);
+    US_ApplyInitialIdentityNameInternal(TRUE);
+  }
 
   LEAVE();
 }
@@ -700,7 +761,12 @@ HOOKPROTONHNONP(US_PutUSEntryFunc, void)
   DoMethod(gui->LV_USERS, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &user);
   if(user != NULL)
   {
-    GetMUIString(user->Name, gui->ST_USER, sizeof(user->Name));
+    char name[SIZE_REALNAME];
+
+    GetMUIString(name, gui->ST_USER, sizeof(name));
+    if(strcmp(user->Name, name) != 0)
+      user->NamePending = FALSE;
+    strlcpy(user->Name, name, sizeof(user->Name));
     GetMUIString(user->MailDir, gui->ST_MAILDIR, sizeof(user->MailDir));
     GetMUIString(user->Password, gui->ST_PASSWD, sizeof(user->Password));
     user->UseAddr =  GetMUICheck(gui->CH_USEADDR);
@@ -742,7 +808,7 @@ static struct US_ClassData *US_New(BOOL supervisor)
           Child, VGroup, GroupFrameT(tr(MSG_MA_Settings)),
              Child, ColGroup(2),
                 Child, Label2(tr(MSG_US_UserName)),
-                Child, data->GUI.ST_USER = MakeString(SIZE_NAME, tr(MSG_US_UserName)),
+                Child, data->GUI.ST_USER = MakeString(SIZE_REALNAME, tr(MSG_US_UserName)),
                 Child, Label2(tr(MSG_US_Password)),
                 Child, data->GUI.ST_PASSWD = MakePassString(tr(MSG_US_Password)),
                 Child, Label2(tr(MSG_US_MailDirectory)),

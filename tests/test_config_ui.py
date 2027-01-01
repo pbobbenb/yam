@@ -1615,6 +1615,7 @@ static void StopAllIMAPIdleSupervisors(void) {}
 static void ValidateConfig(struct Config *c, BOOL u, BOOL s, BOOL check) {
   (void)c; (void)u; (void)s; assert(!check); validated++;
 }
+static void US_ApplyInitialIdentityName(void) {}
 static void ResolveConfigFolders(struct Config *c) { (void)c; }
 static void SaveConfig(struct Config *c, const char *p, BOOL s) { (void)c; (void)p; (void)s; saved++; }
 static void DiscoverNewIMAPAccounts(struct Config *c) { (void)c; }

@@ -31,6 +31,7 @@ the MUI-based user interface allowed to implement functionality which are common
 * New folders default to newest messages first; existing folders retain their saved sorting preferences.
 * New AmigaOS 4 configurations use AmiPDF to open PDF attachments by default; existing configurations and other platforms keep their MIME viewer settings.
 * Multiuser support. Optionally, address books and other configuration files can be shared.
+  A newly created default user's placeholder name is replaced by the first active identity's real name when settings are applied; manually edited user names are preserved.
 * New identities default to IMAP. Select a POP3 or IMAP server and an SMTP server for each identity, or create a server from either selector. Incoming server assignments do not change which accounts receive mail. When a configuration has POP3 servers and no IMAP server (as when upgrading from YAM 2.9p1), identities never assigned an incoming server are linked to the first active POP3 server.
   Once settings are applied, an identity's incoming type and server are locked against accidental changes. Use **Change incoming account...** to unlock them after reviewing the warning; this does not move or convert mail.
 * Configure IMAP, POP3 and SMTP servers on separate tabs of the **Email servers** page. The selected server's linked identities, port and connection security are shown below its list.

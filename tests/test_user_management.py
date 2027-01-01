@@ -10,6 +10,125 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class UserManagementTest(unittest.TestCase):
+    def test_initial_user_name_is_applied_once_and_persisted(self):
+        source = (ROOT / "src/YAM_US.c").read_text()
+        start = source.index("static void US_ApplyInitialIdentityNameInternal(")
+        helper = source[start:source.index("\n///\n/// US_Login", start)]
+        self.assertIn("user->NamePending = isFlagSet(flags, UFLAG_NAME_PENDING);", source)
+        self.assertIn("setFlag(flags, UFLAG_NAME_PENDING);", source)
+        self.assertIn("user->NamePending = TRUE;", source)
+        start = source.index("HOOKPROTONHNONP(US_PutUSEntryFunc")
+        edit = source[start:source.index("MakeStaticHook(US_PutUSEntryHook", start)]
+        self.assertIn("if(strcmp(user->Name, name) != 0)\n      user->NamePending = FALSE;", edit)
+        config = (ROOT / "src/mui/ConfigWindow.c").read_text()
+        start = config.index("DECLARE(Close) //")
+        close = config[start:]
+        self.assertLess(close.index("if(msg->how != MUIV_ConfigWindow_Close_Cancel)"),
+                        close.index("US_ApplyInitialIdentityName();"))
+        utilities = (ROOT / "src/YAM_UT.c").read_text()
+        start = utilities.index("char *TrimStart(")
+        trim = utilities[start:utilities.index("\n///\n/// MyStrChr", start)]
+        harness = r'''
+#include <assert.h>
+#include <ctype.h>
+#include <string.h>
+#include <strings.h>
+typedef int BOOL;
+#define FALSE 0
+#define TRUE 1
+#define SIZE_REALNAME 40
+#define ENTER() ((void)0)
+#define RETURN(x) ((void)(x))
+#define DBF_CONFIG 0
+#define stricmp strcasecmp
+static int warnings;
+#define W(...) (warnings++)
+struct User { int ID, NamePending; char Name[SIZE_REALNAME]; };
+struct UserIdentityNode { char realname[SIZE_REALNAME]; int incomingType; };
+struct Globals { struct { int Num, CurrentID; struct User User[3]; } Users; void *US; };
+struct Config { int userIdentityList; };
+static struct Globals globals, *G = &globals;
+static struct Config config, *C = &config;
+static struct UserIdentityNode identity;
+static int identity_present = 1, saved, save_ok = 1;
+static struct User *US_GetCurrentUser(void) {
+  int i;
+  for(i = 0; i < G->Users.Num; i++)
+    if(G->Users.User[i].ID == G->Users.CurrentID) return &G->Users.User[i];
+  return NULL;
+}
+static struct UserIdentityNode *GetUserIdentity(int *list, int num, BOOL active) {
+  (void)list; (void)num; (void)active;
+  return identity_present ? &identity : NULL;
+}
+static BOOL US_SaveUsers(void) { saved++; return save_ok; }
+static size_t test_strlcpy(char *dst, const char *src, size_t size) {
+  size_t len = strlen(src), n = len < size - 1 ? len : size - 1;
+  memcpy(dst, src, n); dst[n] = 0; return len;
+}
+#define strlcpy test_strlcpy
+'''
+        main = r'''
+int main(void) {
+  struct User *user = &G->Users.User[0];
+  G->Users.Num = 1; G->Users.CurrentID = 10;
+  user->ID = 10; user->NamePending = TRUE;
+  strcpy(user->Name, "John Doe");
+  identity_present = 0; US_ApplyInitialIdentityName();
+  identity_present = 1; US_ApplyInitialIdentityName();
+  assert(!strcmp(user->Name, "John Doe") && !saved);
+  strcpy(identity.realname, "Alice Example");
+  identity.incomingType = 1;
+  save_ok = 0; US_ApplyInitialIdentityName();
+  assert(user->NamePending && !strcmp(user->Name, "John Doe") && saved == 1);
+  save_ok = 1; US_ApplyInitialIdentityName();
+  assert(!user->NamePending && !strcmp(user->Name, "Alice Example") && saved == 2);
+  strcpy(identity.realname, "Different"); US_ApplyInitialIdentityName();
+  assert(!strcmp(user->Name, "Alice Example") && saved == 2);
+  user->NamePending = TRUE; strcpy(user->Name, "John Doe");
+  G->Users.Num = 2; G->Users.User[1].ID = 20;
+  strcpy(G->Users.User[1].Name, "different");
+  US_ApplyInitialIdentityName();
+  assert(warnings == 1 && user->NamePending && saved == 2);
+  G->Users.Num = 1; G->US = user;
+  identity.incomingType = 2;
+  US_ApplyInitialIdentityName();
+  assert(user->NamePending && saved == 2);
+  US_ApplyInitialIdentityNameInternal(TRUE);
+  assert(!user->NamePending && !strcmp(user->Name, "Different") && saved == 3);
+  G->Users.CurrentID = 999;
+  US_ApplyInitialIdentityName();
+  assert(saved == 3);
+  G->Users.CurrentID = 10; G->US = NULL;
+  user->NamePending = TRUE; strcpy(user->Name, "John Doe");
+  strcpy(identity.realname, "  \t  ");
+  US_ApplyInitialIdentityName();
+  assert(user->NamePending && !strcmp(user->Name, "John Doe") && saved == 3);
+  strcpy(identity.realname, " Alice\nExample ");
+  US_ApplyInitialIdentityName();
+  assert(user->NamePending && saved == 3);
+  strcpy(identity.realname, "  \xc3\x85sa Longname Middle Lastname 123  ");
+  US_ApplyInitialIdentityName();
+  assert(!user->NamePending &&
+         !strcmp(user->Name, "\xc3\x85sa Longname Middle Lastname 123") && saved == 4);
+  {
+    char empty[] = "";
+    char extended[] = "\xc3\x85sa";
+    assert(!strcmp(Trim(empty), ""));
+    assert(!strcmp(Trim(extended), "\xc3\x85sa"));
+  }
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "initial-user.c"
+            executable = pathlib.Path(tmp) / "initial-user"
+            path.write_text(harness + trim + helper + main)
+            subprocess.run(
+                ["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                 str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_new_user_button_states(self):
         source = (ROOT / "src/YAM_US.c").read_text()
         start = source.index("static void US_UpdateAddButton(void)")
@@ -81,7 +200,7 @@ int main(void) {
         source = (ROOT / "src/YAM_US.c").read_text()
         self.assertIn("MakeButton(tr(MSG_CO_Save))", source)
         self.assertRegex(source, r"GUI\.BT_SAVE,\s*MUIM_Notify.*&US_CloseHook")
-        self.assertIn("if(US_SaveUserList())\n    DisposeModulePush(&G->US);", source)
+        self.assertIn("if(US_SaveUserList())\n  {\n    DisposeModulePush(&G->US);", source)
         self.assertIn("result = US_SaveUsers();", source)
         self.assertIn("G->Users.User[i].IsNew = FALSE;", source)
         self.assertIn("user.ID = GetUniqueID();", source)
@@ -103,6 +222,7 @@ typedef int FILE;
 #define TRUE 1
 #define FALSE 0
 #define UFLAG_LIMITED_USER 4
+#define UFLAG_NAME_PENDING 8
 #define UFLAG_USE_GLOBAL_ADDRESSBOOK 2
 #define UFLAG_USE_GLOBAL_DICTIONARY 1
 #define LF_VERBOSE 0
@@ -112,7 +232,7 @@ typedef int FILE;
 #define RETURN(x) ((void)(x))
 #define tr(x) (x)
 #define setFlag(flags, bit) ((flags) |= (bit))
-struct User { int Limited, UseAddr, UseDict; char Name[16], MailDir[16], Password[16]; };
+struct User { int Limited, UseAddr, UseDict, NamePending; char Name[16], MailDir[16], Password[16]; };
 struct Globals { struct { int Num; struct User User[2]; } Users; } globals, *G = &globals;
 static int open_fail, write_fail, close_fail, errors, logs;
 static FILE stream;
