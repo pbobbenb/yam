@@ -314,12 +314,25 @@ static BOOL ReadIMAPResponse(struct Connection *conn, const char *tag, IMAPRespo
 
       success = statusLength >= 2 && strnicmp(status, "OK", 2) == 0 &&
                 (status[2] == ' ' || status[2] == '\r' || status[2] == '\n' || status[2] == '\0');
+      if(success == FALSE)
+        W(DBF_NET, "IMAP command %s refused: '%.200s'", tag, status);
       break;
     }
 
+    // an untagged BYE tells why the server is about to close the connection
+    if(strnicmp(line, "* BYE", 5) == 0)
+      W(DBF_NET, "IMAP server said: '%.200s'", line);
+
     if(handler != NULL && handler(line, data) == FALSE)
+    {
+      W(DBF_NET, "could not process reply to IMAP command %s: '%.200s'", tag, line);
       handlerSuccess = FALSE;
+    }
   }
+
+  // 'read' is only <= 0 if the tagged reply never arrived
+  if(read <= 0)
+    W(DBF_NET, "no reply to IMAP command %s, read %ld, connection error %ld", tag, (long)read, (long)conn->error);
 
   return success && handlerSuccess;
 }
@@ -349,7 +362,14 @@ static BOOL SendIMAPCommand(struct Connection *conn, int *commandNumber, const c
     return FALSE;
 
   result = sensitive == TRUE ? SendSensitiveLineToHost(conn, line) : SendLineToHost(conn, line);
-  return result > 0 && ReadIMAPResponse(conn, tag, handler, data);
+  if(result <= 0)
+    W(DBF_NET, "could not send IMAP command %s, connection error %ld", tag, (long)conn->error);
+  else if(ReadIMAPResponse(conn, tag, handler, data) == TRUE)
+    return TRUE;
+
+  // name the command, but leave out its arguments
+  W(DBF_NET, "IMAP command %s (%.*s) failed", tag, (int)strcspn(command, " \r\n"), command);
+  return FALSE;
 }
 
 ///
