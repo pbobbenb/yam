@@ -11,6 +11,73 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class ConfigUITest(unittest.TestCase):
+    def test_first_imap_account_username_suggestion(self):
+        source = (ROOT / "src/MailServers.c").read_text()
+        start = source.index("          if(first == TRUE)", source.index("      case MST_IMAP:"))
+        end = source.index("          msn->port = 143;", start)
+        code = source[start:end]
+        page = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
+        self.assertIn(
+            "CreateNewMailServer(MST_IMAP, CE, IsMinListEmpty(&CE->imapServerList))",
+            page,
+        )
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+#include <string.h>
+#define TRUE 1
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+struct UserIdentityNode { char address[128]; };
+struct Config { struct UserIdentityNode *userIdentityList; };
+struct MailServerNode { char username[16]; };
+static struct UserIdentityNode *GetUserIdentity(struct UserIdentityNode *const *list,
+                                               int index, int active) {
+  (void)index; (void)active; return *list;
+}
+static size_t strlcpy(char *dest, const char *src, size_t size) {
+  size_t length = strlen(src);
+  if(size > 0) {
+    size_t copied = MIN(length, size - 1);
+    memcpy(dest, src, copied); dest[copied] = '\0';
+  }
+  return length;
+}
+static void suggest(struct MailServerNode *msn, const struct Config *co, int first) {
+'''
+        main = r'''
+}
+int main(void) {
+  struct UserIdentityNode identity = {"bob@example.com"};
+  struct Config config = {&identity};
+  struct MailServerNode server = {{0}};
+  suggest(&server, &config, 1);
+  assert(strcmp(server.username, "bob") == 0);
+  strcpy(server.username, "custom-login");
+  suggest(&server, &config, 0);
+  assert(strcmp(server.username, "custom-login") == 0);
+  strcpy(identity.address, "abcdefghijklmnopqrstuvwxyz@example.com");
+  suggest(&server, &config, 1);
+  assert(strcmp(server.username, "abcdefghijklmno") == 0);
+  strcpy(identity.address, "plain-login");
+  suggest(&server, &config, 1);
+  assert(strcmp(server.username, "plain-login") == 0);
+  identity.address[0] = '\0';
+  suggest(&server, &config, 1);
+  assert(server.username[0] == '\0');
+  config.userIdentityList = NULL;
+  suggest(&server, &config, 1);
+  assert(server.username[0] == '\0');
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "imap-username.c"
+            executable = pathlib.Path(tmp) / "imap-username"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_imap_test_hint_tracks_guided_account(self):
         source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         start = source.index("\nDECLARE(RefreshIncomingSetup)\n") + 1

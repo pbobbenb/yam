@@ -2890,7 +2890,7 @@ DECLARE(AddIMAPEntry)
 
   ENTER();
 
-  if((msn = CreateNewMailServer(MST_IMAP, CE, FALSE)) != NULL)
+  if((msn = CreateNewMailServer(MST_IMAP, CE, IsMinListEmpty(&CE->imapServerList))) != NULL)
   {
     EnsureIMAPServerID(msn);
     DoMethod(data->LV_IMAP, MUIM_NList_InsertSingle, msn, MUIV_NList_Insert_Bottom);

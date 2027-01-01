@@ -290,6 +290,20 @@ struct MailServerNode *CreateNewMailServer(const enum MailServerType type, const
       case MST_IMAP:
         if(CreateTRequest(&msn->downloadTimer, -1, msn) == TRUE)
         {
+          if(first == TRUE)
+          {
+            struct UserIdentityNode *uin;
+
+            if((uin = GetUserIdentity(&co->userIdentityList, 0, TRUE)) != NULL)
+            {
+              const char *p = strchr(uin->address, '@');
+              size_t size = p != NULL ? (size_t)(p - uin->address) + 1 : sizeof(msn->username);
+
+              if(size > sizeof(msn->username))
+                size = sizeof(msn->username);
+              strlcpy(msn->username, uin->address, size);
+            }
+          }
           msn->port = 143;
           msn->downloadInterval = DOWNLOAD_INTERVAL_DEFAULT;
         }
