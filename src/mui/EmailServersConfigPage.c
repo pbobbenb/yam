@@ -1105,7 +1105,7 @@ OVERLOAD(OM_NEW)
     DoMethod(ST_WARNSIZE,               MUIM_Notify, MUIA_String_Contents,  MUIV_EveryTime, obj, 1, METHOD(GUIToPOP3));
     DoMethod(CH_APPLYREMOTEFILTERS,     MUIM_Notify, MUIA_Selected,         MUIV_EveryTime, obj, 1, METHOD(GUIToPOP3));
     DoMethod(CY_PRESELECTION,           MUIM_Notify, MUIA_Cycle_Active,     MUIV_EveryTime, obj, 1, METHOD(GUIToPOP3));
-    DoMethod(BT_PADD,                   MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(AddPOP3Entry));
+    DoMethod(BT_PADD,                   MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 2, METHOD(AddIncomingAccount), MST_POP3);
     DoMethod(BT_PDEL,                   MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(DeletePOP3Entry));
     DoMethod(CY_POPSECURE,              MUIM_Notify, MUIA_Cycle_Active,     MUIV_EveryTime, obj, 1, METHOD(GUIToPOP3));
     DoMethod(CH_POP3_NOTIFY_REQ,        MUIM_Notify, MUIA_Selected,         MUIV_EveryTime, obj, 1, METHOD(GUIToPOP3));
@@ -1134,7 +1134,7 @@ OVERLOAD(OM_NEW)
     DoMethod(NM_IMAPINTERVAL,           MUIM_Notify, MUIA_Numeric_Value,    MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
     DoMethod(CY_IMAPSECURE,             MUIM_Notify, MUIA_Cycle_Active,     MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
     DoMethod(BT_IMAPTEST,               MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(TestIMAPConnection));
-    DoMethod(BT_IADD,                   MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(AddIMAPEntry));
+    DoMethod(BT_IADD,                   MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 2, METHOD(AddIncomingAccount), MST_IMAP);
     DoMethod(BT_IDEL,                   MUIM_Notify, MUIA_Pressed,          FALSE,          obj, 1, METHOD(DeleteIMAPEntry));
 
     // connect SMTP related stuff to the corresponding Hooks
@@ -1312,6 +1312,22 @@ OVERLOAD(MUIM_ConfigPage_ConfigUpdate)
     RefreshServerInfo(data->LV_IMAP, data->TX_IMAP_IDENTITIES, data->TX_IMAP_PORT, data->TX_IMAP_SECURITY,
                       data->imapIdentityText, sizeof(data->imapIdentityText), data->imapPortText, sizeof(data->imapPortText), CE);
   }
+  return 0;
+}
+
+///
+/// DECLARE(AddIncomingAccount)
+DECLARE(AddIncomingAccount) // ULONG type
+{
+  if(msg->type != MST_IMAP && msg->type != MST_POP3)
+    return 0;
+
+  if(MUI_Request(_app(obj), _win(obj), MUIF_NONE, tr(MSG_MA_ConfirmReq),
+                 tr(MSG_YesNoReq2), tr(MSG_CO_NEW_SERVER_IDENTITY)) != 0)
+    DoMethod(_win(obj), MUIM_ConfigWindow_AddIncomingIdentity, msg->type);
+  else
+    DoMethod(obj, msg->type == MST_IMAP ? METHOD(AddIMAPEntry) : METHOD(AddPOP3Entry));
+
   return 0;
 }
 

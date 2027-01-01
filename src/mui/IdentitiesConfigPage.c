@@ -73,6 +73,7 @@ struct Data
   Object *CY_INCOMING_SERVER;
   Object *TX_INCOMING_SERVER;
   Object *BT_CHANGE_INCOMING;
+  Object *BT_SETUP_INCOMING;
   int unlockedIncomingIdentityID;
   Object *LV_IDENTITY;
   Object *BT_IADD;
@@ -212,6 +213,7 @@ OVERLOAD(OM_NEW)
   Object *CY_INCOMING_SERVER;
   Object *TX_INCOMING_SERVER;
   Object *BT_CHANGE_INCOMING;
+  Object *BT_SETUP_INCOMING;
 
   ENTER();
 
@@ -313,6 +315,9 @@ OVERLOAD(OM_NEW)
 
               Child, HSpace(1),
               Child, HBarT(tr(MSG_CO_IDENTITY_COMPOSE_OPTIONS)), End,
+
+              Child, HSpace(1),
+              Child, BT_SETUP_INCOMING = MakeButton(tr(MSG_CO_CONTINUE_SERVER_SETUP)),
 
               Child, HSpace(1),
               Child, HGroup,
@@ -536,6 +541,7 @@ OVERLOAD(OM_NEW)
     data->CY_INCOMING_SERVER =         CY_INCOMING_SERVER;
     data->TX_INCOMING_SERVER =         TX_INCOMING_SERVER;
     data->BT_CHANGE_INCOMING =         BT_CHANGE_INCOMING;
+    data->BT_SETUP_INCOMING =          BT_SETUP_INCOMING;
     data->unlockedIncomingIdentityID = 0;
     data->LV_IDENTITY =                LV_IDENTITY;
     data->BT_IADD =                    BT_IADD;
@@ -651,6 +657,7 @@ OVERLOAD(OM_NEW)
 
     DoMethod(BT_IADD,         MUIM_Notify, MUIA_Pressed, FALSE, obj, 1, METHOD(AddIdentityEntry));
     DoMethod(BT_IDEL,         MUIM_Notify, MUIA_Pressed, FALSE, obj, 1, METHOD(DeleteIdentityEntry));
+    DoMethod(BT_SETUP_INCOMING, MUIM_Notify, MUIA_Pressed, FALSE, obj, 1, METHOD(ContinueIncomingSetup));
   }
 
   RETURN((IPTR)obj);
@@ -945,6 +952,7 @@ DECLARE(IdentityToGUI)
   set(data->PO_IDENTITY_DRAFTFOLDER, MUIA_Disabled,
       uin == NULL || GetDisplayedIncomingType(uin) != MST_IMAP);
   set(data->PO_IDENTITY_POP_SENTFOLDER, MUIA_Disabled, uin == NULL || uin->saveSentMail == FALSE);
+  set(data->BT_SETUP_INCOMING, MUIA_Disabled, uin == NULL || uin->incomingServerID != 0);
 
   RETURN(0);
   return 0;
@@ -1374,6 +1382,59 @@ DECLARE(AddIdentityEntry)
   }
 
   RETURN(0);
+  return 0;
+}
+
+///
+/// DECLARE(AddIncomingIdentity)
+DECLARE(AddIncomingIdentity) // ULONG type
+{
+  GETDATA;
+  struct UserIdentityNode *uin = NULL;
+  ULONG count = xget(data->LV_IDENTITY, MUIA_NList_Entries);
+
+  if(msg->type != MST_IMAP && msg->type != MST_POP3)
+    return 0;
+
+  DoMethod(obj, METHOD(AddIdentityEntry));
+  if(xget(data->LV_IDENTITY, MUIA_NList_Entries) <= count)
+  {
+    ER_NewError(tr(MSG_CO_IDENTITY_CREATE_FAILED));
+    return 0;
+  }
+
+  DoMethod(data->LV_IDENTITY, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &uin);
+  if(uin != NULL)
+  {
+    uin->incomingType = msg->type;
+    DoMethod(obj, METHOD(IdentityToGUI));
+    DoMethod(obj, METHOD(FocusDescription));
+  }
+  return 0;
+}
+
+///
+/// DECLARE(ContinueIncomingSetup)
+DECLARE(ContinueIncomingSetup)
+{
+  GETDATA;
+  struct UserIdentityNode *uin = NULL;
+
+  DoMethod(data->LV_IDENTITY, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &uin);
+  if(uin == NULL || uin->incomingServerID != 0)
+    return 0;
+
+  DoMethod(obj, METHOD(GUIToIdentity));
+  if(IsStrEmpty(uin->address))
+  {
+    ER_NewError(tr(MSG_CO_SETUP_IDENTITY_REQUIRED));
+    set(_win(obj), MUIA_Window_ActiveObject, data->ST_IDENTITY_EMAIL);
+    return 0;
+  }
+
+  nnset(data->CY_INCOMING_SERVER, MUIA_Cycle_Active,
+        xget(data->CY_INCOMING_SERVER, MUIA_MailServerChooser_CreateIndex));
+  DoMethod(obj, METHOD(IncomingServerChanged));
   return 0;
 }
 

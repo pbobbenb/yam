@@ -564,6 +564,17 @@ DECLARE(FocusIdentityDescription)
 }
 
 ///
+/// DECLARE(AddIncomingIdentity)
+DECLARE(AddIncomingIdentity) // ULONG type
+{
+  GETDATA;
+
+  DoMethod(obj, METHOD(ChangePage), cp_Identities);
+  DoMethod(data->PG_PAGES[cp_Identities], MUIM_IdentitiesConfigPage_AddIncomingIdentity, msg->type);
+  return 0;
+}
+
+///
 /// DECLARE(ReturnToIdentity)
 DECLARE(ReturnToIdentity) // struct UserIdentityNode *identity
 {

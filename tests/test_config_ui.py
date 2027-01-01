@@ -11,6 +11,173 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class ConfigUITest(unittest.TestCase):
+    def test_server_plus_offers_identity_without_affecting_internal_creation(self):
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
+        start = source.index("DECLARE(AddIncomingAccount) //")
+        code = source[start:source.index("\n///", start)]
+        harness = r'''
+#include <assert.h>
+#include <stdarg.h>
+typedef unsigned long ULONG;
+enum { MST_IMAP = 1, MST_POP3, MST_SMTP, MSG_MA_ConfirmReq,
+       MSG_YesNoReq2, MSG_CO_NEW_SERVER_IDENTITY, MUIF_NONE,
+       MUIM_ConfigWindow_AddIncomingIdentity, AddIMAPEntry, AddPOP3Entry };
+struct Message { ULONG type; };
+#define DECLARE(name) static int name(struct Message *msg)
+#define METHOD(name) name
+#define obj ((void *)1)
+#define _app(o) ((void *)2)
+#define _win(o) ((void *)3)
+#define tr(x) (x)
+static int choice, prompts, identities, imap, pop;
+static ULONG identityType;
+static int MUI_Request(void *app, void *win, int flags, int title, int buttons, int text) {
+  (void)app; (void)win; (void)flags; (void)title; (void)buttons;
+  assert(text == MSG_CO_NEW_SERVER_IDENTITY);
+  prompts++; return choice;
+}
+static void DoMethod(void *target, int method, ...) {
+  va_list args;
+  va_start(args, method);
+  if(method == MUIM_ConfigWindow_AddIncomingIdentity) {
+    assert(target == _win(obj));
+    identityType = va_arg(args, ULONG); identities++;
+  } else {
+    assert(target == obj);
+    if(method == AddIMAPEntry) imap++;
+    else { assert(method == AddPOP3Entry); pop++; }
+  }
+  va_end(args);
+}
+'''
+        main = r'''
+int main(void) {
+  struct Message msg = { MST_IMAP };
+  choice = 1; AddIncomingAccount(&msg);
+  assert(identities == 1 && identityType == MST_IMAP && imap == 0);
+  msg.type = MST_POP3; AddIncomingAccount(&msg);
+  assert(identities == 2 && identityType == MST_POP3 && pop == 0);
+  choice = 0; AddIncomingAccount(&msg);
+  msg.type = MST_IMAP; AddIncomingAccount(&msg);
+  assert(pop == 1 && imap == 1 && identities == 2 && prompts == 4);
+  msg.type = MST_SMTP; AddIncomingAccount(&msg);
+  assert(prompts == 4);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "incoming-account.c"
+            executable = pathlib.Path(tmp) / "incoming-account"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+        internal = source[source.index("DECLARE(CreateServer) //"):]
+        internal = internal[:internal.index("\n///")]
+        self.assertNotIn("AddIncomingAccount", internal)
+        self.assertNotIn("MUI_Request", internal)
+        window = (ROOT / "src/mui/ConfigWindow.c").read_text()
+        handoff = window[window.index("DECLARE(AddIncomingIdentity) //"):]
+        handoff = handoff[:handoff.index("\n///")]
+        self.assertLess(handoff.index("METHOD(ChangePage), cp_Identities"),
+                        handoff.index("MUIM_IdentitiesConfigPage_AddIncomingIdentity"))
+
+    def test_new_incoming_identity_and_continuation(self):
+        source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        start = source.index("DECLARE(AddIncomingIdentity) //")
+        code = source[start:source.index("/// DECLARE(DeleteIdentityEntry)", start)]
+        harness = r'''
+#include <assert.h>
+#include <stdarg.h>
+#include <stddef.h>
+typedef unsigned long ULONG;
+enum { MST_IMAP = 1, MST_POP3, MST_SMTP, MUIA_NList_Entries,
+       MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, AddIdentityEntry,
+       IdentityToGUI, FocusDescription, GUIToIdentity, IncomingServerChanged,
+       MSG_CO_IDENTITY_CREATE_FAILED, MSG_CO_SETUP_IDENTITY_REQUIRED,
+       MUIA_Window_ActiveObject, MUIA_Cycle_Active, MUIA_MailServerChooser_CreateIndex };
+typedef struct Object { ULONG active, entries, createIndex; } Object;
+struct UserIdentityNode { ULONG incomingType; int incomingServerID; char address[64]; };
+struct Data { Object *LV_IDENTITY, *ST_IDENTITY_EMAIL, *CY_INCOMING_SERVER; };
+struct Message { ULONG type; };
+static struct Data *current;
+static struct UserIdentityNode existing = { MST_IMAP, 42, "old@example.org" };
+static struct UserIdentityNode fresh, *selected;
+static int allocationFails, errors, starts, saves, focused;
+static Object window;
+#define GETDATA struct Data *data = current
+#define DECLARE(name) static int name(struct Message *msg __attribute__((unused)))
+#define METHOD(name) name
+#define obj NULL
+#define _win(o) (&window)
+#define tr(x) (x)
+#define IsStrEmpty(s) ((s)[0] == '\0')
+static ULONG xget(Object *o, int attr) {
+  return attr == MUIA_NList_Entries ? o->entries : o->createIndex;
+}
+static void set(Object *o, int attr, void *value) {
+  assert(o == &window && attr == MUIA_Window_ActiveObject &&
+         value == current->ST_IDENTITY_EMAIL); focused++;
+}
+static void nnset(Object *o, int attr, ULONG value) {
+  assert(attr == MUIA_Cycle_Active); o->active = value;
+}
+static void ER_NewError(int message) {
+  assert(message == MSG_CO_IDENTITY_CREATE_FAILED || message == MSG_CO_SETUP_IDENTITY_REQUIRED);
+  errors++;
+}
+static void DoMethod(Object *target, int method, ...) {
+  va_list args; (void)target;
+  va_start(args, method);
+  if(method == AddIdentityEntry) {
+    if(!allocationFails) { current->LV_IDENTITY->entries++; selected = &fresh; }
+  } else if(method == MUIM_NList_GetEntry) {
+    (void)va_arg(args, int);
+    *va_arg(args, struct UserIdentityNode **) = selected;
+  } else if(method == GUIToIdentity) saves++;
+  else if(method == IncomingServerChanged) {
+    assert(current->CY_INCOMING_SERVER->active == current->CY_INCOMING_SERVER->createIndex);
+    starts++;
+  } else assert(method == IdentityToGUI || method == FocusDescription);
+  va_end(args);
+}
+'''
+        main = r'''
+int main(void) {
+  Object list = {0, 1, 0}, email = {0}, chooser = {0, 0, 4};
+  struct Data data = { &list, &email, &chooser };
+  struct Message msg = { MST_POP3 };
+  current = &data; selected = &existing;
+  AddIncomingIdentity(&msg);
+  assert(selected == &fresh && fresh.incomingType == MST_POP3 && list.entries == 2);
+  assert(existing.incomingType == MST_IMAP && existing.incomingServerID == 42);
+  msg.type = MST_IMAP; AddIncomingIdentity(&msg);
+  assert(fresh.incomingType == MST_IMAP && list.entries == 3);
+  allocationFails = 1; selected = &existing; msg.type = MST_POP3;
+  AddIncomingIdentity(&msg);
+  assert(errors == 1 && selected == &existing && existing.incomingType == MST_IMAP);
+  selected = &fresh;
+  ContinueIncomingSetup(&msg);
+  assert(errors == 2 && focused == 1 && saves == 1 && starts == 0);
+  fresh.address[0] = 'a';
+  ContinueIncomingSetup(&msg);
+  assert(starts == 1 && saves == 2);
+  fresh.incomingServerID = 7;
+  ContinueIncomingSetup(&msg);
+  assert(starts == 1 && saves == 2);
+  selected = NULL; ContinueIncomingSetup(&msg);
+  assert(starts == 1);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "incoming-identity.c"
+            executable = pathlib.Path(tmp) / "incoming-identity"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=gnu89", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_pop_sent_folder_initialized_before_protocol_assignment(self):
         source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
         start = source.index("    {\n      int popSentFolderID = uin->sentFolderID;")

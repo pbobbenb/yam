@@ -10256,3 +10256,19 @@ msgstr "No usable server Archive folder was found for %s.\nSelect one in the IMA
 msgctxt "MSG_CO_IMAP_FOLDER_NOT_SELECTED (2658//)"
 msgid "No server folder selected"
 msgstr "No server folder selected"
+
+msgctxt "MSG_CO_NEW_SERVER_IDENTITY (2659//)"
+msgid "To send mail and configure account-specific folders,\na new incoming server needs an identity.\nWould you like to set up a new identity now?\n\nChoose No to add only a receiving server."
+msgstr "To send mail and configure account-specific folders,\na new incoming server needs an identity.\nWould you like to set up a new identity now?\n\nChoose No to add only a receiving server."
+
+msgctxt "MSG_CO_CONTINUE_SERVER_SETUP (2660//)"
+msgid "Continue to server setup"
+msgstr "Continue to server setup"
+
+msgctxt "MSG_CO_IDENTITY_CREATE_FAILED (2661//)"
+msgid "The new identity could not be created."
+msgstr "The new identity could not be created."
+
+msgctxt "MSG_CO_SETUP_IDENTITY_REQUIRED (2662//)"
+msgid "Enter an email address before continuing to server setup."
+msgstr "Enter an email address before continuing to server setup."
