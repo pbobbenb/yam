@@ -579,7 +579,7 @@ int main(void) {
                             str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
 
-    def test_retry_menu_accepts_imap_sent_folder_role(self):
+    def test_retry_helper_accepts_imap_sent_folder_role(self):
         source = (ROOT / "src/mui/MainMailList.c").read_text()
         start = source.index("static BOOL CanRetryIMAPSentUpload(")
         code = source[start:source.index("/// MailCompare", start)]
@@ -587,7 +587,8 @@ int main(void) {
                       source.index("OVERLOAD(MUIM_ContextMenuChoice)")]
         handler = source[source.index("case MMEN_IMAP_SENT_UPLOAD:"):
                          source.index("default:", source.index("case MMEN_IMAP_SENT_UPLOAD:"))]
-        self.assertIn("CanRetryIMAPSentUpload(mail)", menu)
+        self.assertNotIn("MMEN_IMAP_SENT_UPLOAD", menu)
+        self.assertNotIn("MSG_CO_IMAP_SENT_UPLOAD_ACTION", menu)
         self.assertIn("CanRetryIMAPSentUpload(mail)", handler)
         harness = r'''
 #include <assert.h>

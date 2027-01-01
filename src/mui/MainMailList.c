@@ -732,7 +732,6 @@ OVERLOAD(MUIM_NList_ContextMenuBuild)
         BOOL isSentMail = isSentMailFolder(fo);
         BOOL showRecipients = ShowMailRecipients(fo);
         BOOL isArchive = isArchiveFolder(fo);
-        BOOL canUploadToIMAP = CanRetryIMAPSentUpload(mail);
         BOOL hasattach = FALSE;
         ULONG numSelected = 0;
         struct Person *pers = showRecipients ? &mail->To : &mail->From;
@@ -807,7 +806,6 @@ OVERLOAD(MUIM_NList_ContextMenuBuild)
             MenuChild, Menuitem(tr(MSG_MA_ChangeSubj), NULL, TRUE, FALSE, MMEN_CHSUBJ),
             MenuChild, MenuBarLabel,
             MenuChild, Menuitem(tr(MSG_MA_MSend), NULL, isOutgoingFolder(fo), FALSE, MMEN_SEND),
-            MenuChild, Menuitem(tr(MSG_CO_IMAP_SENT_UPLOAD_ACTION), NULL, canUploadToIMAP, FALSE, MMEN_IMAP_SENT_UPLOAD),
           End,
         End;
 
