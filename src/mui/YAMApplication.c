@@ -1118,14 +1118,26 @@ static BOOL UpdateIMAPAccountFolderTree(BOOL flattenSingleAccount)
   return TRUE;
 }
 
-static BOOL UseFlatIMAPAccountTree(void)
+static BOOL UseFlatIMAPAccountTree(const struct MailServerNode *account)
 {
   struct MailServerNode *server;
+  const struct Config *config = C;
   unsigned int activeCount = 0;
 
   if(G->AccountFolderLayout == FALSE)
     return FALSE;
-  IterateList(&C->imapServerList, struct MailServerNode *, server)
+  if(CE != NULL)
+  {
+    IterateList(&CE->imapServerList, struct MailServerNode *, server)
+    {
+      if(server == account)
+      {
+        config = CE;
+        break;
+      }
+    }
+  }
+  IterateList(&config->imapServerList, struct MailServerNode *, server)
   {
     if(isServerActive(server) && ++activeCount > 1)
       return FALSE;
@@ -1521,7 +1533,7 @@ DECLARE(EnsureIMAPFolder) // const struct MailServerNode *msn, const char *mailb
   char *leaf;
   const char *displayName;
   BOOL wasUnidentified;
-  BOOL flat = UseFlatIMAPAccountTree();
+  BOOL flat = UseFlatIMAPAccountTree(msg->msn);
   char delimiter = (char)msg->delimiter;
   IPTR result = 0;
 

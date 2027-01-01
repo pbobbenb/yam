@@ -89,7 +89,8 @@ struct MailServerNode { char hostname[32]; struct MailServerNode *next; };
 struct ServerList { struct MailServerNode *first; };
 struct MainWindow { struct { Object *LT_FOLDERS; } GUI; };
 struct Global { struct FolderNode *folders; struct MainWindow *MA; int AccountFolderLayout; };
-static struct { struct ServerList imapServerList; } config, *C=&config;
+struct Config { struct ServerList imapServerList; };
+static struct Config config, edited, *C=&config, *CE;
 static struct Tree tree;
 static struct MainWindow main_window;
 static struct Global global={NULL,&main_window,0}, *G=&global;
@@ -177,7 +178,8 @@ static BOOL FO_SetFolderTreeVisible(struct Folder *folder, BOOL visible) {
 int main(void) {
   struct Folder account={.group=1}, inbox={0}, hierarchy={.group=1},
     child={0}, foreign={0}, local={0}, secondAccount={.group=1};
-  struct MailServerNode server1={"host1",NULL}, server2={"host2",NULL};
+  struct MailServerNode server1={"host1",NULL}, server2={"host2",NULL},
+                        pending1={"pending1",NULL}, pending2={"pending2",NULL};
   struct TreeNode *accountNode, *hierarchyNode, *childNode;
   strcpy(account.imapAccountDir,"imap-one");
   strcpy(account.imapAccountKey,"key:host1");
@@ -218,15 +220,22 @@ int main(void) {
   saveConfig=TRUE;
   assert(MoveIMAPAccountFolders(&account,TRUE));
   G->AccountFolderLayout=TRUE;
+  CE=&edited; CE->imapServerList.first=&pending1;
+  assert(UseFlatIMAPAccountTree(&pending1));
   C->imapServerList.first=&server1;
-  assert(UseFlatIMAPAccountTree());
+  assert(UseFlatIMAPAccountTree(&server1));
+  pending1.next=&pending2;
+  assert(!UseFlatIMAPAccountTree(&pending1));
+  assert(UseFlatIMAPAccountTree(&server1));
+  pending1.next=NULL;
   assert(UpdateIMAPAccountFolderTree(TRUE));
   assert(account.hiddenFromTree && inbox.parent==NULL && hierarchy.parent==NULL);
   strcpy(secondAccount.imapAccountDir,"imap-two");
   strcpy(secondAccount.imapAccountKey,"key:host2");
   AddFolder(&secondAccount); AddNode(NULL,&secondAccount);
   server1.next=&server2;
-  assert(!UseFlatIMAPAccountTree());
+  assert(!UseFlatIMAPAccountTree(&server1));
+  assert(UseFlatIMAPAccountTree(&pending1));
   assert(UpdateIMAPAccountFolderTree(FALSE));
   assert(!account.hiddenFromTree && inbox.parent==account.self && hierarchy.parent==account.self);
   assert(foreign.parent==secondAccount.self);
@@ -443,7 +452,8 @@ struct Global { struct FolderNode *folders; struct MainWindow *MA; void *localCo
 static struct MainWindow main_window;
 static struct Global global={NULL,&main_window,NULL,0};
 static struct Global *G = &global;
-static struct { int MapForeignChars; struct ServerList imapServerList; } config, *C = &config;
+struct Config { int MapForeignChars; struct ServerList imapServerList; };
+static struct Config config, *C = &config, *CE;
 #define CSA_Source 1
 #define CSA_DestCodeset 2
 #define CSA_MapForeignChars 3
