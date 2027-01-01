@@ -110,6 +110,7 @@
 #include "Logfile.h"
 #include "MailList.h"
 #include "MailServers.h"
+#include "MimeTypes.h"
 #include "MethodStack.h"
 #include "Requesters.h"
 #include "Rexx.h"
@@ -1467,6 +1468,24 @@ static void InitAfterLogin(void)
     Abort(NULL); // user requested to abort because newer config file found
   else if(res == -1)
     SetDefaultConfig(C, cp_AllPages); // reset things to defaults if config file missing/invalid
+
+  #if defined(__amigaos4__)
+  if(newConfig)
+  {
+    struct MimeTypeNode *pdf = CreateNewMimeType();
+
+    if(pdf != NULL)
+    {
+      strlcpy(pdf->ContentType, "application/pdf", sizeof(pdf->ContentType));
+      strlcpy(pdf->Extension, "pdf", sizeof(pdf->Extension));
+      strlcpy(pdf->Description, tr(MSG_CTapplicationpdf), sizeof(pdf->Description));
+      strlcpy(pdf->Command, "SYS:Utilities/AmiPDF/AmiPDF \"%s\"", sizeof(pdf->Command));
+      AddTail((struct List *)&C->mimeTypeList, (struct Node *)pdf);
+    }
+    else
+      W(DBF_CONFIG, "could not create default PDF MIME viewer");
+  }
+  #endif
 
   // initialize SSL connections
   if(InitSSLConnections() == FALSE)
