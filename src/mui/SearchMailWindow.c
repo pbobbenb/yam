@@ -169,7 +169,8 @@ OVERLOAD(OM_NEW)
             MUIA_CycleChain, 1,
             MUIA_NListview_NList, LT_FOLDERS = FolderRequestListtreeObject,
               InputListFrame,
-              MUIA_NList_AutoVisible, TRUE,
+              MUIA_NList_AutoVisible, FALSE,
+              MUIA_NListtree_AutoVisible, MUIV_NListtree_AutoVisible_Off,
               MUIA_NList_AdjustWidth, TRUE,
               MUIA_NListtree_MultiSelect, TRUE,
             End,
@@ -326,6 +327,7 @@ DECLARE(Open) // struct Folder *selectFolder
 {
   GETDATA;
   struct Folder *selectFolder = msg->selectFolder;
+  BOOL folderSelected = FALSE;
 
   ENTER();
 
@@ -348,6 +350,7 @@ DECLARE(Open) // struct Folder *selectFolder
       if(fnode->folder == selectFolder)
       {
         set(data->LT_FOLDERS, MUIA_NListtree_Active, tn);
+        folderSelected = TRUE;
         break;
       }
 
@@ -358,6 +361,9 @@ DECLARE(Open) // struct Folder *selectFolder
   // check if the window is already open
   if(xget(obj, MUIA_Window_Open) == TRUE)
   {
+    if(folderSelected)
+      DoMethod(data->LT_FOLDERS, MUIM_NList_Jump, MUIV_NList_Jump_Active_Center);
+
     // bring window to front
     DoMethod(obj, MUIM_Window_ToFront);
 

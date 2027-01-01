@@ -10,6 +10,129 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class FolderTreePersistenceTest(unittest.TestCase):
+    def test_folder_request_tree_omits_hidden_entries(self):
+        source = (ROOT / "src/mui/FolderRequestListtree.c").read_text()
+        start = source.index("\nDECLARE(RefreshTree)\n")
+        code = source[start:source.index("\n///", start)]
+        harness = r'''
+#include <assert.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <string.h>
+typedef unsigned long ULONG;
+typedef void Object;
+#define FALSE 0
+#define TRUE 1
+#define MUIF_NONE 0
+#define TNF_LIST 1
+#define TNF_OPEN 2
+#define MUIV_NListtree_Insert_Flag_Active 4
+#define MUIA_NListtree_Quiet 1
+#define MUIM_NListtree_Clear 2
+#define MUIM_NListtree_FindUserData 3
+#define MUIM_NListtree_Insert 4
+#define MUIV_NListtree_FindUserData_ListNode_Root NULL
+#define MUIV_NListtree_Insert_ListNode_Root NULL
+#define MUIV_NListtree_Insert_PrevNode_Tail NULL
+#define setFlag(flags, bit) ((flags) |= (bit))
+#define ENTER() ((void)0)
+#define RETURN(x) ((void)0)
+#define DECLARE(name) static int refresh(Object *obj, struct Data *data)
+#define GETDATA ((void)0)
+#define isGroupFolder(folder) ((folder)->group)
+struct FolderNode;
+struct Folder {
+  char *Name;
+  int hiddenFromTree, group;
+  struct FolderNode *parent;
+};
+struct FolderNode { struct FolderNode *next; struct Folder *folder; };
+struct MUI_NListtree_TreeNode {
+  struct FolderNode *user;
+  struct MUI_NListtree_TreeNode *parent;
+  ULONG flags;
+};
+struct Data { struct Folder *excludeFolder, *prevFolder; };
+struct Global { struct FolderNode *folders; };
+static struct Global global, *G = &global;
+static struct MUI_NListtree_TreeNode nodes[10];
+static int count;
+#define LockFolderListShared(list) ((void)(list))
+#define UnlockFolderList(list) ((void)(list))
+#define ForEachFolderNode(list, node) for((node) = (list); (node); (node) = (node)->next)
+#define set(obj, attr, value) ((void)(obj), (void)(attr), (void)(value))
+static void *DoMethod(Object *obj, int method, ...) {
+  va_list ap;
+  void *result = NULL;
+  int i;
+  (void)obj;
+  va_start(ap, method);
+  if(method == MUIM_NListtree_Clear)
+    count = 0;
+  else if(method == MUIM_NListtree_FindUserData) {
+    struct FolderNode *find;
+    (void)va_arg(ap, void *);
+    find = va_arg(ap, struct FolderNode *);
+    (void)va_arg(ap, int);
+    for(i = 0; i < count; i++)
+      if(nodes[i].user == find) result = &nodes[i];
+  } else if(method == MUIM_NListtree_Insert) {
+    struct MUI_NListtree_TreeNode *node = &nodes[count++];
+    (void)va_arg(ap, char *);
+    node->user = va_arg(ap, struct FolderNode *);
+    node->parent = va_arg(ap, struct MUI_NListtree_TreeNode *);
+    (void)va_arg(ap, void *);
+    node->flags = va_arg(ap, ULONG);
+    result = node;
+  }
+  va_end(ap);
+  return result;
+}
+'''
+        main = r'''
+int main(void) {
+  struct Folder group = {"Account", FALSE, TRUE, NULL};
+  struct Folder inbox = {"Inbox", FALSE, FALSE, NULL};
+  struct Folder local = {"Hidden local", TRUE, FALSE, NULL};
+  struct Folder oldgroup = {"Hidden account", TRUE, TRUE, NULL};
+  struct Folder excluded = {"Excluded", FALSE, FALSE, NULL};
+  struct FolderNode n5 = {NULL, &excluded}, n4 = {&n5, &oldgroup};
+  struct FolderNode n3 = {&n4, &local}, n2 = {&n3, &inbox}, n1 = {&n2, &group};
+  struct Data data = {&excluded, &inbox};
+  inbox.parent = &n1;
+  G->folders = &n1;
+  refresh(NULL, &data);
+  assert(count == 2 && nodes[0].user == &n1 && nodes[1].user == &n2);
+  assert(nodes[1].parent == &nodes[0]);
+  assert(nodes[1].flags & MUIV_NListtree_Insert_Flag_Active);
+  local.hiddenFromTree = FALSE;
+  refresh(NULL, &data);
+  assert(count == 3 && nodes[2].user == &n3 && nodes[2].parent == NULL);
+  oldgroup.hiddenFromTree = FALSE;
+  refresh(NULL, &data);
+  assert(count == 4 && nodes[3].user == &n4);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "request-tree.c"
+            executable = pathlib.Path(tmp) / "request-tree"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
+    def test_search_folder_tree_allows_manual_scrolling(self):
+        source = (ROOT / "src/mui/SearchMailWindow.c").read_text()
+        start = source.index("LT_FOLDERS = FolderRequestListtreeObject")
+        tree = source[start:source.index("\n            End,", start)]
+        self.assertIn("MUIA_NList_AutoVisible, FALSE", tree)
+        self.assertIn("MUIA_NListtree_AutoVisible, MUIV_NListtree_AutoVisible_Off", tree)
+        opening = source[source.index("\nDECLARE(Open)"):
+                         source.index("\nDECLARE(Close)")]
+        self.assertIn("if(folderSelected)\n      DoMethod(data->LT_FOLDERS, MUIM_NList_Jump, "
+                      "MUIV_NList_Jump_Active_Center);", opening)
+
     def test_folder_tree_user_data_lookup_uses_pointer_identity(self):
         source = (ROOT / "src/mui/FolderListtree.c").read_text()
         self.assertIn("MUIA_NListtree_FindUserDataHook,  MUIV_NListtree_FindUserDataHook_PointerCompare", source)

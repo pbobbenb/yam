@@ -200,7 +200,7 @@ DECLARE(RefreshTree)
     ULONG tnflags = MUIF_NONE;
     struct MUI_NListtree_TreeNode *tn_parent;
 
-    if(folder != data->excludeFolder)
+    if(folder != data->excludeFolder && folder->hiddenFromTree == FALSE)
     {
       if(isGroupFolder(folder))
         tnflags = TNF_LIST|TNF_OPEN;
