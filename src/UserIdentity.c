@@ -39,7 +39,6 @@
 #include "YAM_utilities.h"
 
 #include "Config.h"
-#include "Locale.h"
 #include "MailServers.h"
 #include "Signature.h"
 #include "UserIdentity.h"
