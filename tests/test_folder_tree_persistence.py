@@ -10,6 +10,74 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class FolderTreePersistenceTest(unittest.TestCase):
+    def test_new_folders_sort_newest_first(self):
+        source = (ROOT / "src/FolderList.c").read_text()
+        start = source.index("void InitFolder(")
+        init = source[start:source.index("\n///", start)]
+        source = (ROOT / "src/YAM_MA.c").read_text()
+        start = source.index("static ULONG MA_GetSortType(")
+        sort = source[start:source.index("\n///", start)]
+        source = (ROOT / "src/mui/MainMailList.c").read_text()
+        start = source.index("    case 4:", source.index("static int MailCompare("))
+        date = source[start:source.index("    case 5:", start)]
+        harness = r'''
+#include <assert.h>
+#include <string.h>
+typedef unsigned long ULONG;
+#define ENTER() ((void)0)
+#define LEAVE() ((void)0)
+#define TRUE 1
+#define FALSE 0
+#define MUIV_NList_SortTypeAdd_2Values (1UL << 31)
+enum FolderType { FT_CUSTOM, FT_INCOMING, FT_DRAFTS, FT_GROUP };
+struct MailList { int unused; };
+struct Folder {
+  struct MailList *messages;
+  enum FolderType Type;
+  int Sort[2], LastActive, JumpToUnread, JumpToRecent;
+};
+struct Mail { int Date; };
+static int CompareDates(const int *first, const int *second) {
+  return *second - *first;
+}
+static int compare(struct Mail *entry1, struct Mail *entry2, int column) {
+  switch(column) {
+''' + date + r'''
+    default: assert(0); return 0;
+  }
+}
+'''
+        main = r'''
+int main(void) {
+  struct MailList messages;
+  struct Folder folder = {0};
+  struct Mail older = {10}, newer = {20};
+  ULONG sort;
+  int type;
+  folder.messages = &messages;
+  for(type = FT_CUSTOM; type <= FT_DRAFTS; type++) {
+    InitFolder(&folder, type);
+    assert(folder.messages == &messages);
+    sort = MA_GetSortType(folder.Sort[0]);
+    assert((sort & ~MUIV_NList_SortTypeAdd_2Values) == 4);
+    assert(sort & MUIV_NList_SortTypeAdd_2Values);
+    assert((sort & MUIV_NList_SortTypeAdd_2Values ?
+            compare(&older, &newer, 4) : compare(&newer, &older, 4)) < 0);
+    assert((sort & MUIV_NList_SortTypeAdd_2Values ?
+            compare(&newer, &older, 4) : compare(&older, &newer, 4)) > 0);
+    assert(compare(&newer, &newer, 4) == 0);
+  }
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "new-folder-sort.c"
+            executable = pathlib.Path(tmp) / "new-folder-sort"
+            path.write_text(harness + init + sort + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_folder_request_tree_omits_hidden_entries(self):
         source = (ROOT / "src/mui/FolderRequestListtree.c").read_text()
         start = source.index("\nDECLARE(RefreshTree)\n")

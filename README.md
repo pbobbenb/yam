@@ -27,6 +27,7 @@ the MUI-based user interface allowed to implement functionality which are common
 * Six standard folders: Incoming, Draft, Outgoing, Sent, Trash and Spam.
 * Any number of user-definable folders, which can be compressed and/or encrypted via own passwords set.
 * Hierarchical ordering of folders.
+* New folders default to newest messages first; existing folders retain their saved sorting preferences.
 * Multiuser support. Optionally, address books and other configuration files can be shared.
 * New identities default to IMAP. Select a POP3 or IMAP server and an SMTP server for each identity, or create a server from either selector. Incoming server assignments do not change which accounts receive mail. When a configuration has POP3 servers and no IMAP server (as when upgrading from YAM 2.9p1), identities never assigned an incoming server are linked to the first active POP3 server.
   Once settings are applied, an identity's incoming type and server are locked against accidental changes. Use **Change incoming account...** to unlock them after reviewing the warning; this does not move or convert mail.
