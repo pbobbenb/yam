@@ -11,6 +11,57 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class ConfigUITest(unittest.TestCase):
+    def test_pop_sent_folder_initialized_before_protocol_assignment(self):
+        source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
+        start = source.index("    {\n      int popSentFolderID = uin->sentFolderID;")
+        self.assertNotIn("if(incomingType", source[source.rfind("\n    }", 0, start):start])
+        end = source.index("    set(data->GR_POP_SENT_FOLDERS,", start)
+        code = source[start:end]
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+enum { FT_SENT, MUIA_FolderRequestPopup_FolderID };
+struct Folder { int ID; };
+struct Server { int mailStoreFolderID; };
+struct Identity { int sentFolderID; struct Server *smtpServer; };
+typedef struct Object { int folderID; } Object;
+struct Data { Object *PO_IDENTITY_POP_SENTFOLDER; };
+static struct Folder sent = {42};
+static int haveSent = 1;
+static struct Folder *FO_GetFolderByType(int type, void *position) {
+  assert(type == FT_SENT && position == NULL);
+  return haveSent ? &sent : NULL;
+}
+#define nnset(o, a, v) ((void)(a), (o)->folderID = (v))
+static void refresh(struct Data *data, struct Identity *uin) {
+'''
+        main = r'''
+}
+int main(void) {
+  Object popup = {0};
+  struct Data data = {&popup};
+  struct Server smtp = {0};
+  struct Identity identity = {0, &smtp};
+  refresh(&data, &identity); assert(popup.folderID == 42);
+  smtp.mailStoreFolderID = 73;
+  refresh(&data, &identity); assert(popup.folderID == 73);
+  identity.sentFolderID = 91;
+  refresh(&data, &identity); assert(popup.folderID == 91);
+  identity.sentFolderID = 0; identity.smtpServer = NULL;
+  refresh(&data, &identity); assert(popup.folderID == 42);
+  haveSent = 0;
+  refresh(&data, &identity); assert(popup.folderID == 0);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "pop-sent-folder.c"
+            executable = pathlib.Path(tmp) / "pop-sent-folder"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_sent_folder_layout_only_reserves_visible_protocol_controls(self):
         source = (ROOT / "src/mui/IdentitiesConfigPage.c").read_text()
         self.assertIn("GR_POP_SENT_FOLDERS = VGroup,", source)

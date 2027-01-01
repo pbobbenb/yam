@@ -871,7 +871,6 @@ DECLARE(IdentityToGUI)
       if(uin->uploadSentMail && sentPreview == NULL && !IsIMAPAccountFolder(incoming, uin->sentFolderID))
         set(data->PO_IDENTITY_ALTSENTFOLDER, MUIA_FolderRequestPopup_PreviewName, tr(MSG_CO_IMAP_FOLDER_NOT_SELECTED));
     }
-    if(incomingType != MST_IMAP)
     {
       int popSentFolderID = uin->sentFolderID;
 
