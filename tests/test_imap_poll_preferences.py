@@ -144,6 +144,11 @@ int main(void) {
   b->imapArchiveFolderID = 0; b->imapUseServerFolders = TRUE;
   assert(!CompareMailServerNodes((struct Node *)a, (struct Node *)b));
   b->imapUseServerFolders = FALSE;
+  b->notifyBySound = TRUE;
+  assert(!CompareMailServerNodes((struct Node *)a, (struct Node *)b));
+  b->notifyBySound = FALSE; strcpy(b->notifyCommand, "command");
+  assert(!CompareMailServerNodes((struct Node *)a, (struct Node *)b));
+  b->notifyCommand[0] = '\0';
   b->downloadInterval = 11;
   assert(!CompareMailServerNodes((struct Node *)a, (struct Node *)b));
   b->downloadInterval = 10; b->flags |= MSF_DOWNLOAD_PERIODICALLY;
@@ -177,9 +182,11 @@ int main(void) {
                                   'fprintf(fh, "IMAP%02d.Description')
         use_writer = section(CONFIG, 'fprintf(fh, "IMAP%02d.UseServerFolders',
                              'fprintf(fh, "IMAP%02d.TrashFolderID')
+        notify_writer = section(CONFIG, 'fprintf(fh, "IMAP%02d.NotifyByRequester',
+                                'fprintf(fh, "IMAP%02d.UseServerFolders')
         folder_writer = section(CONFIG, 'fprintf(fh, "IMAP%02d.TrashFolderID',
                                 'fprintf(fh, "IMAP%02d.DownloadInterval')
-        writer = writer + interval_writer + use_writer + folder_writer
+        writer = writer + interval_writer + use_writer + folder_writer + notify_writer
         harness = r'''
 #include <assert.h>
 #include <ctype.h>
@@ -203,10 +210,16 @@ typedef int BOOL;
 struct MailServerNode {
   unsigned int flags;
   int downloadInterval, imapTrashFolderID, imapJunkFolderID, imapArchiveFolderID, imapUseServerFolders;
+  int notifyByRequester, notifyByOS41System, notifyBySound, notifyByCommand;
+  char notifySound[64], notifyCommand[64];
 };
+static size_t strlcpy(char *d, const char *s, size_t n) {
+  size_t len = strlen(s), copied = len < n - 1 ? len : n - 1;
+  memcpy(d, s, copied); d[copied] = '\0'; return len;
+}
 static int Txt2Bool(const char *v) { return strcmp(v, "Y") == 0; }
 static const char *Bool2Txt(int v) { return v ? "Y" : "N"; }
-static char output[256];
+static char output[1024];
 static size_t used;
 static void write_line(void *fh, const char *fmt, ...) {
   va_list ap; (void)fh; va_start(ap, fmt);
@@ -239,6 +252,11 @@ int main(void) {
   parse(&s, "JunkFolderID", "00000022");
   parse(&s, "ArchiveFolderID", "00000033");
   parse(&s, "UseServerFolders", "Y"); assert(s.imapUseServerFolders);
+  parse(&s, "NotifyByRequester", "Y"); parse(&s, "NotifyByOS41System", "Y");
+  parse(&s, "NotifyBySound", "Y"); parse(&s, "NotifyByCommand", "Y");
+  parse(&s, "NotifySound", "RAM:sound"); parse(&s, "NotifyCommand", "echo mail");
+  assert(s.notifyByRequester && s.notifyByOS41System && s.notifyBySound && s.notifyByCommand);
+  assert(!strcmp(s.notifySound, "RAM:sound") && !strcmp(s.notifyCommand, "echo mail"));
   save(&s);
   assert(sscanf(output, "IMAP00.DownloadPeriodically = %7s\nIMAP00.DownloadInterval = %31s",
                 enabled, interval) == 2);
@@ -246,6 +264,12 @@ int main(void) {
   parse(&loaded, "DownloadInterval", interval);
   assert(loaded.flags == s.flags && loaded.downloadInterval == s.downloadInterval);
   assert(strstr(output, "IMAP00.UseServerFolders = Y\n"));
+  assert(strstr(output, "IMAP00.NotifyByRequester = Y\n"));
+  assert(strstr(output, "IMAP00.NotifyByOS41System = Y\n"));
+  assert(strstr(output, "IMAP00.NotifyBySound    = Y\n"));
+  assert(strstr(output, "IMAP00.NotifyByCommand  = Y\n"));
+  assert(strstr(output, "IMAP00.NotifySound      = RAM:sound\n"));
+  assert(strstr(output, "IMAP00.NotifyCommand    = echo mail\n"));
   parse(&loaded, "UseServerFolders", "Y"); assert(loaded.imapUseServerFolders);
   parse(&s, "UseServerFolders", "N"); assert(!s.imapUseServerFolders);
   assert(sscanf(strstr(output, "IMAP00.TrashFolderID"),
@@ -277,6 +301,47 @@ int main(void) {
         self.assertIn("MSF_DOWNLOAD_PERIODICALLY", from_gui)
         self.assertIn("MSF_IMAP_IDLE", from_gui)
         self.assertIn("msn->downloadInterval = GetMUINumer(data->NM_IMAPINTERVAL)", from_gui)
+        for field in ("REQ", "SOUND", "CMD", "OS41SYSTEM"):
+            self.assertIn("CH_IMAP_NOTIFY_" + field, to_gui)
+            self.assertIn("CH_IMAP_NOTIFY_" + field, from_gui)
+        for field in ("notifyByRequester", "notifyBySound", "notifyByCommand",
+                      "notifyByOS41System", "notifySound", "notifyCommand"):
+            self.assertIn("msn->" + field, to_gui)
+            self.assertIn("msn->" + field, from_gui)
+        self.assertIn("METHOD(PlaySound), ST_IMAP_NOTIFY_SOUND", GUI)
+
+    def test_shared_notification_actions(self):
+        source = (ROOT / "src/mui/YAMApplication.c").read_text()
+        code = section(source, "static void NotifyNewMail(", "/// DECLARE(NewIMAPMailAlert)")
+        harness = r'''
+#include <assert.h>
+#include <string.h>
+typedef unsigned long ULONG;
+struct MailServerNode {
+  int notifyByCommand, notifyBySound;
+  const char *notifyCommand, *notifySound;
+};
+#define OUT_STDOUT 1
+static int commands, sounds;
+static void LaunchCommand(const char *command, int flags, int output) {
+  assert(!strcmp(command, "command") && flags == 0 && output == OUT_STDOUT); commands++;
+}
+static void PlaySound(const char *sound) { assert(!strcmp(sound, "sound")); sounds++; }
+'''
+        main = r'''
+int main(void) {
+  struct MailServerNode server = {0, 0, "command", "sound"};
+  NotifyNewMail(&server, 1); assert(!commands && !sounds);
+  server.notifyBySound = 1; NotifyNewMail(&server, 2);
+  assert(!commands && sounds == 1);
+  server.notifyByCommand = 1; NotifyNewMail(&server, 2);
+  assert(commands == 1 && sounds == 2);
+  return 0;
+}
+'''
+        run_c(harness + code + main)
+        self.assertIn("NotifyNewMail(msg->msn, msg->count);", source)
+        self.assertIn("NotifyNewMail(msg->msn, msg->downloadResult->downloaded - msg->filterResult->Spam);", source)
 
     def test_idle_preference_is_persisted_and_started(self):
         headers = (ROOT / "src/MailServers.h").read_text()

@@ -163,6 +163,14 @@ struct Data
   Object *ST_IMAPPASS;
   Object *CH_IMAPINTERVAL;
   Object *CH_IMAPIDLE;
+  Object *CH_IMAP_NOTIFY_REQ;
+  Object *CH_IMAP_NOTIFY_SOUND;
+  Object *PO_IMAP_NOTIFY_SOUND;
+  Object *ST_IMAP_NOTIFY_SOUND;
+  Object *BT_IMAP_NOTIFY_SOUND;
+  Object *CH_IMAP_NOTIFY_CMD;
+  Object *PO_IMAP_NOTIFY_CMD;
+  Object *ST_IMAP_NOTIFY_CMD;
   Object *CH_IMAPSERVERFOLDERS;
   Object *PO_IMAPTRASH;
   Object *PO_IMAPJUNK;
@@ -185,6 +193,7 @@ struct Data
   Object *PO_POP_INCOMINGFOLDER;
   #if defined(__amigaos4__)
   Object *CH_POP3_NOTIFY_OS41SYSTEM;
+  Object *CH_IMAP_NOTIFY_OS41SYSTEM;
   #endif
   Object *GR_POP3_SSLCERTWARNINGS;
   Object *GR_SMTP_SSLCERTWARNINGS;
@@ -371,6 +380,14 @@ OVERLOAD(OM_NEW)
   Object *ST_IMAPPASS;
   Object *CH_IMAPINTERVAL;
   Object *CH_IMAPIDLE;
+  Object *CH_IMAP_NOTIFY_REQ;
+  Object *CH_IMAP_NOTIFY_SOUND;
+  Object *PO_IMAP_NOTIFY_SOUND;
+  Object *ST_IMAP_NOTIFY_SOUND;
+  Object *BT_IMAP_NOTIFY_SOUND;
+  Object *CH_IMAP_NOTIFY_CMD;
+  Object *PO_IMAP_NOTIFY_CMD;
+  Object *ST_IMAP_NOTIFY_CMD;
   Object *CH_IMAPSERVERFOLDERS;
   Object *PO_IMAPTRASH;
   Object *PO_IMAPJUNK;
@@ -393,6 +410,7 @@ OVERLOAD(OM_NEW)
   Object *PO_POP_INCOMINGFOLDER;
   #if defined(__amigaos4__)
   Object *CH_POP3_NOTIFY_OS41SYSTEM;
+  Object *CH_IMAP_NOTIFY_OS41SYSTEM;
   #endif
   Object *GR_POP3_SSLCERTWARNINGS;
   Object *GR_SMTP_SSLCERTWARNINGS;
@@ -557,6 +575,46 @@ OVERLOAD(OM_NEW)
                   End,
                   Child, HSpace(1),
                   Child, MakeCheckGroup(&CH_IMAPIDLE, tr(MSG_CO_IMAP_IDLE)),
+                  Child, HSpace(1),
+                  Child, HBarT(tr(MSG_CO_POP_NOTIFICATION)), End,
+                  Child, HSpace(1),
+                  Child, HGroup,
+                    Child, CH_IMAP_NOTIFY_REQ = MakeCheck(tr(MSG_CO_NotiReq)),
+                    Child, LLabel(tr(MSG_CO_NotiReq)),
+                    Child, HSpace(0),
+                  End,
+                  #if defined(__amigaos4__)
+                  Child, HSpace(1),
+                  Child, HGroup,
+                    Child, CH_IMAP_NOTIFY_OS41SYSTEM = MakeCheck(tr(MSG_CO_NOTIOS41SYSTEM)),
+                    Child, LLabel(tr(MSG_CO_NOTIOS41SYSTEM)),
+                    Child, HSpace(0),
+                  End,
+                  #endif
+                  Child, HSpace(1),
+                  Child, HGroup,
+                    Child, CH_IMAP_NOTIFY_SOUND = MakeCheck(tr(MSG_CO_NotiSound)),
+                    Child, LLabel(tr(MSG_CO_NotiSound)),
+                    Child, HGroup,
+                      MUIA_Group_Spacing, 0,
+                      Child, PO_IMAP_NOTIFY_SOUND = PopaslObject,
+                        MUIA_Popasl_Type, ASL_FileRequest,
+                        MUIA_Popstring_String, ST_IMAP_NOTIFY_SOUND = MakeString(SIZE_PATHFILE, ""),
+                        MUIA_Popstring_Button, PopButton(MUII_PopFile),
+                      End,
+                      Child, BT_IMAP_NOTIFY_SOUND = PopButton(MUII_TapePlay),
+                    End,
+                  End,
+                  Child, HSpace(1),
+                  Child, HGroup,
+                    Child, CH_IMAP_NOTIFY_CMD = MakeCheck(tr(MSG_CO_NotiCommand)),
+                    Child, LLabel(tr(MSG_CO_NotiCommand)),
+                    Child, PO_IMAP_NOTIFY_CMD = PopaslObject,
+                      MUIA_Popasl_Type, ASL_FileRequest,
+                      MUIA_Popstring_String, ST_IMAP_NOTIFY_CMD = MakeString(SIZE_COMMAND, ""),
+                      MUIA_Popstring_Button, PopButton(MUII_PopFile),
+                    End,
+                  End,
                   Child, HSpace(1),
                   Child, HBarT(tr(MSG_CO_IMAP_SERVER_FOLDERS)), End,
                   Child, HSpace(1),
@@ -1021,6 +1079,14 @@ OVERLOAD(OM_NEW)
     data->ST_IMAPPASS =               ST_IMAPPASS;
     data->CH_IMAPINTERVAL =           CH_IMAPINTERVAL;
     data->CH_IMAPIDLE =               CH_IMAPIDLE;
+    data->CH_IMAP_NOTIFY_REQ = CH_IMAP_NOTIFY_REQ;
+    data->CH_IMAP_NOTIFY_SOUND = CH_IMAP_NOTIFY_SOUND;
+    data->PO_IMAP_NOTIFY_SOUND = PO_IMAP_NOTIFY_SOUND;
+    data->ST_IMAP_NOTIFY_SOUND = ST_IMAP_NOTIFY_SOUND;
+    data->BT_IMAP_NOTIFY_SOUND = BT_IMAP_NOTIFY_SOUND;
+    data->CH_IMAP_NOTIFY_CMD = CH_IMAP_NOTIFY_CMD;
+    data->PO_IMAP_NOTIFY_CMD = PO_IMAP_NOTIFY_CMD;
+    data->ST_IMAP_NOTIFY_CMD = ST_IMAP_NOTIFY_CMD;
     data->CH_IMAPSERVERFOLDERS =      CH_IMAPSERVERFOLDERS;
     data->PO_IMAPTRASH =              PO_IMAPTRASH;
     data->PO_IMAPJUNK =               PO_IMAPJUNK;
@@ -1043,6 +1109,7 @@ OVERLOAD(OM_NEW)
     data->PO_POP_INCOMINGFOLDER =     PO_POP_INCOMINGFOLDER;
     #if defined(__amigaos4__)
     data->CH_POP3_NOTIFY_OS41SYSTEM = CH_POP3_NOTIFY_OS41SYSTEM;
+    data->CH_IMAP_NOTIFY_OS41SYSTEM = CH_IMAP_NOTIFY_OS41SYSTEM;
     #endif // __amigaos4__
     data->GR_POP3_SSLCERTWARNINGS =   GR_POP3_SSLCERTWARNINGS;
     data->GR_SMTP_SSLCERTWARNINGS =   GR_SMTP_SSLCERTWARNINGS;
@@ -1127,6 +1194,15 @@ OVERLOAD(OM_NEW)
     DoMethod(CH_IMAPENABLED,            MUIM_Notify, MUIA_Selected,         MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
     DoMethod(CH_IMAPINTERVAL,           MUIM_Notify, MUIA_Selected,         MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
     DoMethod(CH_IMAPIDLE,               MUIM_Notify, MUIA_Selected,         MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
+    DoMethod(CH_IMAP_NOTIFY_REQ, MUIM_Notify, MUIA_Selected, MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
+    DoMethod(CH_IMAP_NOTIFY_SOUND, MUIM_Notify, MUIA_Selected, MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
+    DoMethod(ST_IMAP_NOTIFY_SOUND, MUIM_Notify, MUIA_String_Contents, MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
+    DoMethod(CH_IMAP_NOTIFY_CMD, MUIM_Notify, MUIA_Selected, MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
+    DoMethod(ST_IMAP_NOTIFY_CMD, MUIM_Notify, MUIA_String_Contents, MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
+    #if defined(__amigaos4__)
+    DoMethod(CH_IMAP_NOTIFY_OS41SYSTEM, MUIM_Notify, MUIA_Selected, MUIV_EveryTime, obj, 1, METHOD(GUIToIMAP));
+    #endif
+    DoMethod(BT_IMAP_NOTIFY_SOUND, MUIM_Notify, MUIA_Pressed, FALSE, obj, 2, METHOD(PlaySound), ST_IMAP_NOTIFY_SOUND);
     DoMethod(PO_IMAPTRASH, MUIM_Notify, MUIA_FolderRequestPopup_FolderChanged, MUIV_EveryTime, obj, 2, METHOD(IMAPFolderChanged), 0);
     DoMethod(PO_IMAPJUNK, MUIM_Notify, MUIA_FolderRequestPopup_FolderChanged, MUIV_EveryTime, obj, 2, METHOD(IMAPFolderChanged), 1);
     DoMethod(PO_IMAPARCHIVE, MUIM_Notify, MUIA_FolderRequestPopup_FolderChanged, MUIV_EveryTime, obj, 2, METHOD(IMAPFolderChanged), 2);
@@ -2364,6 +2440,23 @@ DECLARE(IMAPToGUI)
 
   DoMethod(data->LV_IMAP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &msn);
 
+  nnset(data->CH_IMAP_NOTIFY_REQ, MUIA_Selected, msn != NULL && msn->notifyByRequester);
+  nnset(data->CH_IMAP_NOTIFY_SOUND, MUIA_Selected, msn != NULL && msn->notifyBySound);
+  nnset(data->CH_IMAP_NOTIFY_CMD, MUIA_Selected, msn != NULL && msn->notifyByCommand);
+  nnset(data->ST_IMAP_NOTIFY_SOUND, MUIA_String_Contents, msn != NULL ? msn->notifySound : "");
+  nnset(data->ST_IMAP_NOTIFY_CMD, MUIA_String_Contents, msn != NULL ? msn->notifyCommand : "");
+  set(data->CH_IMAP_NOTIFY_REQ, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->CH_IMAP_NOTIFY_SOUND, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->CH_IMAP_NOTIFY_CMD, MUIA_Disabled, msn == NULL || msn->useCount > 0);
+  set(data->PO_IMAP_NOTIFY_SOUND, MUIA_Disabled, msn == NULL || msn->useCount > 0 || !msn->notifyBySound);
+  set(data->BT_IMAP_NOTIFY_SOUND, MUIA_Disabled, msn == NULL || msn->useCount > 0 || !msn->notifyBySound);
+  set(data->PO_IMAP_NOTIFY_CMD, MUIA_Disabled, msn == NULL || msn->useCount > 0 || !msn->notifyByCommand);
+  #if defined(__amigaos4__)
+  nnset(data->CH_IMAP_NOTIFY_OS41SYSTEM, MUIA_Selected, msn != NULL && msn->notifyByOS41System);
+  set(data->CH_IMAP_NOTIFY_OS41SYSTEM, MUIA_Disabled, msn == NULL || msn->useCount > 0 ||
+      G->applicationID == 0 || LIB_VERSION_IS_AT_LEAST(ApplicationBase, 53, 7) == FALSE);
+  #endif
+
   if(msn != NULL)
   {
     const char *previews[3];
@@ -2602,6 +2695,17 @@ DECLARE(GUIToIMAP)
       GetMUIString(msn->hostname, data->ST_IMAPHOST, sizeof(msn->hostname));
       GetMUIString(msn->username, data->ST_IMAPUSER, sizeof(msn->username));
       GetMUIString(msn->password, data->ST_IMAPPASS, sizeof(msn->password));
+      msn->notifyByRequester = GetMUICheck(data->CH_IMAP_NOTIFY_REQ);
+      msn->notifyBySound = GetMUICheck(data->CH_IMAP_NOTIFY_SOUND);
+      msn->notifyByCommand = GetMUICheck(data->CH_IMAP_NOTIFY_CMD);
+      #if defined(__amigaos4__)
+      msn->notifyByOS41System = GetMUICheck(data->CH_IMAP_NOTIFY_OS41SYSTEM);
+      #endif
+      GetMUIString(msn->notifySound, data->ST_IMAP_NOTIFY_SOUND, sizeof(msn->notifySound));
+      GetMUIString(msn->notifyCommand, data->ST_IMAP_NOTIFY_CMD, sizeof(msn->notifyCommand));
+      set(data->PO_IMAP_NOTIFY_SOUND, MUIA_Disabled, !msn->notifyBySound);
+      set(data->BT_IMAP_NOTIFY_SOUND, MUIA_Disabled, !msn->notifyBySound);
+      set(data->PO_IMAP_NOTIFY_CMD, MUIA_Disabled, !msn->notifyByCommand);
 
       if(GetMUICheck(data->CH_IMAPENABLED) == TRUE)
         setFlag(msn->flags, MSF_ACTIVE);

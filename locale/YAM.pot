@@ -10264,3 +10264,8 @@ msgstr "To send mail and configure account-specific folders,\na new incoming ser
 msgctxt "MSG_CO_IDENTITY_CREATE_FAILED (2661//)"
 msgid "The new identity could not be created."
 msgstr "The new identity could not be created."
+
+#. ACCOUNT, COUNT
+msgctxt "MSG_IMAP_NEW_MAIL_NOTIFY_REQ (2662//)"
+msgid "You have new mail in account '%s'.\n\n%lu new message(s) received."
+msgstr "You have new mail in account '%s'.\n\n%lu new message(s) received."

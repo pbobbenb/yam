@@ -627,8 +627,12 @@ int main(void) {
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 typedef int BOOL;
 typedef long IPTR;
+#define stricmp strcasecmp
+#define SFLAG_READ 1
+#define MUIM_YAMApplication_NewIMAPMailAlert 10
 #define TRUE 1
 #define FALSE 0
 #define SIZE_PATHFILE 256
@@ -655,8 +659,18 @@ struct IMAPSyncRequest {
   enum IMAPSyncOperation operation; const struct MailServerNode *server; const char *mailbox;
   int kind; char delimiter; int folderID; struct Folder *lockedFolder; struct IMAPSyncState state;
   unsigned long uid; unsigned int baselineFlags, serverFlags, localFlags; BOOL foundMail;
-  char filenameKey[18]; unsigned int statusFlags; BOOL restoreMissing, delivered;
+  char filenameKey[18]; unsigned int statusFlags; BOOL restoreMissing, delivered, newlyImported;
 };
+static struct { void *App; } globals, *G = &globals;
+static unsigned long alert_count;
+static int alert_calls;
+static unsigned long read_uid, existing_uid;
+static const char *test_mailbox = "INBOX";
+static IPTR PushMethodOnStackWait(void *app, int args, int method,
+                                  const struct MailServerNode *server, unsigned long count) {
+  (void)app; (void)server; assert(args == 3 && method == MUIM_YAMApplication_NewIMAPMailAlert);
+  alert_calls++; alert_count += count; return TRUE;
+}
 static int begins, saves, map_saves, ends, fetches, searches, closes, fail_uid, fail_end, begin_status = TRUE;
 static int fail_status_fetch, status_calls, local_removals, introduce_alias;
 static unsigned long saved_uid, initial_validity, initial_last_uid, selection_next = 5;
@@ -685,7 +699,7 @@ static BOOL RetryAbsentIMAPFinalDraftSnapshots(struct Connection *conn, int *num
 }
 static BOOL LoadIMAPUploadQueue(const struct Folder *f, const struct MailServerNode *s,
                                 const char *mailbox, struct IMAPUploadQueue *queue) {
-  assert(f == &folder && s && !strcmp(mailbox, "INBOX") && queue);
+  assert(f == &folder && s && !strcmp(mailbox, test_mailbox) && queue);
   return TRUE;
 }
 static BOOL PruneMappedIMAPUploads(struct IMAPSyncRequest *r, struct IMAPUploadQueue *queue) {
@@ -738,7 +752,7 @@ static size_t strlcpy(char *dst, const char *src, size_t size) {
 }
 static IPTR SendIMAPSyncRequest(struct IMAPSyncRequest *r, enum IMAPSyncOperation op) {
   if (op == IMAP_SYNC_BEGIN) {
-    begins++; assert(r->folderID == 42 && !strcmp(r->mailbox, "INBOX"));
+    begins++; assert(r->folderID == 42 && !strcmp(r->mailbox, test_mailbox));
     r->lockedFolder = &folder;
     r->state.uidValidity = initial_validity;
     r->state.lastUID = initial_last_uid;
@@ -798,7 +812,9 @@ static BOOL SendIMAPCommand(struct Connection *c, int *n, const char *cmd, BOOL 
   (void)c; (void)n; (void)sensitive; (void)handler;
   if (!strncmp(cmd, "SELECT ", 7)) {
     struct IMAPSelection *sel = data;
-    assert(!strcmp(cmd, "SELECT \"INBOX\"")); sel->uidValidity = 123; sel->uidNext = selection_next;
+    char expected[128];
+    snprintf(expected, sizeof(expected), "SELECT \"%s\"", test_mailbox);
+    assert(!strcmp(cmd, expected)); sel->uidValidity = 123; sel->uidNext = selection_next;
   } else if (!strncmp(cmd, "UID SEARCH ", 11)) {
     struct IMAPSearchResult *search = data;
     unsigned long low, high, candidates[] = {2, 4, 400};
@@ -815,6 +831,7 @@ static BOOL FetchIMAPMessage(struct Connection *c, int *n, struct IMAPSyncReques
                              unsigned long uid, BOOL mark) {
   (void)c; (void)n; fetches++; marked_new = mark;
   r->delivered = FALSE;
+  r->newlyImported = FALSE;
   if (r->restoreMissing) {
     restore_fetches++;
     if (restore_failed) return FALSE;
@@ -822,6 +839,8 @@ static BOOL FetchIMAPMessage(struct Connection *c, int *n, struct IMAPSyncReques
     return TRUE;
   }
   r->delivered = uid != (unsigned long)fail_uid;
+  r->newlyImported = r->delivered && uid != existing_uid;
+  r->statusFlags = uid == read_uid ? SFLAG_READ : 0;
   if ((introduce_alias && uid == 4) || recovery_test) {
     struct IMAPUIDMapping *mapping = calloc(1, sizeof(*mapping)); assert(mapping);
     mapping->uid = uid; strcpy(mapping->filenameKey, "76543210987654321");
@@ -862,6 +881,7 @@ int main(void) {
   fail_end = 0; initial_validity = 123; initial_map_available = TRUE; initial_last_uid = 2;
   assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
   assert(searches == 4 && fetches == 7 && marked_new && saved_uid == 4 && ends == 4);
+  assert(alert_calls == 1 && alert_count == 1);
   initial_last_uid = 4;
   AddMapping(1, "12345678901234567");
   AddMapping(2, "12345678901234567");
@@ -947,6 +967,30 @@ int main(void) {
   folder.imapIconType = 0;
   assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
   assert(draft_cleanup_calls == 2 && final_cleanup_calls == 1);
+  recovery_test = FALSE; missing_local = FALSE; initial_map_available = TRUE;
+  initial_validity = 123; initial_last_uid = 0; selection_next = 5;
+  alert_calls = 0; alert_count = 0; read_uid = 2;
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(alert_calls == 1 && alert_count == 1);
+  alert_calls = 0; alert_count = 0; existing_uid = 4;
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(alert_calls == 0);
+  existing_uid = 0; read_uid = 0; test_mailbox = "Sent";
+  assert(SyncIMAPFolder(&server, "Sent", '/', 42));
+  assert(alert_calls == 0);
+  test_mailbox = "INBOX"; initial_validity = 0;
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(alert_calls == 0);
+  initial_validity = 123; initial_map_available = FALSE;
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(alert_calls == 0);
+  initial_map_available = TRUE;
+  initial_validity = 123; fail_uid = 4;
+  assert(!SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(alert_calls == 1 && alert_count == 1);
+  fail_uid = 0; AddMapping(2, "12345678901234567");
+  assert(SyncIMAPFolder(&server, "INBOX", '/', 42));
+  assert(alert_calls == 2 && alert_count == 2);
   return 0;
 }
 '''

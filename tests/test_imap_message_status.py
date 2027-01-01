@@ -611,7 +611,7 @@ typedef int BOOL;
 #define IMAP_SYNC_DELIVER 1
 struct Connection { int offset; };
 struct TempFile { FILE *FP; char Filename[128]; };
-struct IMAPSyncRequest { const char *tempPath; unsigned int statusFlags; BOOL markAsNew, delivered; };
+struct IMAPSyncRequest { const char *tempPath; unsigned int statusFlags; BOOL markAsNew, delivered, newlyImported; };
 static const char message[] = "Subject: x\r\n\r\nFull body\r\n";
 static int fail_read, no_literal, deliveries, cleanup, lowercase_fetch;
 static struct TempFile *OpenTempFile(const char *mode) {
@@ -1458,7 +1458,7 @@ int main(void) {
   }
   req.operation = IMAP_SYNC_DELIVER; req.tempPath = "temp";
   req.statusFlags = SFLAG_READ; assert(ProcessIMAPSyncRequest(&req));
-  assert(folder.Total == 1 && folder.Unread == 0 && folder.New == 0);
+  assert(req.newlyImported && folder.Total == 1 && folder.Unread == 0 && folder.New == 0);
   junkFolder = TRUE;
   req.statusFlags = 0; assert(ProcessIMAPSyncRequest(&req));
   assert(hasStatusSpam(&cloned));
@@ -1484,8 +1484,9 @@ int main(void) {
     strcpy(sent.MailFile, "12345678901234567.eml");
     strcpy(uploadRecord.filenameKey, "12345678901234567");
     req.state.uidMapRebuilding = FALSE; req.state.uidMappings = NULL;
-    messageIDMatch = &sent; fail_add = 0; req.uid = 42;
+    messageIDMatch = &sent; fail_add = 0; req.uid = 42; req.newlyImported = FALSE;
     assert(ProcessIMAPSyncRequest(&req) && folder.Total == 4);
+    assert(!req.newlyImported);
     req.state.uidMappings = NULL;
     has_upload_record = 1;
     strcpy(uploadRecord.filenameKey, "76543210987654321");

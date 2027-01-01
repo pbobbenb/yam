@@ -633,7 +633,7 @@ int main(void) {
                       source.index("// Receive MailServer List (POP3)")]
         self.assertRegex(
             imap,
-            r"MakeCheckGroup\(&CH_IMAPIDLE, tr\(MSG_CO_IMAP_IDLE\)\),\s*"
+            r"MakeCheckGroup\(&CH_IMAPIDLE, tr\(MSG_CO_IMAP_IDLE\)\),[\s\S]*?"
             r"Child, HSpace\(1\),\s*Child, HBarT\(tr\(MSG_CO_IMAP_SERVER_FOLDERS\)\), End,\s*"
             r"Child, HSpace\(1\),\s*Child, MakeCheckGroup\(&CH_IMAPSERVERFOLDERS, tr\(MSG_CO_IMAP_USE_SERVER_FOLDERS\)\)",
         )

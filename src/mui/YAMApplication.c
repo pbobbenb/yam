@@ -2217,6 +2217,66 @@ DECLARE(UpdateAppIcon)
 }
 
 ///
+static void NotifyNewMail(const struct MailServerNode *msn, ULONG count)
+{
+  #if defined(__amigaos4__)
+  if(msn->notifyByOS41System && G->applicationID > 0 &&
+     LIB_VERSION_IS_AT_LEAST(ApplicationBase, 53, 7) == TRUE)
+  {
+    char message[128];
+    char imagePath[SIZE_PATHFILE];
+    if(count == 1)
+      snprintf(message, sizeof(message), tr(MSG_POP3_NEW_MAIL_NOTIFY_OS4_ONE), msn->description);
+    else
+      snprintf(message, sizeof(message), tr(MSG_POP3_NEW_MAIL_NOTIFY_OS4_MANY),
+               msn->description, (long)count);
+    AddPath(imagePath, G->ThemesDir, "default/notify", sizeof(imagePath));
+    Notify(G->applicationID,
+      APPNOTIFY_Title, (uint32)"YAM",
+      APPNOTIFY_PubScreenName, (uint32)"FRONT",
+      APPNOTIFY_Text, (uint32)message,
+      APPNOTIFY_CloseOnDC, TRUE,
+      APPNOTIFY_BackMsg, (uint32)"POPUP",
+      APPNOTIFY_ImageFile, (uint32)imagePath,
+      TAG_DONE);
+  }
+  #else
+  (void)count;
+  #endif
+  if(msn->notifyByCommand)
+    LaunchCommand(msn->notifyCommand, 0, OUT_STDOUT);
+  if(msn->notifyBySound)
+    PlaySound(msn->notifySound);
+}
+
+///
+/// DECLARE(NewIMAPMailAlert)
+DECLARE(NewIMAPMailAlert) // const struct MailServerNode *msn, ULONG count
+{
+  GETDATA;
+
+  if(msg->msn == NULL || msg->count == 0)
+    return 0;
+
+  if(msg->msn->notifyByRequester)
+  {
+    char buffer[SIZE_LARGE];
+    if(data->iconified == TRUE)
+      PopUp();
+    snprintf(buffer, sizeof(buffer), tr(MSG_IMAP_NEW_MAIL_NOTIFY_REQ),
+             msg->msn->description, (unsigned long)msg->count);
+    InfoWindowObject,
+      MUIA_Window_Title, tr(MSG_TR_NewMail),
+      MUIA_Window_RefWindow, G->MA->GUI.WI,
+      MUIA_Window_Activate, FALSE,
+      MUIA_InfoWindow_Body, buffer,
+    End;
+  }
+  NotifyNewMail(msg->msn, msg->count);
+  return 0;
+}
+
+///
 /// DECLARE(NewMailAlert)
 //  Notifies user when new mail is available
 DECLARE(NewMailAlert) // struct MailServerNode *msn, struct DownloadResult *downloadResult, struct FilterResult *filterResult, const ULONG flags
@@ -2277,46 +2337,7 @@ DECLARE(NewMailAlert) // struct MailServerNode *msn, struct DownloadResult *down
       End;
     }
 
-    #if defined(__amigaos4__)
-    if(msg->msn->notifyByOS41System == TRUE)
-    {
-      D(DBF_GUI, "appID is %ld, application.lib is V%ld.%ld (needed V%ld.%ld)", G->applicationID, ApplicationBase->lib_Version, ApplicationBase->lib_Revision, 53, 7);
-      // Notify() is V53.2+, but 53.7 fixes some serious issues
-      if(G->applicationID > 0 && LIB_VERSION_IS_AT_LEAST(ApplicationBase, 53, 7) == TRUE)
-      {
-        // 128 chars is the current maximum :(
-        char message[128];
-        char imagePath[SIZE_PATHFILE];
-        int count = msg->downloadResult->downloaded - msg->filterResult->Spam;
-
-        // distinguish between single and multiple mails
-        if(count == 1)
-          snprintf(message, sizeof(message), tr(MSG_POP3_NEW_MAIL_NOTIFY_OS4_ONE), msg->msn->description);
-        else
-          snprintf(message, sizeof(message), tr(MSG_POP3_NEW_MAIL_NOTIFY_OS4_MANY), msg->msn->description, count);
-
-        AddPath(imagePath, G->ThemesDir, "default/notify", sizeof(imagePath));
-
-        // We require 53.7+. From this version on proper tag values are used, hence there
-        // is no need to distinguish between v1 and v2 interfaces here as we have to do for
-        // other application.lib functions.
-        Notify(G->applicationID,
-          APPNOTIFY_Title, (uint32)"YAM",
-          APPNOTIFY_PubScreenName, (uint32)"FRONT",
-          APPNOTIFY_Text, (uint32)message,
-          APPNOTIFY_CloseOnDC, TRUE,
-          APPNOTIFY_BackMsg, (uint32)"POPUP",
-          APPNOTIFY_ImageFile, (uint32)imagePath,
-          TAG_DONE);
-      }
-    }
-    #endif // __amigaos4__
-
-    if(msg->msn->notifyByCommand == TRUE)
-      LaunchCommand(msg->msn->notifyCommand, 0, OUT_STDOUT);
-
-    if(msg->msn->notifyBySound == TRUE)
-      PlaySound(msg->msn->notifySound);
+    NotifyNewMail(msg->msn, msg->downloadResult->downloaded - msg->filterResult->Spam);
   }
 
   RETURN(0);

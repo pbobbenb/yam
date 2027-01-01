@@ -472,7 +472,13 @@ static BOOL CompareMailServerNodes(const struct Node *n1, const struct Node *n2)
              msn1->imapTrashFolderID != msn2->imapTrashFolderID ||
              msn1->imapJunkFolderID != msn2->imapJunkFolderID ||
              msn1->imapArchiveFolderID != msn2->imapArchiveFolderID ||
-             msn1->imapUseServerFolders != msn2->imapUseServerFolders))
+             msn1->imapUseServerFolders != msn2->imapUseServerFolders ||
+             msn1->notifyByRequester != msn2->notifyByRequester ||
+             msn1->notifyByOS41System != msn2->notifyByOS41System ||
+             msn1->notifyBySound != msn2->notifyBySound ||
+             msn1->notifyByCommand != msn2->notifyByCommand ||
+             strcmp(msn1->notifySound, msn2->notifySound) != 0 ||
+             strcmp(msn1->notifyCommand, msn2->notifyCommand) != 0))
       equal = FALSE;
   }
 

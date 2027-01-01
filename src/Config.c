@@ -1406,6 +1406,12 @@ int LoadConfig(struct Config *co, const char *fname)
                 else if(stricmp(q, "Enabled") == 0)       Txt2Bool(value) == TRUE ? setFlag(msn->flags, MSF_ACTIVE) : clearFlag(msn->flags, MSF_ACTIVE);
                 else if(stricmp(q, "DownloadPeriodically") == 0) Txt2Bool(value) == TRUE ? setFlag(msn->flags, MSF_DOWNLOAD_PERIODICALLY) : clearFlag(msn->flags, MSF_DOWNLOAD_PERIODICALLY);
                 else if(stricmp(q, "IMAPIdle") == 0) Txt2Bool(value) == TRUE ? setFlag(msn->flags, MSF_IMAP_IDLE) : clearFlag(msn->flags, MSF_IMAP_IDLE);
+                else if(stricmp(q, "NotifyByRequester") == 0) msn->notifyByRequester = Txt2Bool(value);
+                else if(stricmp(q, "NotifyByOS41System") == 0) msn->notifyByOS41System = Txt2Bool(value);
+                else if(stricmp(q, "NotifyBySound") == 0) msn->notifyBySound = Txt2Bool(value);
+                else if(stricmp(q, "NotifyByCommand") == 0) msn->notifyByCommand = Txt2Bool(value);
+                else if(stricmp(q, "NotifySound") == 0) strlcpy(msn->notifySound, value, sizeof(msn->notifySound));
+                else if(stricmp(q, "NotifyCommand") == 0) strlcpy(msn->notifyCommand, value, sizeof(msn->notifyCommand));
                 else if(stricmp(q, "UseServerFolders") == 0) msn->imapUseServerFolders = Txt2Bool(value);
                 else if(stricmp(q, "TrashFolderID") == 0) msn->imapTrashFolderID = strtoul(value, NULL, 16);
                 else if(stricmp(q, "JunkFolderID") == 0) msn->imapJunkFolderID = strtoul(value, NULL, 16);
@@ -2564,6 +2570,12 @@ BOOL SaveConfig(struct Config *co, const char *fname, BOOL savePrivateData)
       fprintf(fh, "IMAP%02d.Enabled         = %s\n", i, Bool2Txt(isServerActive(msn)));
       fprintf(fh, "IMAP%02d.DownloadPeriodically = %s\n", i, Bool2Txt(hasServerDownloadPeriodically(msn)));
       fprintf(fh, "IMAP%02d.IMAPIdle         = %s\n", i, Bool2Txt(hasServerIMAPIdle(msn)));
+      fprintf(fh, "IMAP%02d.NotifyByRequester = %s\n", i, Bool2Txt(msn->notifyByRequester));
+      fprintf(fh, "IMAP%02d.NotifyByOS41System = %s\n", i, Bool2Txt(msn->notifyByOS41System));
+      fprintf(fh, "IMAP%02d.NotifyBySound    = %s\n", i, Bool2Txt(msn->notifyBySound));
+      fprintf(fh, "IMAP%02d.NotifyByCommand  = %s\n", i, Bool2Txt(msn->notifyByCommand));
+      fprintf(fh, "IMAP%02d.NotifySound      = %s\n", i, msn->notifySound);
+      fprintf(fh, "IMAP%02d.NotifyCommand    = %s\n", i, msn->notifyCommand);
       fprintf(fh, "IMAP%02d.UseServerFolders = %s\n", i, Bool2Txt(msn->imapUseServerFolders));
       fprintf(fh, "IMAP%02d.TrashFolderID    = %08x\n", i, msn->imapTrashFolderID);
       fprintf(fh, "IMAP%02d.JunkFolderID     = %08x\n", i, msn->imapJunkFolderID);

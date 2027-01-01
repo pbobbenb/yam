@@ -151,12 +151,12 @@ struct MailServerNode
   int downloadInterval;                  // [MST_POP3/IMAP]: mail download interval in minutes
   int largeMailSizeLimit;                // [MST_POP3]: mail size limit for preselection
   struct TRequest downloadTimer;         // [MST_POP3/IMAP]: timer request for periodical mail downloads
-  BOOL notifyByRequester;                // [MST_POP3]: notify by a requester
-  BOOL notifyByOS41System;               // [MST_POP3]: notify by the OS4.1 notification system
-  BOOL notifyBySound;                    // [MST_POP3]: notify by playing a sound
-  BOOL notifyByCommand;                  // [MST_POP3]: notify by executing a command
-  char notifySound[SIZE_PATHFILE];       // [MST_POP3]: play a sound when new mails have been received
-  char notifyCommand[SIZE_COMMAND];      // [MST_POP3]: execute a command when new mails have been received
+  BOOL notifyByRequester;                // [MST_POP3/IMAP]: notify by a requester
+  BOOL notifyByOS41System;               // [MST_POP3/IMAP]: notify by the OS4.1 notification system
+  BOOL notifyBySound;                    // [MST_POP3/IMAP]: notify by playing a sound
+  BOOL notifyByCommand;                  // [MST_POP3/IMAP]: notify by executing a command
+  char notifySound[SIZE_PATHFILE];       // [MST_POP3/IMAP]: sound for new mail
+  char notifyCommand[SIZE_COMMAND];      // [MST_POP3/IMAP]: command for new mail
 
   int mailStoreFolderID;                 // [MST_SMTP/POP3]: folder ID for storing transferred mail to
   char mailStoreFolderName[SIZE_NAME];   // [MST_SMTP/POP3]: folder name for storing transferred mail to

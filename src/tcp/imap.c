@@ -192,6 +192,7 @@ struct IMAPSyncRequest
   BOOL markAsNew;
   BOOL restoreMissing;
   BOOL delivered;
+  BOOL newlyImported;
   BOOL sentDraftCleanup;
   BOOL allowRecordedRetry;
   char resolvedTrashMailbox[SIZE_PATHFILE];
@@ -5105,6 +5106,7 @@ draftMapCleanup:
       }
       fileCreated = FALSE;
       result = TRUE;
+      request->newlyImported = TRUE;
     }
 
 deliveryCleanup:
@@ -6069,6 +6071,7 @@ static BOOL FetchIMAPMessage(struct Connection *conn, int *commandNumber, struct
   fetch.connection = conn;
   fetch.writeSuccess = TRUE;
   request->delivered = FALSE;
+  request->newlyImported = FALSE;
 
   snprintf(tag, sizeof(tag), "A%03d", *commandNumber);
   (*commandNumber)++;
@@ -6607,6 +6610,8 @@ static int SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode
   BOOL result = FALSE;
   IPTR beginResult;
   int length;
+  unsigned long newMailCount = 0;
+  BOOL notifyInbox;
 
   memset(&request, 0, sizeof(request));
   request.server = msn;
@@ -6638,6 +6643,7 @@ static int SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode
   previousLastUID = state->lastUID;
   sameUIDValidity = state->uidValidity == selection.uidValidity && state->uidValidity != 0;
   rebuildUIDMap = state->uidMapAvailable == FALSE || state->uidMapRebuilding == TRUE;
+  notifyInbox = stricmp(mailbox, "INBOX") == 0 && sameUIDValidity && !rebuildUIDMap;
   if(state->uidValidity != selection.uidValidity)
   {
     FreeIMAPUIDMappings(state);
@@ -6725,6 +6731,9 @@ static int SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode
         markAsNew = sameUIDValidity && uid > previousLastUID;
         if(FetchIMAPMessage(conn, commandNumber, &request, uid, markAsNew) == FALSE)
           goto out;
+        if(notifyInbox && markAsNew && request.newlyImported &&
+           (request.statusFlags & SFLAG_READ) == 0)
+          newMailCount++;
         if((mapping = FindIMAPUIDMapping(state, uid)) != NULL)
         {
           mapping->serverPresent = TRUE;
@@ -6798,6 +6807,8 @@ static int SynchronizeIMAPMailbox(struct Connection *conn, struct MailServerNode
 out:
   if(SendIMAPSyncRequest(&request, IMAP_SYNC_END) != TRUE)
     result = FALSE;
+  if(newMailCount > 0)
+    PushMethodOnStackWait(G->App, 3, MUIM_YAMApplication_NewIMAPMailAlert, msn, newMailCount);
   return result;
 }
 
