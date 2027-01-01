@@ -306,6 +306,25 @@ static BOOL IMAPSetupPreviewMatches(const struct IMAPSetupPreview *preview)
          (server->flags & (MSF_SEC_TLS | MSF_SEC_SSL)) == preview->securityFlags;
 }
 
+static BOOL ConfirmServerRemoval(Object *obj, const struct Config *config, const struct MailServerNode *server)
+{
+  struct UserIdentityNode *identity;
+  ULONG count = 0;
+
+  IterateList(&config->userIdentityList, struct UserIdentityNode *, identity)
+  {
+    if(IsServerIdentity(server, identity))
+      count++;
+  }
+
+  if(count == 0)
+    return TRUE;
+
+  return MUI_Request(_app(obj), _win(obj), MUIF_NONE, tr(MSG_MA_ConfirmReq), tr(MSG_YesNoReq2),
+                     tr(server->type == MST_SMTP ? MSG_CO_REMOVE_SMTP_IN_USE : MSG_CO_REMOVE_INCOMING_IN_USE),
+                     (unsigned long)count) != 0;
+}
+
 /* Overloaded Methods */
 /// OVERLOAD(OM_NEW)
 OVERLOAD(OM_NEW)
@@ -2391,6 +2410,9 @@ DECLARE(DeletePOP3Entry)
 
   if(msn != NULL && msn->useCount == 0)
   {
+    if(!ConfirmServerRemoval(obj, CE, msn))
+      return 0;
+
     ClearIncomingServerAssociations(CE, msn);
     DoMethod(data->LV_POP3, MUIM_NList_Remove, MUIV_NList_Remove_Active);
 
@@ -3040,6 +3062,9 @@ DECLARE(DeleteIMAPEntry)
   DoMethod(data->LV_IMAP, MUIM_NList_GetEntry, MUIV_NList_GetEntry_Active, &msn);
   if(msn != NULL && msn->useCount == 0)
   {
+    if(!ConfirmServerRemoval(obj, CE, msn))
+      return 0;
+
     ClearIncomingServerAssociations(CE, msn);
     DoMethod(data->LV_IMAP, MUIM_NList_Remove, MUIV_NList_Remove_Active);
     Remove((struct Node *)msn);
@@ -3457,6 +3482,9 @@ DECLARE(DeleteSMTPEntry)
   {
     struct UserIdentityNode *uin;
     struct MailServerNode *replacement;
+
+    if(!ConfirmServerRemoval(obj, CE, msn))
+      return 0;
 
     DoMethod(data->LV_SMTP, MUIM_NList_Remove, MUIV_NList_Remove_Active);
 

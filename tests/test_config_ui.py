@@ -11,6 +11,79 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class ConfigUITest(unittest.TestCase):
+    def test_removing_assigned_servers_requires_confirmation(self):
+        source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
+        start = source.index("static BOOL IsServerIdentity(")
+        code = source[start:source.index("static void RefreshServerInfo(", start)]
+        start = source.index("static BOOL ConfirmServerRemoval(")
+        code += source[start:source.index("/* Overloaded Methods */", start)]
+        harness = r'''
+#include <assert.h>
+#include <stddef.h>
+typedef int BOOL;
+typedef unsigned long ULONG;
+typedef int Object;
+enum { FALSE, TRUE, MST_POP3, MST_IMAP, MST_SMTP, MUIF_NONE,
+       MSG_MA_ConfirmReq, MSG_YesNoReq2, MSG_CO_REMOVE_SMTP_IN_USE,
+       MSG_CO_REMOVE_INCOMING_IN_USE };
+struct MailServerNode { int type, id; };
+struct UserIdentityNode {
+  struct MailServerNode *smtpServer;
+  int incomingType, incomingServerID;
+};
+struct Config { struct UserIdentityNode *userIdentityList[4]; };
+#define IterateList(list, type, var) \
+  for(int index = 0; index < 4 && ((var) = (*(list))[index]) != NULL; index++)
+#define _app(obj) (obj)
+#define _win(obj) (obj)
+#define tr(id) (id)
+static int prompts, answer, lastMessage;
+static unsigned long lastCount;
+static int MUI_Request(Object *app, Object *win, int flags, int title, int buttons,
+                       int message, unsigned long count) {
+  (void)app; (void)win;
+  assert(flags == MUIF_NONE && title == MSG_MA_ConfirmReq && buttons == MSG_YesNoReq2);
+  prompts++; lastMessage = message; lastCount = count;
+  return answer;
+}
+'''
+        main = r'''
+int main(void) {
+  Object object = 0;
+  struct MailServerNode imap = { MST_IMAP, 42 }, pop = { MST_POP3, 42 };
+  struct MailServerNode smtp = { MST_SMTP, 3 }, other = { MST_SMTP, 4 };
+  struct UserIdentityNode first = { &smtp, MST_IMAP, 42 };
+  struct UserIdentityNode second = { &smtp, MST_IMAP, 42 };
+  struct UserIdentityNode third = { &other, MST_POP3, 42 };
+  struct Config config = { { &first, &second, &third, NULL } };
+  answer = 0;
+  assert(!ConfirmServerRemoval(&object, &config, &imap));
+  assert(prompts == 1 && lastCount == 2 && lastMessage == MSG_CO_REMOVE_INCOMING_IN_USE);
+  answer = 1;
+  assert(ConfirmServerRemoval(&object, &config, &pop));
+  assert(prompts == 2 && lastCount == 1 && lastMessage == MSG_CO_REMOVE_INCOMING_IN_USE);
+  assert(ConfirmServerRemoval(&object, &config, &smtp));
+  assert(prompts == 3 && lastCount == 2 && lastMessage == MSG_CO_REMOVE_SMTP_IN_USE);
+  imap.id = 0;
+  assert(ConfirmServerRemoval(&object, &config, &imap) && prompts == 3);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "remove-server.c"
+            executable = pathlib.Path(tmp) / "remove-server"
+            path.write_text(harness + code + main)
+            subprocess.run(["cc", "-std=gnu99", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
+        for protocol in ("POP3", "IMAP", "SMTP"):
+            method = source[source.index(f"DECLARE(Delete{protocol}Entry)\n"):]
+            method = method[:method.index("\n///")]
+            self.assertLess(method.index("if(!ConfirmServerRemoval(obj, CE, msn))"),
+                            method.index("MUIM_NList_Remove"))
+            self.assertIn("return 0;", method[method.index("if(!ConfirmServerRemoval"):])
+
     def test_server_plus_offers_identity_without_affecting_internal_creation(self):
         source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         start = source.index("DECLARE(AddIncomingAccount) //")
@@ -2878,7 +2951,7 @@ struct UserIdentityNode {
 struct Config { Node *smtpServerList; struct UserIdentityNode *userIdentityList; } config, *CE = &config;
 struct Data { void *LV_SMTP; } data;
 static Node *selected;
-static int freed, notified, errors;
+static int freed, notified, errors, confirmed = 1;
 #define GETDATA struct Data *data = &data_storage
 static struct Data data_storage;
 #define DECLARE(name) static int name(void)
@@ -2897,6 +2970,9 @@ static struct Data data_storage;
 #define ER_NewError(x) ((void)(x), errors++)
 #define obj NULL
 #define IterateList(list, type, var) for((var) = *(list); (var); (var) = (var)->next)
+static int ConfirmServerRemoval(void *object, struct Config *config, Node *server) {
+  (void)object; (void)config; (void)server; return confirmed;
+}
 static void DoMethod(void *list, int method, ...) {
   (void)list;
   if(method == MUIM_NList_GetEntry) {
@@ -2929,6 +3005,10 @@ int main(void) {
   DeleteSMTPEntry();
   assert(errors == 1 && CE->smtpServerList == &remove && freed == 0);
   remove.useCount = 0;
+  confirmed = 0;
+  DeleteSMTPEntry();
+  assert(CE->smtpServerList == &remove && first.smtpServer == &remove && freed == 0);
+  confirmed = 1;
   DeleteSMTPEntry();
   assert(CE->smtpServerList == &keep && freed == 1 && notified == 1);
   assert(first.smtpServer == &keep && second.smtpServer == &keep && third.smtpServer == NULL);

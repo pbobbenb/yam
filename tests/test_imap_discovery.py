@@ -285,7 +285,7 @@ int main(void) {
         source = (ROOT / "src/mui/EmailServersConfigPage.c").read_text()
         preview = section(source, "struct IMAPSetupPreview\n", "/* CLASSDATA")
         matches = section(source, "static BOOL IMAPSetupPreviewMatches(",
-                          "/* Overloaded Methods */")
+                          "static BOOL ConfirmServerRemoval(")
         start = section(source, "static BOOL StartIMAPSetupMailboxList(",
                         "/// OVERLOAD(MUIM_ThreadFinished)")
         harness = r'''

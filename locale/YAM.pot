@@ -10269,3 +10269,13 @@ msgstr "The new identity could not be created."
 msgctxt "MSG_IMAP_NEW_MAIL_NOTIFY_REQ (2662//)"
 msgid "You have new mail in account '%s'.\n\n%lu new message(s) received."
 msgstr "You have new mail in account '%s'.\n\n%lu new message(s) received."
+
+#. COUNT
+msgctxt "MSG_CO_REMOVE_INCOMING_IN_USE (2663//)"
+msgid "This server is used by %lu identity/identities.\nRemoving it will leave them without an incoming server.\n\nRemove this server?"
+msgstr "This server is used by %lu identity/identities.\nRemoving it will leave them without an incoming server.\n\nRemove this server?"
+
+#. COUNT
+msgctxt "MSG_CO_REMOVE_SMTP_IN_USE (2664//)"
+msgid "This server is used by %lu identity/identities.\nRemoving it will assign them another SMTP server,\nor leave them without one if none remains.\n\nRemove this server?"
+msgstr "This server is used by %lu identity/identities.\nRemoving it will assign them another SMTP server,\nor leave them without one if none remains.\n\nRemove this server?"
