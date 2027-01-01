@@ -271,8 +271,9 @@ OVERLOAD(OM_NEW)
 
           Child, Label2(tr(MSG_CO_TimeZone)),
           Child, GR_TZONE = TZoneChooserObject, End,
+          Child, HSpace(-1),
+          Child, TX_TZONE = TZoneInfoBarObject, End,
         End,
-        Child, TX_TZONE = TZoneInfoBarObject, End,
       End,
 
       Child, ColGroup(2), GroupFrameT(tr(MSG_CO_Paths)),
